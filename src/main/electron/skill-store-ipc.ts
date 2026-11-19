@@ -125,6 +125,12 @@ function getScannerEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   // Windows 下 Python 默认 GBK 输出会导致中文乱码
   env.PYTHONIOENCODING = 'utf-8';
   env.AGENT_SCANNER_OUTPUT_DIR = getScannerOutputDir();
+  // 保护应用自身与运行目录：清理临时文件时，位于这些路径下的任何目录都不碰。
+  // 防止扫描器把本应用(或其它运行中的宿主)当成普通项目，误删其 node_modules 导致无法启动。
+  env.AGENT_SCANNER_PROTECT_PATHS = [
+    app.getAppPath(),
+    process.cwd(),
+  ].filter(Boolean).join(path.delimiter);
   // 随包可执行文件（Everything / disk-usage）
   if (app.isPackaged) {
     const base = path.join(process.resourcesPath ?? '', 'agent-scanner');
@@ -335,6 +341,13 @@ export function registerSkillStoreIpcHandlers(): void {
       return parseSummary(await runScanner(args));
     }
   );
+
+  // Agent 项目：只重算现有项目占用大小（清理临时文件后刷新统计）
+  // 不重新发现项目、不改动简介/分类，仅刷新 size_bytes 等占用字段。
+  ipcMain.handle('agent-projects:recalcSizes', async () => {
+    await runScanner(['recalc-sizes']);
+    return readProjectsResult();
+  });
 
   // Agent 项目：AI 生成简介（带 AI 配置）
   ipcMain.handle(

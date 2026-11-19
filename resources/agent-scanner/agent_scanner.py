@@ -237,12 +237,18 @@ SPECIAL_WORKSPACES = [
     (os.path.join(HOME, "Documents", "Loomy Workspace"), "Loomy", True),
 ]
 # 临时文件/构建产物目录名(clean-temp 清理目标)
-TEMP_DIR_NAMES = ("node_modules", "dist", "build", "target", "__pycache__",
-                  ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv",
-                  "venv", ".cache", ".turbo", ".nuxt", ".next", "coverage",
+# 注意：node_modules / .venv / venv 等"依赖目录"已从清理目标中移除——
+# 依赖重装慢、易受安全软件/文件占用影响，误删会导致项目(尤其本应用自身)无法启动。
+# 依赖目录由 PROTECTED_DEP_DIRS 显式保护，永远不清理；这里只保留纯缓存与构建产物。
+TEMP_DIR_NAMES = ("dist", "build", "target", "__pycache__",
+                  ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache",
+                  ".turbo", ".nuxt", ".next", "coverage",
                   ".vite", ".parcel-cache")
 # 注意：刻意不含 .idea / .vs 等 IDE 配置目录——删它们会丢失用户的 IDE 个人设置，
-# 违反「清理后对项目本身不影响」。其余均为可再生的依赖/构建产物/测试缓存。
+# 违反「清理后对项目本身不影响」。
+# 依赖目录：永不清理。删除它们曾导致应用自身 node_modules 被清空、启动失败。
+PROTECTED_DEP_DIRS = ("node_modules", ".venv", "venv", ".pnpm_store",
+                      ".yarn", ".tox", ".nox", "site-packages")
 
 # 两类临时目录区分对待，兼顾「清理彻底」与「100% 不误删源文件」：
 #   ALWAYS_SAFE_TEMP_DIRS：纯依赖 / 包管理缓存 / 字节码缓存，内容 100% 可由锁文件或
@@ -252,8 +258,8 @@ TEMP_DIR_NAMES = ("node_modules", "dist", "build", "target", "__pycache__",
 #   AMBIGUOUS_BUILD_DIRS：构建输出目录，名字有歧义——多数是产物，但 C/Go 等项目可能
 #     把手写源码放进 build/、target/。这类目录先做「疑似手写源文件」检查，命中则跳过。
 ALWAYS_SAFE_TEMP_DIRS = (
-    "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
-    ".venv", "venv", ".cache", ".turbo", ".nuxt", ".next", ".vite", ".parcel-cache",
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    ".cache", ".turbo", ".nuxt", ".next", ".vite", ".parcel-cache",
 )
 AMBIGUOUS_BUILD_DIRS = ("dist", "build", "target", "coverage", "out")
 
@@ -1001,6 +1007,50 @@ def cmd_report(args):
     print(f"已生成: {j}\n  {c}\n  {m}")
 
 
+def cmd_recalc_sizes(args):
+    """只重算现有项目的占用大小（清理临时文件后调用）。
+
+    不重新发现项目、不改动 tools/intro/created 等字段，仅刷新 size_bytes 等
+    占用相关字段并保存结果。这样界面统计能反映清理后的真实磁盘占用，
+    同时完整保留用户数据（简介、分类等）。
+    """
+    projects = load_result()
+    if not projects:
+        print("暂无扫描结果，请先运行: python agent_scanner.py scan")
+        return
+    alive = [p for p in projects if os.path.isdir(p.get("path", ""))]
+    if not alive:
+        print("没有可统计的项目目录")
+        return
+    print(f"[recalc] 重新统计 {len(alive)} 个项目的占用空间...", flush=True)
+    by_path = stat_with_diskusage(alive)
+    matched = 0
+    if by_path is not None:
+        for p in alive:
+            key = os.path.normcase(p["path"].replace("/", "\\"))
+            item = by_path.get(key)
+            if item:
+                p["size_bytes"] = item.get("alloc_size", 0)
+                p["logical_bytes"] = item.get("logical_size", 0)
+                p["file_count"] = item.get("file_count", 0)
+                p["hardlink_count"] = item.get("hardlink_count", 0)
+                p["is_complete"] = item.get("is_complete", True)
+                matched += 1
+        print(f"[recalc] [disk-usage] 匹配 {matched}/{len(alive)} 个项目")
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(16, max(4, len(alive)))) as ex:
+            sizes = list(ex.map(lambda p: dir_size(p["path"]), alive))
+        for p, sz in zip(alive, sizes):
+            p["size_bytes"] = sz
+        matched = len(alive)
+        print(f"[recalc] 递归回退统计 {matched} 个项目")
+
+    save_result(projects)
+    total = sum(p.get("size_bytes", 0) for p in projects)
+    print(f"[recalc] 完成，当前共 {len(projects)} 个项目，占用 {human_size(total)}")
+
+
 def _resolve_project(target, projects=None):
     """按路径或名称解析项目。"""
     projects = projects if projects is not None else load_result()
@@ -1092,6 +1142,47 @@ def cmd_clear_empty(args):
     save_result(projects)
 
 
+def _protected_project_roots():
+    """返回"永不清理"的目录根集合（小写规范化路径）。
+
+    清理临时文件时，位于这些根之下的任何目录都会被跳过，即使名字命中清理目标。
+    来源：
+      1. 扫描器脚本所在项目根（HERE 与其父目录）——开发态即 D:////ai-gist。
+      2. 宿主 Electron 主进程经环境变量 AGENT_SCANNER_PROTECT_PATHS 注入的路径
+         （应用自身 app.getAppPath() 与运行目录），覆盖打包/冷启动等场景。
+    """
+    roots = set()
+
+    def _add(p):
+        try:
+            ap = os.path.abspath(p)
+            if os.path.isdir(ap):
+                roots.add(os.path.normcase(ap))
+        except Exception:
+            pass
+
+    _add(HERE)
+    _add(os.path.dirname(HERE))            # resources/
+    _add(os.path.dirname(os.path.dirname(HERE)))  # 项目根 D://ai-gist
+    raw = os.environ.get("AGENT_SCANNER_PROTECT_PATHS", "")
+    for part in re.split(r"[;:]", raw):
+        if part.strip():
+            _add(part.strip())
+    return roots
+
+
+def _is_under(path, roots):
+    """path 是否位于 roots 中任一保护根之下（含自身）。"""
+    try:
+        p = os.path.normcase(os.path.abspath(path))
+        for r in roots:
+            if p == r or p.startswith(r + os.sep):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def cmd_clean_temp(args):
     projects = load_result()
     if not projects:
@@ -1102,13 +1193,19 @@ def cmd_clean_temp(args):
     total_dirs = 0
     total_bytes = 0
     targets = []
-    skipped_source = []  # 含疑似手写源文件、为保安全跳过的目录
+    skipped_source = []   # 含疑似手写源文件、为保安全跳过的目录
+    skipped_protected = []  # 位于应用自身/宿主目录下的保护跳过
+    protected_roots = _protected_project_roots()
     MAX_TARGETS = 200
     for p in projects:
         if len(targets) >= MAX_TARGETS:
             break
         path = p["path"]
         if not os.path.isdir(path):
+            continue
+        # 整个项目若位于保护根之下(如应用自身)，整棵跳过，连遍历都不做
+        if _is_under(path, protected_roots):
+            skipped_protected.append(path)
             continue
         # 临时/构建目录几乎总在项目根或其下一层，做浅层受限扫描(深度<=1)，
         # 避免遍历 50GB+ 的巨型项目树。
@@ -1123,7 +1220,7 @@ def cmd_clean_temp(args):
                 if dl in TEMP_DIR_NAMES:
                     full = os.path.join(dirpath, d)
                     if dl in ALWAYS_SAFE_TEMP_DIRS:
-                        # 纯依赖/缓存：100% 可再生，直接列为清理目标
+                        # 纯缓存：100% 可再生，直接列为清理目标
                         targets.append(full)
                         total_dirs += 1
                         total_bytes += dir_size(full)
@@ -1136,8 +1233,15 @@ def cmd_clean_temp(args):
                             total_dirs += 1
                             total_bytes += dir_size(full)
                     dirnames.remove(d)
+                elif dl in PROTECTED_DEP_DIRS:
+                    # 依赖目录：永不清理，且不再深入(避免误伤嵌套目标)
+                    dirnames.remove(d)
                 elif dl in (".git", ".svn", ".hg"):
                     dirnames.remove(d)
+    if skipped_protected:
+        print(f"🛡 已保护 {len(skipped_protected)} 个应用/宿主目录(未清理):")
+        for sp in skipped_protected[:20]:
+            print(f"  - 已保护: {sp}")
     if skipped_source:
         print(f"⚠ 为保护源文件完整性，跳过 {len(skipped_source)} 个含疑似手写源码的目录:")
         for sp in skipped_source[:20]:
@@ -1520,6 +1624,9 @@ def main():
     tp = sub.add_parser("clean-temp", help="清理项目临时文件(dry-run 默认)")
     tp.add_argument("--yes", action="store_true", help="实际清理")
     tp.set_defaults(func=cmd_clean_temp)
+
+    rlp = sub.add_parser("recalc-sizes", help="只重算现有项目占用大小(清理后刷新统计)")
+    rlp.set_defaults(func=cmd_recalc_sizes)
 
     ip = sub.add_parser("intro", help="AI 生成项目简介")
     ip.add_argument("target", help="项目路径或名称")

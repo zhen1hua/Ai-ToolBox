@@ -28,6 +28,7 @@ const {
   clearEmptyProjects,
   setActiveTool,
   setIntro,
+  recalcSizes,
   humanSize,
 } = useAgentProjects()
 
@@ -408,22 +409,41 @@ async function handleCleanTemp() {
     // 统计行 & 跳过的源文件目录提示
     const summaryLine = out.find((l) => /个可安全清理的临时目录/.test(l)) || ''
     const skipped = out.filter((l) => /跳过\(含源文件\)/.test(l))
+    const protectedLine = out.find((l) => /已保护 \d+ 个应用/.test(l)) || ''
+    const protectedNote = protectedLine
+      ? `\n🛡 ${protectedLine.replace(/^🛡\s*/, '')}\n   （依赖目录 node_modules/.venv 等已全局排除，永不清理）`
+      : `\n🛡 依赖目录 node_modules / .venv / venv 等已全局排除，永不清理。`
     const skippedNote = skipped.length
       ? `\n\n⚠ 另有 ${skipped.length} 个目录因含疑似手写源码已被自动跳过（不影响源文件）。`
       : ''
     const ok = window.confirm(
       `扫描完成。${summaryLine}\n\n` +
-      `清理范围仅限可 100% 再生的内容：\n` +
-      `· 纯依赖/缓存目录（node_modules、.venv、各类 cache）——由锁文件/编译器可再生\n` +
+      `清理范围仅限可再生的构建产物与缓存：\n` +
       `· 构建输出目录（dist/build/target/coverage）——已逐个校验不含手写源码\n` +
-      `不会触碰任何源码、配置、版本库(.git)。${skippedNote}\n\n确认清理？`
+      `· 各类缓存（__pycache__、.cache、.turbo 等）——可由编译器/工具再生\n` +
+      `不会触碰任何源码、配置、版本库(.git)及依赖目录。${protectedNote}${skippedNote}\n\n确认清理？`
     )
     if (!ok) {
       message.info('已取消，未做任何清理')
       return
     }
     await api.cleanTemp({ yes: true })
-    message.success('已清理临时文件')
+    // 清理后自动重算占用：让统计栏立即反映真实磁盘占用（不重新发现项目、不碰简介）
+    const loadingMsg = message.loading('清理完成，正在重新统计项目占用...', { duration: 0 })
+    try {
+      const count = await recalcSizes()
+      loadingMsg.destroy()
+      if (count > 0) {
+        message.success(`已清理临时文件，并刷新了 ${count} 个项目的占用统计`)
+      } else {
+        message.success('已清理临时文件')
+      }
+    } catch (recalcErr) {
+      loadingMsg.destroy()
+      // 重算失败不影响"清理成功"这一事实，仅提示用户手动点扫描刷新
+      console.warn('[cleanTemp] 重算占用失败:', recalcErr)
+      message.warning('已清理临时文件，但刷新统计失败，可点「扫描」手动更新')
+    }
   } catch (e) {
     message.error(e instanceof Error ? e.message : '清理失败')
   } finally {

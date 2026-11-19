@@ -90,6 +90,13 @@ export function useAgentProjects() {
         );
       }
       await loadProjects();
+      // 扫描即重算：入库后立刻按当前磁盘真实占用再算一遍并覆盖写回，
+      // 避免统计停留在过期缓存（历史 bug：数字长期不更新）。
+      try {
+        await recalcSizes();
+      } catch (e) {
+        console.warn('[scanProjects] 扫描后重算占用失败，保留扫描值:', e);
+      }
       return projects.value.length;
     } finally {
       isScanning.value = false;
@@ -123,6 +130,42 @@ export function useAgentProjects() {
     }
   }
 
+  /**
+   * 只重算现有项目的占用大小（清理临时文件后调用）。
+   * 不重新发现项目、不改动简介/分类等用户数据，仅刷新 size_bytes 等占用字段，
+   * 并就地更新内存记录 + 回写数据库，让界面统计立即反映清理后的真实占用。
+   */
+  async function recalcSizes(): Promise<number> {
+    const before = projects.value.reduce((sum, p) => sum + p.size_bytes, 0);
+    const results = await window.electronAPI?.agentProjects?.recalcSizes?.();
+    if (!results || results.length === 0) {
+      console.warn('[recalcSizes] 主进程未返回结果，统计未更新');
+      return 0;
+    }
+    const norm = (v: string) => v.replace(/\//g, '\\').toLowerCase();
+    const byPath = new Map(results.map((r) => [norm(r.path), r]));
+    let changed = 0;
+    for (const p of projects.value) {
+      const fresh = byPath.get(norm(p.path));
+      if (!fresh || p.id == null) continue;
+      // 就地更新：totalSizeFormatted 是 projects 的 computed，会立即重算
+      p.size_bytes = fresh.size_bytes;
+      p.file_count = fresh.file_count;
+      p.is_complete = fresh.is_complete;
+      await safeDbOperation(() =>
+        agentProjectService.updateProject(p.id!, {
+          size_bytes: fresh.size_bytes,
+          file_count: fresh.file_count,
+          is_complete: fresh.is_complete,
+        })
+      );
+      changed++;
+    }
+    const after = projects.value.reduce((sum, p) => sum + p.size_bytes, 0);
+    console.log(`[recalcSizes] 匹配更新 ${changed}/${results.length} 项，总量 ${(before/1024**3).toFixed(2)}GB -> ${(after/1024**3).toFixed(2)}GB`);
+    return changed;
+  }
+
   return {
     // state
     projects: readonly(projects),
@@ -142,6 +185,7 @@ export function useAgentProjects() {
     clearEmptyProjects,
     setActiveTool,
     setIntro,
+    recalcSizes,
     humanSize,
   };
 }

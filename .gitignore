@@ -52,3 +52,7 @@ __pycache__/
 resources/agent-scanner/agent_projects.csv
 resources/agent-scanner/agent_projects.json
 resources/agent-scanner/agent_projects_report.md
+
+# 依赖重装时的旧目录让位备份 + 启动体检错误缓存
+node_modules.stale-bak/
+.preflight-error.txt

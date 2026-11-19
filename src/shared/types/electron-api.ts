@@ -413,6 +413,8 @@ export default interface ElectronApi {
     clearEmpty: (options?: { yes?: boolean }) => Promise<{ stdout: string; lines: string[] }>
     /** 清理临时文件（yes=true 才实际清理） */
     cleanTemp: (options?: { yes?: boolean }) => Promise<{ stdout: string; lines: string[] }>
+    /** 只重算现有项目占用大小（清理后刷新统计，保留简介等用户数据） */
+    recalcSizes: () => Promise<import('./database').AgentProject[]>
     /** AI 生成项目简介 */
     intro: (
       projectPath: string,
