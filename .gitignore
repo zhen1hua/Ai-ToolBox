@@ -34,3 +34,21 @@ docs/reference/
 
 # 多 worktree 协作方案的临时工作区
 .worktree/
+
+
+# 本地调试日志与临时脚本/产物（不提交）
+*.log
+.patch_*.py
+*.newtmp
+_shots/
+tmp/
+build-exe.bat
+cdp*.log
+launch.log
+
+# Python 缓存 + 扫描器运行时输出（含本机项目路径，属隐私数据）
+__pycache__/
+*.pyc
+resources/agent-scanner/agent_projects.csv
+resources/agent-scanner/agent_projects.json
+resources/agent-scanner/agent_projects_report.md

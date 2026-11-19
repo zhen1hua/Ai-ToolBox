@@ -4,7 +4,23 @@
     <header class="model-detail__head">
       <div class="model-detail__titles">
         <div class="model-detail__title-row">
-          <h1 class="ui-title-page model-detail__title" :title="config.name">{{ config.name }}</h1>
+          <!-- 标题点一下就改名：模型名允许自定义，改完导航树和这里同步 -->
+          <NInput v-if="renaming" v-model:value="renameDraft" size="small" class="model-detail__rename"
+            :placeholder="t('models.renamePlaceholder')" :maxlength="60" @keydown.enter="commitRename"
+            @keydown.esc="cancelRename" @blur="commitRename" />
+          <template v-else>
+            <h1 class="ui-title-page model-detail__title" :title="t('models.renameHint')" role="button" tabindex="0"
+              @click="startRename" @keydown.enter.prevent="startRename">{{ config.name }}</h1>
+            <NTooltip :show-arrow="false">
+              <template #trigger>
+                <NButton quaternary size="tiny" class="model-detail__rename-trigger"
+                  :aria-label="t('models.rename')" @click="startRename">
+                  <template #icon><NIcon :size="14"><Pencil /></NIcon></template>
+                </NButton>
+              </template>
+              {{ t('models.renameHint') }}
+            </NTooltip>
+          </template>
           <span v-if="config.isPreferred && config.enabled" class="ui-tag ui-tag--success model-detail__tag">
             <span class="ui-tag__text">{{ t('aiConfig.globalPreferred') }}</span>
           </span>
@@ -142,10 +158,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h } from 'vue'
+import { computed, h, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDropdown, NIcon, NInput, NSelect, NSpin, NSwitch, type DropdownOption } from 'naive-ui'
-import { Dots, FileText, PlayerStop, Trash } from '@vicons/tabler'
+import { NButton, NDropdown, NIcon, NInput, NSelect, NSpin, NSwitch, NTooltip, type DropdownOption } from 'naive-ui'
+import { Dots, FileText, Pencil, PlayerStop, Trash } from '@vicons/tabler'
 import type { AIConfig } from '@shared/types/ai'
 import AIErrorNotice from '@/components/ai/AIErrorNotice.vue'
 import UiAlert from '@/components/ui/UiAlert.vue'
@@ -175,6 +191,7 @@ const emit = defineEmits<{
   toggle: [enabled: boolean]
   preferred: []
   edit: []
+  rename: [name: string]
   'system-prompt': []
   delete: []
   'test-connection': []
@@ -185,6 +202,35 @@ const emit = defineEmits<{
   'update:request-model': [model: string]
   'update:request-prompt': [prompt: string]
 }>()
+
+// ─── 就地改名 ────────────────────────────────────────────────────────────────
+const renaming = ref(false)
+const renameDraft = ref('')
+
+const startRename = () => {
+  if (renaming.value) return
+  renameDraft.value = props.config.name
+  renaming.value = true
+  nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('.model-detail__rename input')
+    input?.focus()
+    input?.select()
+  })
+}
+
+/** 失焦和回车都会走到这里：两者都提交一次，用 renaming 挡住重复提交 */
+const commitRename = () => {
+  if (!renaming.value) return
+  renaming.value = false
+  const next = renameDraft.value.trim()
+  if (!next || next === props.config.name) return
+  emit('rename', next)
+}
+
+const cancelRename = () => {
+  renaming.value = false
+  renameDraft.value = ''
+}
 
 const { t, locale } = useI18n()
 const { getConfigDisplayLabel } = useAIProviderChoices()
@@ -265,6 +311,24 @@ const formatLongDate = (value: Date | string) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: text;
+}
+
+/* 标题悬停时露出改名按钮，不改动布局 */
+.model-detail__title-row:hover .model-detail__rename-trigger,
+.model-detail__title-row:focus-within .model-detail__rename-trigger {
+  opacity: 1;
+}
+
+.model-detail__rename-trigger {
+  flex: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.model-detail__rename {
+  flex: 0 1 320px;
+  min-width: 120px;
 }
 
 /* 空间紧张时先收缩「全局首选」标签，配置名最后才省略 */

@@ -754,8 +754,11 @@
     "rail": {
       "navigation": "Main navigation",
       "prompts": "Prompts",
-      "models": "Models",
       "settings": "Settings",
+      "github": "GitHub",
+      "skillstore": "Skill Store",
+      "agentprojects": "Projects",
+      "specsync": "Spec Sync",
       "launcher": "Launcher",
       "launcherWithShortcut": "Launcher ({shortcut})"
     },
@@ -1116,6 +1119,7 @@
   },
   "settings": {
     "groups": {
+      "ai": "AI",
       "data": "Data",
       "other": "Other",
       "preferences": "Preferences",
@@ -1174,11 +1178,15 @@
       "general": {
         "description": "Appearance and interface language",
         "title": "General settings"
+      },
+      "models": {
+        "description": "Connect, enable or disable AI services and choose the default model"
       }
     },
     "sections": {
       "about": "About",
       "cliBridge": "Local CLI",
+      "github": "GitHub access",
       "close": "Close behavior",
       "cloudBackup": "Data sync",
       "dataManagement": "Data backup",
@@ -1186,11 +1194,20 @@
       "laboratory": "Lab",
       "networkProxy": "Network proxy",
       "shortcuts": "Shortcuts",
-      "startup": "Startup"
+      "startup": "Startup",
+      "models": "Model management"
     },
     "selectSection": "Choose a settings section",
     "settingsMenu": "Settings navigation",
-    "title": "Settings"
+    "title": "Settings",
+    "hints": {
+      "modelDescription": "Works with OpenAI-compatible APIs, Anthropic, Ollama and other online or local services. Connect one so AI can write prompts for you.",
+      "importTitle": "Import existing data",
+      "importDescription": "Restore prompts, categories and model configurations from a backup file.",
+      "syncTitle": "Turn on multi-device sync",
+      "syncDescription": "Keep your computer and phone in sync through WebDAV or iCloud.",
+      "syncDescriptionWebdav": "Keep your devices in sync through WebDAV."
+    }
   },
   "settingsMessages": {
     "backupCreatedFailed": "Couldn't create the backup",
@@ -1435,7 +1452,6 @@
   },
   "promptOnboarding": {
     "aiHint": "AI writes the prompt and marks the replaceable parts",
-    "beforeYouStart": "Before you start",
     "describeTask": "Describe the task",
     "exampleEmail": "Email reply",
     "exampleEmailText": "Draft a reply to an incoming email; the tone and key points are replaceable",
@@ -1450,16 +1466,11 @@
     "lead": "Your data stays on this device. Start by describing something you often ask AI to do.",
     "needModel": "Connect a model first to generate with AI",
     "placeholder": "For example: turn my work log into a weekly report every Friday, with the project name and tone replaceable",
-    "stepImport": "Import existing data",
-    "stepImportDescription": "Restore prompts, categories and model configurations from a backup file",
-    "stepModel": "Connect an AI model",
-    "stepModelDescription": "Works with OpenAI-compatible APIs, Anthropic, Ollama and other online or local services",
-    "stepSync": "Turn on multi-device sync",
-    "stepSyncDescription": "Keep your computer and phone in step through WebDAV or iCloud",
     "title": "Turn the instructions you use often into prompts ready to go",
     "writeManually": "Write manually",
     "describeFirst": "Describe the task above first",
-    "stepSyncDescriptionWebdav": "Keep your computer and phone in step through WebDAV"
+    "importHint": "Have older data?",
+    "importHintAction": "Import from backup"
   },
   "promptUsage": {
     "note": "Each copy records the values you filled in and the resulting text. Stored on this device only.",
@@ -1757,7 +1768,14 @@
     "systemPromptDefaultLanguageNote": "The built-in default prompt is written in Chinese and is sent to the model as is. To give instructions in another language, replace it with your own version.",
     "switchProviderTitle": "Switch to “{name}”?",
     "switchProviderMessage": "The API key, address and model list you entered will be cleared, and you'll need to fill them in again for the new provider.",
-    "switchProvider": "Switch"
+    "switchProvider": "Switch",
+    "enableAll": "Enable all",
+    "disableAll": "Disable all",
+    "enabledStat": "{enabled} on · {disabled} off",
+    "toggleAria": "Turn {name} on or off",
+    "rename": "Rename",
+    "renameHint": "Click the title to rename this model configuration",
+    "renamePlaceholder": "Model name"
   },
   "mobileNav": {
     "label": "Main navigation",

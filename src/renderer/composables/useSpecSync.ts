@@ -1,0 +1,331 @@
+/**
+ * 规范文件同步编排（渲染层）
+ * 数据存于 IndexedDB（spec-sync.service），文件操作走主进程 IPC（window.electronAPI.specSync）。
+ *
+ * 同步语义（严格遵循需求）：
+ *   1. 原稿变化自动检测：读磁盘原稿 → hash 与最新版比对，不同则自动生成新版本。
+ *   2. 每个挂载项目：base = 上次同步版本快照，origin = 原稿最新，target = 项目当前文件。
+ *   3. 三方合并 → 无冲突：备份+原子写+推进 baseVersion；有冲突：备份+写标记+记录冲突，不推进 baseVersion。
+ *   4. 任一项目失败不影响其它项目。
+ */
+import { ref, computed } from 'vue';
+import type { SpecOrigin, SpecLink, SpecConflictBlock } from '@shared/types/database';
+import { specSyncService } from '~/lib/services';
+
+const api = () => window.electronAPI?.specSync;
+
+export interface SyncReportItem {
+  linkId: number;
+  projectPath: string;
+  targetPath: string;
+  status: 'synced' | 'conflict' | 'error' | 'unchanged';
+  message: string;
+  conflictCount?: number;
+}
+
+export interface SyncReport {
+  newVersion: number | null;
+  items: SyncReportItem[];
+}
+
+function basename(p: string): string {
+  const parts = p.replace(/\\/g, '/').split('/');
+  return parts[parts.length - 1] || p;
+}
+
+export function useSpecSync() {
+  const origins = ref<SpecOrigin[]>([]);
+  const links = ref<SpecLink[]>([]);
+  const isLoading = ref(false);
+  const isSyncing = ref(false);
+
+  const linksByOrigin = computed(() => (originId: number) =>
+    links.value.filter((l) => l.originFileId === originId)
+  );
+  const conflictCount = computed(() => links.value.filter((l) => l.conflictState).length);
+
+  async function loadAll(): Promise<void> {
+    isLoading.value = true;
+    try {
+      const [o, l] = await Promise.all([
+        specSyncService.listOrigins(),
+        specSyncService.listLinks(),
+      ]);
+      origins.value = o;
+      links.value = l;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  /** 添加原稿：选择磁盘 .md 文件，读取内容作为 v1 */
+  async function addOrigin(): Promise<{ ok: boolean; message: string }> {
+    const a = api();
+    if (!a) return { ok: false, message: '当前环境不支持文件操作' };
+    const filePath = await a.selectFile();
+    if (!filePath) return { ok: false, message: '' }; // 用户取消
+    try {
+      const { content, hash } = await a.readWithHash(filePath);
+      const name = basename(filePath);
+      const existing = origins.value.find((o) => o.diskPath === filePath);
+      if (existing) {
+        return { ok: false, message: `「${name}」已添加，请勿重复添加` };
+      }
+      const created = await specSyncService.createOrigin({
+        name,
+        diskPath: filePath,
+        currentVersion: 1,
+        versions: [{ version: 1, content, hash, createdAt: new Date() }],
+      });
+      origins.value.push(created);
+      return { ok: true, message: `已添加原稿「${name}」` };
+    } catch (e) {
+      return { ok: false, message: `添加失败：${(e as Error).message}` };
+    }
+  }
+
+  /** 手动打点：把磁盘当前内容记录为新版本（若内容未变则不新增） */
+  async function recordVersion(originId: number): Promise<{ ok: boolean; message: string }> {
+    const origin = origins.value.find((o) => o.id === originId);
+    const a = api();
+    if (!origin || origin.id === undefined) return { ok: false, message: '原稿不存在' };
+    if (!a) return { ok: false, message: '当前环境不支持文件操作' };
+    try {
+      const { content, hash } = await a.readWithHash(origin.diskPath);
+      const latest = origin.versions[origin.versions.length - 1];
+      if (latest && latest.hash === hash) {
+        return { ok: false, message: '原稿内容未变化，无需新版本' };
+      }
+      const nextVersion = origin.currentVersion + 1;
+      const updated = await specSyncService.updateOrigin(origin.id, {
+        currentVersion: nextVersion,
+        versions: [
+          ...origin.versions,
+          { version: nextVersion, content, hash, createdAt: new Date() },
+        ],
+      });
+      origins.value = origins.value.map((o) => (o.id === originId ? updated : o));
+      return { ok: true, message: `已记录 v${nextVersion}` };
+    } catch (e) {
+      return { ok: false, message: `记录失败：${(e as Error).message}` };
+    }
+  }
+
+  /** 挂载原稿到项目目录：首次把原稿最新版写入项目文件 */
+  async function addLink(
+    originId: number,
+    projectPath: string,
+    targetPathInput: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const origin = origins.value.find((o) => o.id === originId);
+    const a = api();
+    if (!origin || origin.id === undefined) return { ok: false, message: '原稿不存在' };
+    if (!a) return { ok: false, message: '当前环境不支持文件操作' };
+    const targetPath = (targetPathInput.trim() || basename(origin.name)).replace(/^\/+/, '');
+    const fullPath = `${projectPath.replace(/[\\/]+$/, '')}\\${targetPath.replace(/\//g, '\\')}`;
+    try {
+      // 避免重复挂载同一 项目+路径
+      const dup = links.value.find(
+        (l) => l.originFileId === originId && l.projectId === projectPath && l.targetPath === targetPath
+      );
+      if (dup) return { ok: false, message: '该项目已挂载此原稿的相同路径' };
+
+      const latest = origin.versions[origin.versions.length - 1];
+      await a.atomicWrite(fullPath, latest.content);
+      const created = await specSyncService.createLink({
+        projectId: projectPath,
+        projectPath,
+        originFileId: origin.id,
+        targetPath,
+        baseVersion: origin.currentVersion,
+        syncCount: 0,
+        lastSyncAt: new Date(),
+        conflictState: false,
+        conflicts: [],
+      });
+      links.value.push(created);
+      return { ok: true, message: `已挂载到 ${basename(projectPath)}` };
+    } catch (e) {
+      return { ok: false, message: `挂载失败：${(e as Error).message}` };
+    }
+  }
+
+  /**
+   * 一键同步某个原稿到所有挂载项目。
+   */
+  async function syncOrigin(originId: number): Promise<SyncReport> {
+    const a = api();
+    if (!a) {
+      return { newVersion: null, items: [{ linkId: 0, projectPath: '', targetPath: '', status: 'error', message: '不支持文件操作' }] };
+    }
+    let origin = origins.value.find((o) => o.id === originId);
+    if (!origin || origin.id === undefined) {
+      return { newVersion: null, items: [{ linkId: 0, projectPath: '', targetPath: '', status: 'error', message: '原稿不存在' }] };
+    }
+
+    isSyncing.value = true;
+    const report: SyncReport = { newVersion: null, items: [] };
+    try {
+      // ── 步骤 1：自动检测原稿变化并生成新版本 ──────────────────────────
+      try {
+        const { content, hash } = await a.readWithHash(origin.diskPath);
+        const latest = origin.versions[origin.versions.length - 1];
+        if (latest && latest.hash !== hash) {
+          const nextVersion = origin.currentVersion + 1;
+          const updated = await specSyncService.updateOrigin(origin.id, {
+            currentVersion: nextVersion,
+            versions: [...origin.versions, { version: nextVersion, content, hash, createdAt: new Date() }],
+          });
+          origin = updated;
+          origins.value = origins.value.map((o) => (o.id === originId ? updated : o));
+          report.newVersion = nextVersion;
+        }
+      } catch (e) {
+        // 原稿磁盘读取失败（可能被移动/删除）：仍用已有最新版本继续同步其它项目
+        report.items.push({
+          linkId: 0, projectPath: origin.diskPath, targetPath: '', status: 'error',
+          message: `读取原稿失败，沿用已存最新版本：${(e as Error).message}`,
+        });
+      }
+
+      const originLatest = origin.versions[origin.versions.length - 1];
+      const targetLinks = links.value.filter((l) => l.originFileId === originId);
+
+      // ── 步骤 2~5：逐项目三方合并 ──────────────────────────────────────
+      for (const link of targetLinks) {
+        if (link.id === undefined) continue;
+        const fullPath = `${link.projectPath.replace(/[\\/]+$/, '')}\\${link.targetPath.replace(/\//g, '\\')}`;
+        try {
+          const baseVersion = Math.min(link.baseVersion, origin.currentVersion);
+          const baseSnapshot = origin.versions.find((v) => v.version === baseVersion);
+          const base = baseSnapshot?.content ?? '';
+
+          let target = '';
+          try { target = await (window.electronAPI!.fs.readFile(fullPath) as Promise<string>); }
+          catch { target = ''; } // 文件不存在 → 空，视为新增
+
+          const mergeResult = await a.merge(base, originLatest.content, target);
+
+          // 同步前备份
+          await a.backup(String(link.id), fullPath);
+
+          if (mergeResult.hasConflict) {
+            await a.atomicWrite(fullPath, mergeResult.merged);
+            const conflicts: SpecConflictBlock[] = mergeResult.conflicts.map((c) => ({
+              index: c.index, origin: c.origin, target: c.target, resolution: null,
+            }));
+            const updatedLink = await specSyncService.updateLink(link.id, {
+              conflictState: true,
+              conflicts,
+              lastSyncAt: new Date(),
+            });
+            links.value = links.value.map((l) => (l.id === link.id ? updatedLink : l));
+            report.items.push({
+              linkId: link.id, projectPath: link.projectPath, targetPath: link.targetPath,
+              status: 'conflict', message: '存在冲突，需人工裁决', conflictCount: conflicts.length,
+            });
+          } else {
+            await a.atomicWrite(fullPath, mergeResult.merged);
+            const updatedLink = await specSyncService.updateLink(link.id, {
+              baseVersion: origin.currentVersion,
+              syncCount: (link.syncCount ?? 0) + 1,
+              conflictState: false,
+              conflicts: [],
+              lastSyncAt: new Date(),
+            });
+            links.value = links.value.map((l) => (l.id === link.id ? updatedLink : l));
+            report.items.push({
+              linkId: link.id, projectPath: link.projectPath, targetPath: link.targetPath,
+              status: mergeResult.merged === target ? 'unchanged' : 'synced',
+              message: mergeResult.merged === target ? '无变化' : '已同步',
+            });
+          }
+        } catch (e) {
+          report.items.push({
+            linkId: link.id, projectPath: link.projectPath, targetPath: link.targetPath,
+            status: 'error', message: `失败：${(e as Error).message}`,
+          });
+        }
+      }
+      return report;
+    } finally {
+      isSyncing.value = false;
+    }
+  }
+
+  /**
+   * 裁决冲突：按用户选择生成干净文本，原子写回，清除冲突并推进 baseVersion。
+   */
+  async function resolveLinkConflicts(
+    linkId: number,
+    decisions: { index: number; choice: 'origin' | 'target' | 'both' }[]
+  ): Promise<{ ok: boolean; message: string }> {
+    const a = api();
+    const link = links.value.find((l) => l.id === linkId);
+    if (!link || link.id === undefined) return { ok: false, message: '挂载不存在' };
+    if (!a) return { ok: false, message: '不支持文件操作' };
+    try {
+      const fullPath = `${link.projectPath.replace(/[\\/]+$/, '')}\\${link.targetPath.replace(/\//g, '\\')}`;
+      const conflicted = await (window.electronAPI!.fs.readFile(fullPath) as Promise<string>);
+      const { resolved, remaining } = await a.resolveConflicts(conflicted, decisions);
+      if (remaining > 0) {
+        return { ok: false, message: `仍有 ${remaining} 处未裁决` };
+      }
+      await a.atomicWrite(fullPath, resolved);
+      const origin = origins.value.find((o) => o.id === link.originFileId);
+      const updated = await specSyncService.updateLink(link.id, {
+        conflictState: false,
+        conflicts: [],
+        baseVersion: origin?.currentVersion ?? link.baseVersion,
+        syncCount: (link.syncCount ?? 0) + 1,
+        lastSyncAt: new Date(),
+      });
+      links.value = links.value.map((l) => (l.id === linkId ? updated : l));
+      return { ok: true, message: '冲突已解决' };
+    } catch (e) {
+      return { ok: false, message: `解决失败：${(e as Error).message}` };
+    }
+  }
+
+  /** 回滚：从备份恢复到项目文件，并把 baseVersion 退回同步前 */
+  async function rollback(linkId: number, backupPath: string): Promise<{ ok: boolean; message: string }> {
+    const a = api();
+    const link = links.value.find((l) => l.id === linkId);
+    if (!link || link.id === undefined) return { ok: false, message: '挂载不存在' };
+    if (!a) return { ok: false, message: '不支持文件操作' };
+    try {
+      const fullPath = `${link.projectPath.replace(/[\\/]+$/, '')}\\${link.targetPath.replace(/\//g, '\\')}`;
+      await a.restore(backupPath, fullPath);
+      // 退回一个版本（同步推进了一版）
+      const rollbackVersion = Math.max(1, link.baseVersion - 1);
+      const updated = await specSyncService.updateLink(link.id, {
+        baseVersion: rollbackVersion,
+        conflictState: false,
+        conflicts: [],
+      });
+      links.value = links.value.map((l) => (l.id === linkId ? updated : l));
+      return { ok: true, message: '已回滚' };
+    } catch (e) {
+      return { ok: false, message: `回滚失败：${(e as Error).message}` };
+    }
+  }
+
+  async function removeLink(linkId: number): Promise<void> {
+    if (linkId === undefined) return;
+    await specSyncService.deleteLink(linkId);
+    links.value = links.value.filter((l) => l.id !== linkId);
+  }
+
+  async function removeOrigin(originId: number): Promise<void> {
+    if (originId === undefined) return;
+    await specSyncService.deleteOrigin(originId);
+    origins.value = origins.value.filter((o) => o.id !== originId);
+    links.value = links.value.filter((l) => l.originFileId !== originId);
+  }
+
+  return {
+    origins, links, isLoading, isSyncing, linksByOrigin, conflictCount,
+    loadAll, addOrigin, recordVersion, addLink, syncOrigin,
+    resolveLinkConflicts, rollback, removeLink, removeOrigin,
+  };
+}

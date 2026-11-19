@@ -151,6 +151,25 @@
             </div>
         </UiPanel>
 
+        <!-- 技能根目录：所有 Agent 共用的统一目录，各 Agent 技能按子目录区分（留空用默认） -->
+        <UiPanel :title="'技能根目录'" body="rows" data-settings-anchor="skill-download">
+            <UiSettingRow title="统一技能根目录" description="所有 Agent 的技能都存放在这个根目录下，按 Agent 名分子目录（如 WorkBuddy 技能在 workbuddy 子目录）。留空则使用默认目录。">
+                <span class="backup-settings__inline">
+                    <NInput
+                        v-model:value="skillDownloadRoot"
+                        class="backup-settings__skillroot"
+                        placeholder="例如 D:\skills"
+                        clearable
+                        @keyup.enter="saveSkillDownloadRoot"
+                    />
+                    <NButton :loading="skillRootSaving" @click="saveSkillDownloadRoot">保存</NButton>
+                </span>
+            </UiSettingRow>
+            <UiSettingRow title="已下载技能指纹去重" description="一键下载会按 skillId + 版本指纹对比，任意目录下已存在同版本技能则自动跳过，不重复下载。">
+                <span class="backup-settings__meta">自动启用</span>
+            </UiSettingRow>
+        </UiPanel>
+
         <!-- 数据库维护 -->
         <UiPanel :title="t('dataManagement.databaseMaintenance')" body="rows">
             <template #actions><span class="backup-settings__meta">{{ t('dataBackup.maintenanceHint') }}</span></template>
@@ -170,7 +189,7 @@
 </template>
 
 <script setup lang="ts">
-import { NButton, NCheckbox, NIcon, NInputNumber, NPopconfirm, NSelect, NSwitch, NTooltip, useDialog, useMessage } from "naive-ui";
+import { NButton, NCheckbox, NIcon, NInput, NInputNumber, NPopconfirm, NSelect, NSwitch, NTooltip, useDialog, useMessage } from "naive-ui";
 import { InfoCircle, Plus, Refresh, Trash } from "@vicons/tabler";
 import UiAlert from '@/components/ui/UiAlert.vue';
 import UiPanel from '@/components/ui/UiPanel.vue';
@@ -180,6 +199,7 @@ import { ref, computed, h, onMounted, onUnmounted } from "vue";
 import { useI18n } from 'vue-i18n';
 import { useDataManagement } from '@renderer/composables/useDataManagement';
 import { PlatformDetector } from '@shared/platform';
+import { api } from '@/lib/api';
 import { CloudBackupAPI } from '@/lib/api/cloud-backup.api';
 import type { FullBackupImportSummary } from '@/lib/api/data-management.api';
 import {
@@ -375,6 +395,37 @@ const activeExport = ref<'full' | 'selective' | null>(null);
 const fullExportLoading = computed(() => !!loading.value.export && activeExport.value === 'full');
 const selectiveExportLoading = computed(() => !!loading.value.export && activeExport.value === 'selective');
 
+// ─── 统一技能根目录（所有 Agent 共用 skillsRoot 设置键，与技能商店页共用）─────
+const skillDownloadRoot = ref('');
+const skillRootSaving = ref(false);
+
+const loadSkillDownloadRoot = async () => {
+    try {
+        const v = await api.settingValues.string.get.query({ key: 'skillsRoot' });
+        skillDownloadRoot.value = v || '';
+    } catch {
+        /* 读取失败保持为空 */
+    }
+};
+
+const saveSkillDownloadRoot = async () => {
+    skillRootSaving.value = true;
+    try {
+        const value = skillDownloadRoot.value.trim();
+        await api.settingValues.string.set.mutate({
+            key: 'skillsRoot',
+            value,
+            description: '统一技能根目录（所有 Agent 共用，按 Agent 名分子目录）',
+        });
+        skillDownloadRoot.value = value;
+        message.success(value ? '技能根目录已保存' : '已清空技能根目录（将使用默认目录）');
+    } catch (e) {
+        message.error(e instanceof Error ? e.message : '保存技能下载目录失败');
+    } finally {
+        skillRootSaving.value = false;
+    }
+};
+
 // 事件处理函数
 const handleCreateBackup = async () => {
     await createBackup();
@@ -509,6 +560,7 @@ const requestClearDatabase = () => {
         },
     });
 };
+
 
 const loadStorageConfigs = async () => {
     try {
@@ -652,6 +704,7 @@ onMounted(async () => {
         loadStorageConfigs(),
         loadAutomaticBackupSettings(),
         refreshDataStats(),
+        loadSkillDownloadRoot(),
     ]);
     notifyResult();
 });
@@ -694,6 +747,11 @@ onUnmounted(() => {
 .backup-settings__number {
     width: 120px;
 }
+
+.backup-settings__skillroot {
+    width: 320px;
+}
+
 
 .backup-settings__icon {
     width: 28px;

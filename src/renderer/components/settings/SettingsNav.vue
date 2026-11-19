@@ -3,12 +3,19 @@
     <span class="ui-title-section settings-nav__title">{{ t('settings.title') }}</span>
     <template v-for="group in groups" :key="group.key">
       <span class="ui-overline settings-nav__group">{{ group.label }}</span>
-      <button v-for="item in group.items" :key="item.key" type="button" class="settings-nav__item"
-        :class="{ 'is-active': item.key === active }" :aria-current="item.key === active ? 'page' : undefined"
-        @click="emit('select', item.key)">
-        <NIcon :size="16" class="settings-nav__icon"><component :is="item.icon" /></NIcon>
-        <span>{{ item.label }}</span>
-      </button>
+      <template v-for="item in group.items" :key="item.key">
+        <button type="button" class="settings-nav__item"
+          :class="{ 'is-active': item.key === active }" :aria-current="item.key === active ? 'page' : undefined"
+          @click="emit('select', item.key)">
+          <NIcon :size="16" class="settings-nav__icon"><component :is="item.icon" /></NIcon>
+          <span>{{ item.label }}</span>
+          <NIcon v-if="item.branchSlot" :size="12" class="settings-nav__caret" :class="{ 'is-open': item.key === active }">
+            <ChevronRight />
+          </NIcon>
+        </button>
+        <!-- 该项有子级时（目前只有「模型管理」），只在它处于激活状态时展开子级树 -->
+        <slot v-if="item.branchSlot && item.key === active" :name="item.branchSlot" />
+      </template>
     </template>
   </nav>
 </template>
@@ -16,6 +23,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { NIcon } from 'naive-ui'
+import { ChevronRight } from '@vicons/tabler'
 import type { SettingsNavGroup } from './types'
 
 defineProps<{
@@ -87,5 +95,17 @@ const { t } = useI18n()
 
 .settings-nav__item.is-active .settings-nav__icon {
   color: var(--accent-primary);
+}
+
+/* 有子级的项（模型管理）右侧显示展开指示 */
+.settings-nav__caret {
+  flex: none;
+  margin-left: auto;
+  color: var(--content-tertiary);
+  transition: transform 0.15s ease;
+}
+
+.settings-nav__caret.is-open {
+  transform: rotate(90deg);
 }
 </style>

@@ -57,7 +57,23 @@
         "!node_modules/js-tiktoken/dist/ranks/**"
     ],
     "asarUnpack": [],
-    "extraResources": [],
+    "extraResources": [
+        {
+            "from": "resources/agent-scanner",
+            "to": "agent-scanner",
+            "filter": ["**/*"]
+        },
+        {
+            "from": "resources/legacy",
+            "to": "legacy",
+            "filter": ["**/*"]
+        },
+        {
+            "from": "resources/everything",
+            "to": "everything",
+            "filter": ["**/*"]
+        }
+    ],
     "nsis": {
         "oneClick": false,
         "perMachine": false,

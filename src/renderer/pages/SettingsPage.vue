@@ -1,15 +1,41 @@
 <template>
     <div class="settings-page">
-        <SettingsNav class="settings-page__nav" :groups="navGroups" :active="activeSettingKey" @select="handleMenuSelect" />
+        <SettingsNav class="settings-page__nav" :groups="navGroups" :active="activeSettingKey" @select="handleMenuSelect">
+            <!-- 模型管理下的三级树：筛选 → 服务分组 → 模型（名字上带开关） -->
+            <template #models-tree>
+                <ModelNavTree v-if="!modelWorkspace.loading.value" :configs="modelWorkspace.configs.value"
+                    :selected-id="modelWorkspace.selectedConfigId.value"
+                    :filter="modelWorkspace.activeFilter.value"
+                    :search="modelWorkspace.searchText.value"
+                    :toggling-id="modelWorkspace.togglingConfigId.value"
+                    @select="handleModelSelect" @toggle="(c, v) => modelWorkspace.toggleConfig(c, v)"
+                    @update:filter="v => (modelWorkspace.activeFilter.value = v)"
+                    @update:search="v => (modelWorkspace.searchText.value = v)"
+                    @create="() => modelsPageRef?.openAddConfigModal()" />
+            </template>
+        </SettingsNav>
 
         <div class="settings-page__compact">
             <NSelect :value="activeSettingKey" :options="compactMenuOptions" :placeholder="t('settings.selectSection')"
                 @update:value="handleMenuSelect" />
         </div>
 
-        <NScrollbar class="settings-page__scroll" trigger="hover">
+        <!-- 模型工作区：双栏，占满内容区，不套 reading-width，也不套滚动容器 -->
+        <ModelsPage v-if="activeSettingKey === 'models'" ref="modelsPageRef" class="settings-page__workspace"
+            :workspace="modelWorkspace" :auto-create="autoCreateModel"
+            @config-saved="config => emit('model-config-saved', config)" />
+
+        <NScrollbar v-else class="settings-page__scroll" trigger="hover">
             <div ref="contentRef" class="settings-content">
                 <UiPageHeader v-if="showPageHeader" :title="currentSectionTitle" :description="currentSectionDescription" />
+
+                <!-- 引导提示：三步各自只在本栏未完成时出现，完成后自动消失 -->
+                <SettingsHint
+                    v-if="capabilities.cloudBackup && activeSettingKey === 'cloud-backup' && syncConfigured === false"
+                    :index="3" :title="t('settings.hints.syncTitle')" :description="syncHintDescription" />
+
+                <SettingsHint v-if="activeSettingKey === 'data-management' && promptCount === 0" :index="2"
+                    :title="t('settings.hints.importTitle')" :description="t('settings.hints.importDescription')" />
 
                 <!-- 数据同步 -->
                 <DataSyncSettings v-if="capabilities.cloudBackup && activeSettingKey === 'cloud-backup'" />
@@ -17,7 +43,7 @@
                 <!-- 数据备份 -->
                 <DataManagementSettings v-if="activeSettingKey === 'data-management'" @navigate-section="handleMenuSelect" />
 
-                <!-- 通用设置：外观和语言 -->
+                <!-- 通用设置：外观、语言、技能下载目录 -->
                 <template v-if="activeSettingKey === 'general'">
                     <AppearanceSettings :model-value="{ themeSource: settings.themeSource }"
                         @update:model-value="(val) => { settings.themeSource = val.themeSource; updateSetting(); }" />
@@ -44,6 +70,8 @@
                 <!-- 关于页自带带图标的页头 -->
                 <AboutSettings v-if="activeSettingKey === 'about'" />
 
+                <GithubTokenSettings v-if="activeSettingKey === 'github'" />
+
                 <UiPanel v-if="activeSettingKey === 'laboratory' && isDevelopment">
                     <LaboratoryPanel />
                 </UiPanel>
@@ -56,9 +84,13 @@
 import { ref, reactive, onMounted, onBeforeUnmount, computed, nextTick, watch } from "vue";
 import { useI18n } from '~/composables/useI18n'
 import { NScrollbar, NSelect, useMessage } from "naive-ui";
-import { Cloud, Database, Flask, InfoCircle, Keyboard, Power, Rocket, Settings, Terminal2, Wifi } from "@vicons/tabler";
+import { Cloud, Database, Flask, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Settings, Terminal2, Wifi } from "@vicons/tabler";
 import LaboratoryPanel from "@/components/example/LaboratoryPanel.vue";
+import ModelsPage from "@/pages/ModelsPage.vue";
+import ModelNavTree from "@/components/models/ModelNavTree.vue";
+import { useAIConfigWorkspace } from "@/composables/ai/useAIConfigWorkspace";
 import AboutSettings from "@/components/settings/AboutSettings.vue";
+import GithubTokenSettings from "@/components/settings/GithubTokenSettings.vue";
 import AppearanceSettings from "@/components/settings/AppearanceSettings.vue";
 import CliBridgeSettings from "@/components/settings/CliBridgeSettings.vue";
 import CloseBehaviorSettings from "@/components/settings/CloseBehaviorSettings.vue";
@@ -69,6 +101,7 @@ import NetworkProxySettings from "@/components/settings/NetworkProxySettings.vue
 import SettingsNav from "@/components/settings/SettingsNav.vue";
 import ShortcutSettings from "@/components/settings/ShortcutSettings.vue";
 import StartupBehaviorSettings from "@/components/settings/StartupBehaviorSettings.vue";
+import SettingsHint from "@/components/settings/SettingsHint.vue";
 import type { SettingsNavGroup } from "@/components/settings/types";
 import UiPageHeader from "@/components/ui/UiPageHeader.vue";
 import UiPanel from "@/components/ui/UiPanel.vue";
@@ -79,11 +112,18 @@ import { useTheme } from "~/composables/useTheme";
 // Props 定义
 interface Props {
     targetSection?: string;
+    /** 从别处「连接模型」过来时，进来就打开「添加配置」向导 */
+    autoCreateModel?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
-    targetSection: undefined
+    targetSection: undefined,
+    autoCreateModel: false
 });
+
+const emit = defineEmits<{
+    'model-config-saved': [config: unknown];
+}>();
 
 // 消息提示
 const message = useMessage();
@@ -110,6 +150,22 @@ const splitTargetSection = (target?: string) => {
 
 // 当前激活的设置项。兼容外部入口仍传入旧的外观、语言 key。
 const activeSettingKey = ref(splitTargetSection(props.targetSection).section || 'cloud-backup');
+
+const modelsPageRef = ref();
+// 模型树在导航里、详情在内容区，两边共用同一份状态，所以在这里创建
+const modelWorkspace = useAIConfigWorkspace();
+const handleModelSelect = (config: Parameters<typeof modelWorkspace.selectConfig>[0]) => {
+    modelWorkspace.selectConfig(config);
+};
+
+/** 引导提示的完成状态：null 表示还没读出来（此时不显示提示，避免闪一下） */
+const promptCount = ref<number | null>(null);
+const syncConfigured = ref<boolean | null>(null);
+
+// Web 版和 Windows 只能用 WebDAV，同步提示的说明不提 iCloud
+const syncHintDescription = computed(() =>
+    capabilities.icloud ? t('settings.hints.syncDescription') : t('settings.hints.syncDescriptionWebdav')
+);
 
 const contentRef = ref<HTMLElement>();
 let stopFollowingAnchor: (() => void) | null = null;
@@ -170,6 +226,7 @@ const settings = reactive({
 // 设置入口。系统组功能必须通过平台能力控制可见性。
 const settingItems = computed(() => {
     return [
+        { label: t('settings.sections.models'), key: "models", icon: Robot, visible: true, branchSlot: 'models-tree' },
         { label: t('settings.sections.cloudBackup'), key: "cloud-backup", icon: Cloud, visible: capabilities.cloudBackup },
         { label: t('settings.sections.dataManagement'), key: "data-management", icon: Database, visible: true },
         { label: t('settings.sections.general'), key: "general", icon: Settings, visible: true },
@@ -178,22 +235,24 @@ const settingItems = computed(() => {
         { label: t('settings.sections.shortcuts'), key: "shortcuts", icon: Keyboard, visible: capabilities.globalShortcuts },
         { label: t('settings.sections.networkProxy'), key: "network-proxy", icon: Wifi, visible: capabilities.systemProxy },
         { label: t('settings.sections.cliBridge'), key: "cli-bridge", icon: Terminal2, visible: capabilities.cliBridge },
+        { label: t('settings.sections.github'), key: "github", icon: Key, visible: true },
         { label: t('settings.sections.about'), key: "about", icon: InfoCircle, visible: true },
         ...(isDevelopment ? [{ label: t('settings.sections.laboratory'), key: "laboratory", icon: Flask, visible: true }] : []),
     ].filter(option => option.visible)
         .map(({ visible, ...option }) => option);
 });
 
-// V5 分组：数据（同步、备份）/ 偏好（通用、启动、关闭、快捷键）/ 系统（代理、CLI）/ 其他（关于）
+// V5 分组：AI（模型）/ 数据（同步、备份）/ 偏好（通用、启动、关闭、快捷键）/ 系统（代理、CLI）/ 其他（关于）
 const navGroups = computed<SettingsNavGroup[]>(() => {
     const items = settingItems.value;
     const pick = (...keys: string[]) => items.filter(item => keys.includes(item.key));
 
     return [
+        { key: 'ai', label: t('settings.groups.ai'), items: pick('models') },
         { key: 'data', label: t('settings.groups.data'), items: pick('cloud-backup', 'data-management') },
         { key: 'preferences', label: t('settings.groups.preferences'), items: pick('general', 'startup-behavior', 'close-behavior', 'shortcuts') },
         { key: 'system', label: t('settings.groups.system'), items: pick('network-proxy', 'cli-bridge') },
-        { key: 'other', label: t('settings.groups.other'), items: pick('about', 'laboratory') },
+        { key: 'other', label: t('settings.groups.other'), items: pick('github', 'about', 'laboratory') },
     ].filter(group => group.items.length > 0);
 });
 
@@ -210,8 +269,8 @@ const ensureActiveSettingIsVisible = () => {
     }
 };
 
-// 快捷键和关于页自己画页头
-const showPageHeader = computed(() => !['shortcuts', 'about'].includes(activeSettingKey.value));
+// 快捷键和关于页自己画页头；模型是双栏工作区，也不需要统一页头
+const showPageHeader = computed(() => !['shortcuts', 'about', 'models'].includes(activeSettingKey.value));
 const currentSectionTitle = computed(() => settingItems.value.find(option => option.key === activeSettingKey.value)?.label || '');
 const currentSectionDescription = computed(() => t(`settings.sectionDescriptions.${activeSettingKey.value}.description`));
 
@@ -294,7 +353,28 @@ onMounted(async () => {
     initLocale(); // 初始化语言设置
     ensureActiveSettingIsVisible();
     await loadSettings();
+    void loadOnboardingState();
+    // 导航里的模型树要立刻有数据
+    void modelWorkspace.loadConfigs();
 });
+
+/** 读「开始之前」三项的完成状态；读不到就保持 null，宁可不显示提示也不要误显示 */
+const loadOnboardingState = async () => {
+    try {
+        const { PromptService } = await import('@/lib/services/prompt.service');
+        const result = await PromptService.getInstance().getAllPrompts();
+        promptCount.value = result.total ?? result.data?.length ?? 0;
+    } catch {
+        promptCount.value = null;
+    }
+    try {
+        const { CloudBackupAPI } = await import('@/lib/api/cloud-backup.api');
+        const configs = await CloudBackupAPI.getStorageConfigs();
+        syncConfigured.value = configs.some(config => config.enabled);
+    } catch {
+        syncConfigured.value = null;
+    }
+};
 
 // 监听 props 变化，自动跳转到对应设置页面
 watch(() => props.targetSection, (newTargetSection) => {
@@ -329,6 +409,13 @@ watch(navGroups, () => {
 }
 
 .settings-page__scroll {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* 模型工作区：双栏占满，不套 reading-width */
+.settings-page__workspace {
     flex: 1;
     min-width: 0;
     min-height: 0;

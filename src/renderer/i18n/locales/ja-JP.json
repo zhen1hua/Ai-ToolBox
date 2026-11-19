@@ -754,8 +754,8 @@
     "rail": {
       "navigation": "メインナビゲーション",
       "prompts": "プロンプト",
-      "models": "モデル",
       "settings": "設定",
+      "specsync": "仕様同期",
       "launcher": "ランチャー",
       "launcherWithShortcut": "ランチャー（{shortcut}）"
     },
@@ -1116,6 +1116,7 @@
   },
   "settings": {
     "groups": {
+      "ai": "AI",
       "data": "データ",
       "other": "その他",
       "preferences": "環境設定",
@@ -1174,6 +1175,9 @@
       "general": {
         "description": "外観と表示言語",
         "title": "一般設定"
+      },
+      "models": {
+        "description": "AI サービスを接続・有効化／無効化し、既定のモデルを設定します"
       }
     },
     "sections": {
@@ -1186,11 +1190,20 @@
       "laboratory": "ラボ",
       "networkProxy": "ネットワークプロキシ",
       "shortcuts": "ショートカット",
-      "startup": "起動"
+      "startup": "起動",
+      "models": "モデル管理"
     },
     "selectSection": "設定項目を選択",
     "settingsMenu": "設定ナビゲーション",
-    "title": "設定"
+    "title": "設定",
+    "hints": {
+      "modelDescription": "OpenAI 互換 API、Anthropic、Ollama などのオンライン／ローカルサービスに対応しています。接続すると AI がプロンプトを作成できます。",
+      "importTitle": "既存データを読み込む",
+      "importDescription": "バックアップファイルからプロンプト、カテゴリ、モデル設定を復元します。",
+      "syncTitle": "複数デバイス同期を有効にする",
+      "syncDescription": "WebDAV または iCloud でパソコンとスマートフォンの内容を揃えます。",
+      "syncDescriptionWebdav": "WebDAV で複数のデバイスの内容を揃えます。"
+    }
   },
   "settingsMessages": {
     "backupCreatedFailed": "バックアップの作成に失敗しました",
@@ -1435,7 +1448,6 @@
   },
   "promptOnboarding": {
     "aiHint": "AI がプロンプトを書き、差し替え可能な部分を見つけます",
-    "beforeYouStart": "始める前に",
     "describeTask": "作業を説明",
     "exampleEmail": "メール返信",
     "exampleEmailText": "受け取ったメールへの返信を下書きする。トーンと要点は差し替え可能",
@@ -1450,16 +1462,11 @@
     "lead": "データはこの端末にのみ保存されます。AI によく頼む作業を説明して始めましょう。",
     "needModel": "AI で生成するには先にモデルを接続してください",
     "placeholder": "例：毎週金曜に作業記録を週報にまとめる。プロジェクト名とトーンは差し替え可能",
-    "stepImport": "既存のデータをインポート",
-    "stepImportDescription": "バックアップからプロンプト、カテゴリ、モデル設定を復元",
-    "stepModel": "AI モデルを接続",
-    "stepModelDescription": "OpenAI 互換 API、Anthropic、Ollama などのオンライン／ローカルサービスに対応",
-    "stepSync": "複数デバイスの同期をオン",
-    "stepSyncDescription": "WebDAV または iCloud でパソコンとスマホを同期",
     "title": "よく使う指示を、すぐ使えるプロンプトに",
     "writeManually": "手動で作成",
     "describeFirst": "先に上の欄でタスクを説明してください",
-    "stepSyncDescriptionWebdav": "WebDAV でパソコンとスマホを同期"
+    "importHint": "以前のデータがありますか？",
+    "importHintAction": "バックアップから読み込む"
   },
   "promptUsage": {
     "note": "コピーするたびに入力値と生成テキストを記録します。この端末にのみ保存されます。",
@@ -1757,7 +1764,14 @@
     "systemPromptDefaultLanguageNote": "内蔵の既定プロンプトは中国語で書かれており、そのままモデルに送信されます。別の言語で指示したい場合は、独自の内容に書き換えてください。",
     "switchProviderTitle": "「{name}」に切り替えますか？",
     "switchProviderMessage": "入力済みの API キー、アドレス、モデル一覧はクリアされ、新しいプロバイダーに合わせて入力し直す必要があります。",
-    "switchProvider": "切り替え"
+    "switchProvider": "切り替え",
+    "enableAll": "すべて有効化",
+    "disableAll": "すべて無効化",
+    "enabledStat": "有効 {enabled} · 無効 {disabled}",
+    "toggleAria": "{name} を有効／無効にする",
+    "rename": "名前を変更",
+    "renameHint": "タイトルをクリックするとこのモデル設定の名前を変更できます",
+    "renamePlaceholder": "モデル名を入力"
   },
   "mobileNav": {
     "label": "メインナビゲーション",

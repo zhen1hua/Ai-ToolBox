@@ -11,6 +11,9 @@ import { AIConfigService } from './ai-config.service';
 import { AIGenerationHistoryService } from './ai-generation-history.service';
 import { AppSettingsService } from './app-settings.service';
 import { DatabaseServiceManager } from './database-manager.service';
+import { GithubProjectService } from './github-project.service';
+import { SkillStoreService } from './skill-store.service';
+import { AgentProjectService } from './agent-project.service';
 
 // 导出所有服务类
 export { BaseDatabaseService } from './base-database.service';
@@ -45,3 +48,13 @@ export const promptService = PromptService.getInstance();
 export const aiConfigService = AIConfigService.getInstance();
 export const aiGenerationHistoryService = AIGenerationHistoryService.getInstance();
 export const appSettingsService = AppSettingsService.getInstance();
+
+// 迁移自 PromptHub：GitHub 项目库 / 技能商店 / Agent 项目
+export { GithubProjectService, githubProjectService } from './github-project.service';
+export type { GithubProjectQuery } from './github-project.service';
+export { SkillStoreService, skillStoreService } from './skill-store.service';
+export type { RegistrySkillLite } from './skill-store.service';
+export { AgentProjectService, agentProjectService } from './agent-project.service';
+
+// 规范文件同步（三方合并）
+export { SpecSyncService, specSyncService } from './spec-sync.service';

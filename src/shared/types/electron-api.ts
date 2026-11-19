@@ -133,6 +133,28 @@ export default interface ElectronApi {
     unlink: (filePath: string) => Promise<{ success: boolean }>
   }
 
+  // 规范文件同步（三方合并）
+  specSync: {
+    merge: (base: string, origin: string, target: string) => Promise<{
+      merged: string
+      conflicts: { index: number; origin: string; target: string }[]
+      hasConflict: boolean
+    }>
+    parseConflicts: (text: string) => Promise<{ index: number; origin: string; target: string }[]>
+    resolveConflicts: (
+      text: string,
+      decisions: { index: number; choice: 'origin' | 'target' | 'both' }[]
+    ) => Promise<{ resolved: string; remaining: number }>
+    readWithHash: (filePath: string) => Promise<{ content: string; hash: string }>
+    hash: (content: string) => Promise<string>
+    atomicWrite: (filePath: string, content: string) => Promise<{ success: boolean }>
+    backup: (linkId: string, filePath: string) => Promise<string | null>
+    listBackups: (linkId: string) => Promise<{ path: string; mtime: Date }[]>
+    restore: (backupPath: string, targetPath: string) => Promise<{ success: boolean }>
+    selectFile: () => Promise<string | null>
+    selectDirectory: () => Promise<string | null>
+  }
+
   // 云端备份功能
   cloud: {
     checkICloudAvailability: () => Promise<ICloudAvailability>
@@ -206,6 +228,200 @@ export default interface ElectronApi {
   shell: {
     openPath: (path: string) => Promise<{ success: boolean; error?: string }>
     openExternal: (url: string) => Promise<{ success: boolean; error?: string }>
+  }
+
+  // 技能商店 & GitHub & Agent 项目
+  skillStore: {
+    /** 主进程代理网络请求，拉取远程 SKILL.md 等内容（绕 CORS） */
+    fetchRemoteContent: (url: string) => Promise<string>
+    /** 手动创建技能：写 SKILL.md 到技能目录 */
+    createManual: (payload: {
+      name: string
+      description?: string
+      content?: string
+    }) => Promise<{ dir: string; slug: string; name: string }>
+    /** 从 Git 仓库安装技能 */
+    installFromGit: (url: string) => Promise<{ dir: string; slug: string; name: string }>
+  }
+
+  github: {
+    /** 按链接批量抓取仓库元数据（主进程，无需 Token） */
+    fetchDrafts: (inputs: string[]) => Promise<import('./database').GithubDraft[]>
+    /** 自然语言搜索仓库（token 可选，raw=true 跳过规则解析） */
+    searchRepos: (
+      query: string,
+      perPage?: number,
+      token?: string,
+      raw?: boolean
+    ) => Promise<{ query: string; totalCount: number; items: import('./database').GithubDraft[] }>
+    /** 读取随包分发的旧版（PromptHub）GitHub 数据 */
+    readLegacyData: () => Promise<{
+      file: string
+      categories: Array<{ name?: string; sort?: number }>
+      projects: unknown[]
+    }>
+  }
+
+  workbuddy: {
+    /** 分页拉取 WorkBuddy 官方商城技能（可按分类筛选） */
+    listSkills: (
+      pageNum?: number,
+      pageSize?: number,
+      categories?: string[]
+    ) => Promise<{ total: number; skills: import('./database').WbSkillItem[] }>
+    /** 商城各分类技能数量（当日缓存：当日首次拉取后缓存，当天不再重算） */
+    categoryCounts: (keys: string[]) => Promise<{
+      counts: Record<string, number>
+      date: string
+      cached: boolean
+    }>
+    /** 获取技能下载地址 */
+    downloadUrl: (skillId: string) => Promise<string>
+    /** 下载并解压安装技能（支持断点续传） */
+    install: (
+      skillId: string,
+      rootDir?: string,
+      categoryDir?: string,
+      version?: string,
+      categories?: string[]
+    ) => Promise<{
+      dir: string
+      files: string[]
+      resumedFrom: number
+      bytes: number
+      pkgHash: string
+    }>
+    /** 适配安装：按目标 Agent 规范用 AI 改写后落到 {统一根}/{agentDir}/ 下 */
+    adaptInstall: (
+      skillId: string,
+      agentId: string,
+      rootDir?: string,
+      categoryDir?: string,
+      version?: string,
+      categories?: string[],
+      ai?: { apiUrl?: string; apiKey?: string; model?: string }
+    ) => Promise<{
+      dir: string
+      adapted: boolean
+      entryFile: string
+      warning?: string
+    }>
+    /** 批量下载（并发 2，逐条返回结果，含指纹去重跳过数） */
+    batchInstall: (skillIds: string[], rootDir?: string, concurrency?: number) => Promise<{
+      total: number
+      ok: number
+      skipped: number
+      failed: Array<{ skillId: string; error: string }>
+      done: Array<{ skillId: string; dir: string; files: number; resumedFrom: number }>
+    }>
+    /** 枚举商城全量清单（可选按分类），一键下载前展示数量/确认 */
+    enumerateAll: (categories?: string[]) => Promise<{
+      total: number
+      skills: import('./database').WbSkillItem[]
+    }>
+    /** 一键下载整个商店（或指定分类）到自定义目录，按官方分类分目录落盘 + 指纹去重 */
+    installAll: (rootDir: string, category?: string, concurrency?: number) => Promise<{
+      total: number
+      ok: number
+      skipped: number
+      failed: Array<{ skillId: string; error: string }>
+      done: Array<{ skillId: string; dir: string; files: number }>
+    }>
+    /** 指纹索引（已下载技能数） */
+    fingerprintIndex: (roots?: string[]) => Promise<{ count: number }>
+    /** 清理未完成的分片缓存 */
+    clearPartials: (rootDir?: string) => Promise<{ removed: number }>
+    /** 订阅批量下载进度，返回取消订阅函数 */
+    onBatchProgress: (callback: (progress: {
+      completed: number
+      total: number
+      skillId: string
+      ok: boolean
+      error?: string
+      /** 该条是否因指纹去重被跳过（一键下载时用） */
+      skipped?: boolean
+    }) => void) => () => void
+    /** 检查 WorkBuddy 登录态 */
+    authStatus: () => Promise<{
+      ok: boolean
+      email: string
+      nickname: string
+      domain: string
+      expiresAt: number | null
+      error?: string
+    }>
+    /** 默认技能安装根目录 */
+    defaultRoot: () => Promise<string>
+    // ── 本地已下载技能库（索引式对接 H:\workbuddy）─────────────────────────
+    /** 扫描/重建本地技能索引 */
+    localScan: (root?: string, force?: boolean) => Promise<{
+      root: string
+      total: number
+      builtAt: number
+      elapsedMs: number
+    }>
+    /** 本地索引分页查询（支持 query/category 过滤） */
+    localList: (opts?: {
+      root?: string
+      query?: string
+      category?: string
+      page?: number
+      pageSize?: number
+    }) => Promise<{
+      root: string
+      initialized: boolean
+      total: number
+      page: number
+      skills: import('./database').WbLocalSkillEntry[]
+    }>
+    /** 索引状态（不触发扫描） */
+    localStatus: (root?: string) => Promise<{
+      root: string
+      rootExists: boolean
+      initialized: boolean
+      total: number
+      builtAt: number
+    }>
+    /** 本地分类聚合 */
+    localCategories: (root?: string) => Promise<{
+      root: string
+      initialized: boolean
+      categories: Array<{ category: string; count: number }>
+    }>
+    /** 读取本地技能详情（SKILL.md + 元数据） */
+    localDetail: (
+      dir: string
+    ) => Promise<{
+      dir: string
+      content: string
+      meta: Record<string, unknown> | null
+      plugin: Record<string, unknown> | null
+      files: string[]
+    }>
+  }
+
+  agentProjects: {
+    /** 扫描本机 AI 开发项目（Python 扫描器，fingerprint 可选） */
+    scan: (options?: { fingerprint?: boolean }) => Promise<import('./database').AgentProject[]>
+    /** 读取上次扫描结果，不重新扫描 */
+    list: () => Promise<import('./database').AgentProject[]>
+    /** 在资源管理器中打开项目 */
+    open: (dirPath: string) => Promise<{ success: boolean; error?: string }>
+    /** 打开项目文件夹（兼容旧调用） */
+    openFolder: (dirPath: string) => Promise<void>
+    /** 清空空项目（yes=true 才实际删除） */
+    clearEmpty: (options?: { yes?: boolean }) => Promise<{ stdout: string; lines: string[] }>
+    /** 清理临时文件（yes=true 才实际清理） */
+    cleanTemp: (options?: { yes?: boolean }) => Promise<{ stdout: string; lines: string[] }>
+    /** AI 生成项目简介 */
+    intro: (
+      projectPath: string,
+      aiConfig?: { apiUrl?: string; apiKey?: string; model?: string }
+    ) => Promise<{ stdout: string; lines: string[] }>
+    /** 只取项目上下文，不调 AI */
+    context: (projectPath: string) => Promise<{ name: string; path: string; context: string }>
+    /** 检查 Python 运行时与扫描器是否就绪 */
+    checkEnv: () => Promise<{ scriptExists: boolean; scriptPath: string; pythonVersion: string }>
   }
 
   // 网络代理管理

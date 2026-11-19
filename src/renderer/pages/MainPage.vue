@@ -4,7 +4,10 @@ import { PlatformDetector } from '@shared/platform'
 
 import SettingsPage from './SettingsPage.vue'
 import PromptsPage from './PromptsPage.vue'
-import ModelsPage from './ModelsPage.vue'
+import GithubProjectsPage from './GithubProjectsPage.vue'
+import SkillStorePage from './SkillStorePage.vue'
+import AgentProjectsPage from './AgentProjectsPage.vue'
+import SpecSyncPage from './SpecSyncPage.vue'
 import AppRail from '~/components/layout/AppRail.vue'
 import AppStatusBar from '~/components/layout/AppStatusBar.vue'
 import SyncConflictModal from '~/components/sync/SyncConflictModal.vue'
@@ -13,11 +16,12 @@ import { useLauncherShortcut } from '~/composables/useLauncherShortcut'
 
 const currentView = ref<AppView>('prompts')
 const settingsTargetSection = ref<string>()
+/** 设置里的模型页是否要在挂载后立刻打开添加向导（从引导页「连接模型」过来时为 true） */
+const autoCreateModel = ref(false)
 const capabilities = PlatformDetector.getCapabilities()
 const launcher = useLauncherShortcut()
 
 // 组件引用
-const modelsPageRef = ref()
 const promptManagementPageRef = ref()
 
 // 提示词页切走时会被卸载，未保存的草稿和修改会跟着丢掉，所以离开前先让它确认
@@ -40,15 +44,19 @@ const handleNavigate = async (view: AppView) => {
 }
 
 const handleNavigateToAIConfig = async (options?: { returnToPrompts?: boolean }) => {
-    if (!(await canLeave('models'))) return
-    currentView.value = 'models'
+    if (!(await canLeave('settings'))) return
+    // 模型已并入设置：跳设置内的「模型」，并带上 autoCreateModel 直接打开添加向导
     returnToPromptsAfterModelSaved.value = Boolean(options?.returnToPrompts)
-    // 等待组件渲染完成后自动打开添加配置弹窗
+    settingsTargetSection.value = undefined
+    currentView.value = 'settings'
     await nextTick()
-    modelsPageRef.value?.openAddConfigModal?.()
+    settingsTargetSection.value = 'models'
+    autoCreateModel.value = true
 }
 
 const handleModelConfigSaved = () => {
+    // 向导关掉之后不再重复自动打开
+    autoCreateModel.value = false
     if (!returnToPromptsAfterModelSaved.value) return
     returnToPromptsAfterModelSaved.value = false
     currentView.value = 'prompts'
@@ -57,6 +65,8 @@ const handleModelConfigSaved = () => {
 const handleOpenSettings = async (targetSection?: string) => {
     if (!(await canLeave('settings'))) return
     returnToPromptsAfterModelSaved.value = false
+    // 从普通入口进设置时不要自动弹添加模型向导
+    autoCreateModel.value = false
     // 先清空旧目标，确保在设置页内切换后重复点击同一入口仍会触发定位。
     settingsTargetSection.value = undefined;
     currentView.value = 'settings'
@@ -105,8 +115,12 @@ onBeforeUnmount(() => removeShortcutNavigation?.())
             <main class="app-shell__content">
                 <PromptsPage v-if="currentView === 'prompts'" ref="promptManagementPageRef"
                     @navigate-to-ai-config="handleNavigateToAIConfig" @open-settings="handleOpenSettings" />
-                <ModelsPage v-else-if="currentView === 'models'" ref="modelsPageRef" @config-saved="handleModelConfigSaved" />
-                <SettingsPage v-else-if="currentView === 'settings'" :target-section="settingsTargetSection" />
+                <SettingsPage v-else-if="currentView === 'settings'" :target-section="settingsTargetSection"
+                    :auto-create-model="autoCreateModel" @model-config-saved="handleModelConfigSaved" />
+                <GithubProjectsPage v-else-if="currentView === 'github'" />
+                <SkillStorePage v-else-if="currentView === 'skillstore'" @open-settings="handleOpenSettings('data-management#skill-download')" />
+                <AgentProjectsPage v-else-if="currentView === 'agentprojects'" />
+                <SpecSyncPage v-else-if="currentView === 'specsync'" />
             </main>
         </div>
         <AppStatusBar @open-settings="handleOpenSettings" />

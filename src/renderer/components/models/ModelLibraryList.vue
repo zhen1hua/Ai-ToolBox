@@ -29,18 +29,35 @@
         @update:value="(value: ConfigFilter) => emit('update:filter', value)" />
     </div>
 
+    <div class="model-library__bulk">
+      <NButton size="tiny" quaternary :disabled="!enabledCount || bulkToggling" @click="emit('toggle-all', true)">
+        {{ t('models.enableAll') }}
+      </NButton>
+      <NButton size="tiny" quaternary :disabled="!disabledCount || bulkToggling" @click="emit('toggle-all', false)">
+        {{ t('models.disableAll') }}
+      </NButton>
+      <span class="model-library__bulk-stat">
+        {{ t('models.enabledStat', { enabled: enabledCount, disabled: disabledCount }) }}
+      </span>
+    </div>
+
     <NScrollbar class="model-library__scroll">
       <div class="model-library__items" role="listbox" :aria-label="t('models.title')">
-        <button v-for="config in configs" :key="config.id" type="button" role="option" class="model-item"
-          :class="{ 'is-active': config.id === selectedId }" :aria-selected="config.id === selectedId" @click="emit('select', config)">
+        <!-- 列表项用 div：里面要放开关，button 里嵌交互元素既不合规也会把点击事件一起触发 -->
+        <div v-for="config in configs" :key="config.id" role="option" tabindex="0" class="model-item"
+          :class="{ 'is-active': config.id === selectedId }" :aria-selected="config.id === selectedId"
+          @click="emit('select', config)" @keydown.enter.prevent="emit('select', config)"
+          @keydown.space.prevent="emit('select', config)">
           <span class="model-item__title">
             <span class="model-item__name" :class="{ 'is-disabled': !config.enabled }">{{ config.name }}</span>
             <span v-if="config.isPreferred && config.enabled" class="ui-tag model-item__tag">{{ t('models.preferred') }}</span>
-            <span v-else-if="config.enabled" class="ui-dot ui-dot--success" :aria-label="t('aiConfig.enabled')" />
-            <span v-else class="model-item__state">{{ t('models.disabled') }}</span>
           </span>
           <span class="model-item__meta">{{ metaText(config) }}</span>
-        </button>
+          <!-- 每个模型独立开关，不用进详情页 -->
+          <NSwitch class="model-item__switch" size="small" :value="config.enabled"
+            :loading="togglingId === config.id" :aria-label="t('models.toggleAria', { name: config.name })"
+            @click.stop @update:value="(value: boolean) => emit('toggle', config, value)" />
+        </div>
         <div v-if="!configs.length" class="model-library__empty">{{ t('aiConfig.workspace.noMatchingConfigs') }}</div>
       </div>
     </NScrollbar>
@@ -50,23 +67,27 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, NInput, NScrollbar, NSelect, NTooltip } from 'naive-ui'
+import { NButton, NIcon, NInput, NScrollbar, NSelect, NSwitch, NTooltip } from 'naive-ui'
 import { Plus, Search } from '@vicons/tabler'
 import type { AIConfig } from '@shared/types/ai'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import type { ConfigFilter } from '@/composables/ai/useAIConfigWorkspace'
 
-defineProps<{
+const props = defineProps<{
   configs: AIConfig[]
   total: number
   selectedId: number | null
   search: string
   filter: ConfigFilter
+  togglingId?: number | null
+  bulkToggling?: boolean
 }>()
 
 const emit = defineEmits<{
   select: [config: AIConfig]
   create: []
+  toggle: [config: AIConfig, enabled: boolean]
+  'toggle-all': [enabled: boolean]
   'update:search': [value: string]
   'update:filter': [value: ConfigFilter]
 }>()
@@ -99,6 +120,9 @@ const filterOptions = computed(() => [
   { value: 'local' as ConfigFilter, label: t('models.filterLocal') },
   { value: 'custom' as ConfigFilter, label: t('models.filterCustom') },
 ])
+
+const enabledCount = computed(() => props.configs.filter(config => config.enabled).length)
+const disabledCount = computed(() => props.configs.length - enabledCount.value)
 
 const metaText = (config: AIConfig) => {
   const model = config.defaultModel || config.customModel || t('aiConfig.workspace.noDefaultModel')
@@ -165,11 +189,13 @@ const metaText = (config: AIConfig) => {
 }
 
 .model-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: 8px 10px;
+  /* 右侧给开关留位，名称和元信息不会被压到开关下面 */
+  padding: 8px 44px 8px 10px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -177,6 +203,28 @@ const metaText = (config: AIConfig) => {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.model-item__switch {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+}
+
+.model-library__bulk {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 6px;
+}
+
+.model-library__bulk-stat {
+  flex: 1;
+  color: var(--content-tertiary);
+  font-size: var(--font-size-xs);
+  text-align: right;
+  white-space: nowrap;
 }
 
 .model-item:hover {

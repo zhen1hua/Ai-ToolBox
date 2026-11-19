@@ -133,6 +133,53 @@ export function useAIConfigWorkspace() {
         }
     }
 
+    /** 批量启用 / 停用：只处理状态不同的条目，减少写库次数 */
+    const bulkToggling = ref(false)
+    const setAllEnabled = async (enabled: boolean) => {
+        const targets = configs.value.filter(config => Boolean(config.id) && config.enabled !== enabled)
+        if (!targets.length) return
+        if (!enabled) {
+            const preferred = targets.find(config => config.isPreferred)
+            if (preferred && !(await askConfirm({
+                title: t('aiConfig.workspace.disablePreferredTitle'),
+                content: t('aiConfig.workspace.disablePreferredMessage'),
+                positiveText: t('aiConfig.workspace.disableAnyway'),
+            }))) return
+        }
+        bulkToggling.value = true
+        try {
+            for (const config of targets) {
+                await databaseService.aiConfig.updateAIConfig(config.id!, {
+                    enabled,
+                    ...(enabled ? {} : { isPreferred: false }),
+                })
+            }
+            await loadConfigs()
+        } catch (error) {
+            console.error('批量切换模型配置启用状态失败:', error)
+            message.error(t('aiConfig.updateFailed'))
+            await loadConfigs()
+        } finally {
+            bulkToggling.value = false
+        }
+    }
+
+    /** 就地改模型配置名：导航树、详情标题都跟着变 */
+    const renameConfig = async (config: AIConfig, name: string) => {
+        if (!config.id) return false
+        const next = name.trim()
+        if (!next || next === config.name) return false
+        try {
+            await databaseService.aiConfig.updateAIConfig(config.id, { name: next })
+            await loadConfigs()
+            return true
+        } catch (error) {
+            console.error('重命名模型配置失败:', error)
+            message.error(t('aiConfig.updateFailed'))
+            return false
+        }
+    }
+
     const setPreferred = async (config: AIConfig) => {
         if (!config.id || !config.enabled) return
         try {
@@ -329,7 +376,10 @@ export function useAIConfigWorkspace() {
         loadConfigs,
         selectConfig,
         toggleConfig,
+        setAllEnabled,
+        bulkToggling,
         setPreferred,
+        renameConfig,
         updateDefaultModel,
         deleteConfig,
         testConnection,

@@ -3094,6 +3094,7 @@ __metadata:
     jsdom: "npm:^24.1.0"
     langchain: "npm:^0.3.27"
     naive-ui: "npm:^2.41.0"
+    node-diff3: "npm:^2.0.0"
     nunjucks: "npm:^3.2.4"
     sass: "npm:^1.89.2"
     tsc-alias: "npm:^1.8.16"
@@ -7934,6 +7935,13 @@ __metadata:
   dependencies:
     semver: "npm:^7.3.5"
   checksum: 10c0/3fe6c273e4f9dd184bb8b959ba3d8afae7eade663611d82c8538c79ac3a7b8f1d136632ceb4bf8cdc46a851fc169407746996cf7d1096de9a186e0e70fca95fa
+  languageName: node
+  linkType: hard
+
+"node-diff3@npm:^2.0.0":
+  version: 2.1.2
+  resolution: "node-diff3@npm:2.1.2"
+  checksum: 10c0/27e28e7d535a306ee0d4c5d2e0cf533d68035f5c0fe1674e34c1dbc42a587d07f7e5c7f967c69677c1710a3864ecc4d6c86af1be190e6c377a008f426a9980fc
   languageName: node
   linkType: hard
 

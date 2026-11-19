@@ -15,8 +15,8 @@ import designTokens from '../../renderer/design-tokens.json';
  */
 const CONSTANTS = {
   WINDOW_DIMENSIONS: {
-    DEFAULT_WIDTH: 1080,
-    DEFAULT_HEIGHT: 720,
+    DEFAULT_WIDTH: 1200,
+    DEFAULT_HEIGHT: 800,
     MIN_WIDTH: 375, // 调整为移动端宽度，支持预览移动端效果
     MIN_HEIGHT: 660
   },
@@ -145,7 +145,9 @@ class WindowManager {
         console.log(CONSTANTS.LOG_MESSAGES.START_MINIMIZED);
         // 不显示窗口，直接保持隐藏状态
       } else {
-        this.mainWindow?.show();
+        // 用 showMainWindow 兜底：它会先 restore 被最小化的窗口、再 show + focus，
+        // 避免某些情况下窗口以最小化状态启动、用户看不到窗口误以为没启动。
+        this.showMainWindow();
       }
     });
   }

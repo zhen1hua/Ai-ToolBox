@@ -124,14 +124,27 @@ watch(() => JSON.stringify([filters.query, filters.scope, filters.categoryId, fi
   min-width: 0;
   padding: 14px 16px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-panel);
+  border-radius: 14px;
   background: var(--surface-primary);
   cursor: pointer;
+  /* 每张卡片独立：圆角 + 柔和阴影，hover 轻微抬起 */
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 4px 12px rgba(0, 0, 0, 0.06);
+  transition:
+    border-color 0.2s,
+    background 0.2s,
+    box-shadow 0.2s,
+    transform 0.2s;
 }
 
 .prompt-card:hover {
   border-color: var(--border-strong);
   background: var(--surface-secondary);
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.06),
+    0 8px 20px rgba(0, 0, 0, 0.1);
+  transform: translateY(-2px);
 }
 
 .prompt-card:focus-visible {

@@ -27,6 +27,7 @@
         "cap:sync": "cap sync",
         "cap:ios": "cap open ios",
         "cap:android": "cap open android",
+        "check": "node scripts/private/preflight.js --full --no-clean",
         "lint": "eslint --config config/eslint.config.mjs .",
         "lint:fix": "eslint --config config/eslint.config.mjs . --fix",
         "test": "vitest --config config/vitest.config.ts",
@@ -116,6 +117,7 @@
         "@langchain/core": "^0.3.57",
         "@langchain/ollama": "^0.2.1",
         "@langchain/openai": "^0.5.12",
+        "node-diff3": "^2.0.0",
         "uuid": "^11.1.0",
         "webdav": "^5.5.0"
     },

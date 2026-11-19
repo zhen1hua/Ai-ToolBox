@@ -27,6 +27,7 @@ let electronProcessLocker = false;  // Electron 进程锁，防止重复启动
 let rendererPort = 0;          // 渲染进程端口号
 let windowsElectronExecutable = null;
 let isStopping = false;
+let pendingMainCompile = null; // 与主进程启动解耦的编译任务，便于和 Vite 并行
 
 function runCommand(command, args, options = {}) {
     return ChildProcess.execFileSync(command, args, {
@@ -152,6 +153,20 @@ async function startRenderer() {
 }
 
 /**
+ * 安排一次主进程 TypeScript 编译。
+ * 返回值是 Promise<boolean>：true 表示可以启动 Electron，false 表示编译失败。
+ */
+function scheduleMainCompile() {
+    pendingMainCompile = compileTs(Path.join(__dirname, '..', 'src', 'main'))
+        .then(() => true)
+        .catch(() => {
+            console.log(Chalk.redBright('由于上述 TypeScript 错误，无法启动 Electron。'));
+            return false;
+        });
+    return pendingMainCompile;
+}
+
+/**
  * 启动 Electron 主进程
  */
 async function startElectron() {
@@ -160,11 +175,11 @@ async function startElectron() {
         return;
     }
 
-    try {
-        // 编译 TypeScript 代码
-        await compileTs(Path.join(__dirname, '..', 'src', 'main'));
-    } catch (error) {
-        console.log(Chalk.redBright('由于上述 TypeScript 错误，无法启动 Electron。'));
+    // 首次启动时复用与 Vite 并行开始的那次编译；热重载时现场重新编译。
+    const compileTask = pendingMainCompile || scheduleMainCompile();
+    pendingMainCompile = null;
+    const canStart = await compileTask;
+    if (!canStart) {
         electronProcessLocker = false;
         return;
     }
@@ -192,6 +207,21 @@ async function startElectron() {
     const remoteDebuggingPort = process.env.AI_GIST_REMOTE_DEBUGGING_PORT;
     if (remoteDebuggingPort && /^\d+$/.test(remoteDebuggingPort)) {
         args.push(`--remote-debugging-port=${remoteDebuggingPort}`);
+    }
+
+    // 关键修复：宿主终端（如 WorkBuddy）会注入 ELECTRON_RUN_AS_NODE=1，
+    // 导致 electron.exe 以纯 Node 模式运行，主进程里 app 为 undefined 而崩溃。
+    // 显式清除该变量，确保 electron 以应用模式启动。
+    const cleanSpawnEnv = { ...process.env };
+    delete cleanSpawnEnv.ELECTRON_RUN_AS_NODE;
+    if (!isWindowsPreview) {
+        spawnOptions = {
+            ...spawnOptions,
+            env: cleanSpawnEnv,
+        };
+    } else {
+        // WSL 预览模式已有自己的 env 构造，仍需清除该变量
+        spawnOptions.env = { ...spawnOptions.env, ELECTRON_RUN_AS_NODE: undefined };
     }
 
     electronProcess = ChildProcess.spawn(executable, args, spawnOptions);
@@ -278,11 +308,14 @@ async function start() {
         await prepareWindowsElectron();
     }
 
+    // 主进程编译与 Vite 启动互不依赖，并行执行以缩短首次启动时间。
+    scheduleMainCompile();
+
     // 启动渲染器开发服务器
     const devServer = await startRenderer();
     rendererPort = devServer.config.server.port;
 
-    // 启动 Electron 主进程
+    // 启动 Electron 主进程（会等待上面的编译任务完成）
     startElectron();
 
     // 监听主进程文件变化

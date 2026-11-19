@@ -183,6 +183,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
     readdir: (dirPath: string) => ipcRenderer.invoke('fs:readdir', { dirPath }),
     unlink: (filePath: string) => ipcRenderer.invoke('fs:unlink', { filePath }),
   },
+  // 规范文件同步（三方合并）
+  specSync: {
+    merge: (base: string, origin: string, target: string) =>
+      ipcRenderer.invoke('spec:merge', { base, origin, target }),
+    parseConflicts: (text: string) => ipcRenderer.invoke('spec:parseConflicts', { text }),
+    resolveConflicts: (text: string, decisions: { index: number; choice: string }[]) =>
+      ipcRenderer.invoke('spec:resolveConflicts', { text, decisions }),
+    readWithHash: (filePath: string) => ipcRenderer.invoke('spec:readWithHash', { filePath }),
+    hash: (content: string) => ipcRenderer.invoke('spec:hash', { content }),
+    atomicWrite: (filePath: string, content: string) =>
+      ipcRenderer.invoke('spec:atomicWrite', { filePath, content }),
+    backup: (linkId: string, filePath: string) =>
+      ipcRenderer.invoke('spec:backup', { linkId, filePath }),
+    listBackups: (linkId: string) => ipcRenderer.invoke('spec:listBackups', { linkId }),
+    restore: (backupPath: string, targetPath: string) =>
+      ipcRenderer.invoke('spec:restore', { backupPath, targetPath }),
+    selectFile: () => ipcRenderer.invoke('spec:selectFile'),
+    selectDirectory: () => ipcRenderer.invoke('spec:selectDirectory'),
+  },
   // 云端备份功能
   cloud: {
     checkICloudAvailability: () => ipcRenderer.invoke('cloud:check-icloud-availability'),
@@ -227,6 +246,98 @@ contextBridge.exposeInMainWorld('electronAPI', {
       // 返回移除监听器的函数
       return () => ipcRenderer.removeListener('update-available', listener);
     }
+  },
+  // 技能商店 & GitHub & Agent 项目
+  skillStore: {
+    fetchRemoteContent: (url: string) => ipcRenderer.invoke('skill-store:fetchRemoteContent', url),
+    createManual: (payload: { name: string; description?: string; content?: string }) =>
+      ipcRenderer.invoke('skill:createManual', payload),
+    installFromGit: (url: string) => ipcRenderer.invoke('skill:installFromGit', { url }),
+  },
+  github: {
+    fetchDrafts: (inputs: string[]) => ipcRenderer.invoke('github:fetchDrafts', { inputs }),
+    searchRepos: (query: string, perPage?: number, token?: string, raw?: boolean) =>
+      ipcRenderer.invoke('github:searchRepos', { query, perPage, token, raw }),
+    readLegacyData: () => ipcRenderer.invoke('github:readLegacyData'),
+  },
+  workbuddy: {
+    listSkills: (pageNum?: number, pageSize?: number, categories?: string[]) =>
+      ipcRenderer.invoke('workbuddy:listSkills', { pageNum, pageSize, categories }),
+    categoryCounts: (keys: string[]) =>
+      ipcRenderer.invoke('workbuddy:categoryCounts', { keys }),
+    downloadUrl: (skillId: string) => ipcRenderer.invoke('workbuddy:downloadUrl', skillId),
+    install: (skillId: string, rootDir?: string, categoryDir?: string, version?: string, categories?: string[]) =>
+      ipcRenderer.invoke('workbuddy:install', { skillId, rootDir, categoryDir, version, categories }),
+    /** 适配安装：按目标 Agent 规范用 AI 改写后落到 {统一根}/{agentDir}/ 下 */
+    adaptInstall: (
+      skillId: string,
+      agentId: string,
+      rootDir?: string,
+      categoryDir?: string,
+      version?: string,
+      categories?: string[],
+      ai?: { apiUrl?: string; apiKey?: string; model?: string }
+    ) =>
+      ipcRenderer.invoke('workbuddy:adaptInstall', {
+        skillId, agentId, rootDir, categoryDir, version, categories, ai,
+      }),
+    batchInstall: (skillIds: string[], rootDir?: string, concurrency?: number) =>
+      ipcRenderer.invoke('workbuddy:batchInstall', { skillIds, rootDir, concurrency }),
+    /** 枚举商城全量清单（可选按分类），一键下载前展示数量/确认 */
+    enumerateAll: (categories?: string[]) =>
+      ipcRenderer.invoke('workbuddy:enumerateAll', { categories }),
+    /** 一键下载整个商店（或指定分类）到自定义目录，按官方分类分目录落盘 + 指纹去重 */
+    installAll: (rootDir: string, category?: string, concurrency?: number) =>
+      ipcRenderer.invoke('workbuddy:installAll', { rootDir, category, concurrency }),
+    /** 指纹索引（已下载技能数） */
+    fingerprintIndex: (roots?: string[]) =>
+      ipcRenderer.invoke('workbuddy:fingerprintIndex', { roots }),
+    clearPartials: (rootDir?: string) => ipcRenderer.invoke('workbuddy:clearPartials', { rootDir }),
+    /** 订阅批量下载进度，返回取消订阅函数 */
+    onBatchProgress: (callback: (progress: {
+      completed: number;
+      total: number;
+      skillId: string;
+      ok: boolean;
+      error?: string;
+    }) => void) => {
+      const listener = (_e: unknown, progress: {
+        completed: number;
+        total: number;
+        skillId: string;
+        ok: boolean;
+        error?: string;
+      }) => callback(progress);
+      ipcRenderer.on('workbuddy:batchProgress', listener);
+      return () => ipcRenderer.removeListener('workbuddy:batchProgress', listener);
+    },
+    authStatus: () => ipcRenderer.invoke('workbuddy:authStatus'),
+    defaultRoot: () => ipcRenderer.invoke('workbuddy:defaultRoot'),
+    // 本地已下载技能库（索引式对接 H:\workbuddy）
+    localScan: (root?: string, force?: boolean) =>
+      ipcRenderer.invoke('workbuddy:localScan', { root, force }),
+    localList: (opts?: {
+      root?: string
+      query?: string
+      category?: string
+      page?: number
+      pageSize?: number
+    }) => ipcRenderer.invoke('workbuddy:localList', opts),
+    localCategories: (root?: string) => ipcRenderer.invoke('workbuddy:localCategories', { root }),
+    localStatus: (root?: string) => ipcRenderer.invoke('workbuddy:localStatus', { root }),
+    localDetail: (dir: string) => ipcRenderer.invoke('workbuddy:localDetail', dir),
+  },
+  agentProjects: {
+    scan: (options?: { fingerprint?: boolean }) => ipcRenderer.invoke('agent-projects:scan', options),
+    list: () => ipcRenderer.invoke('agent-projects:list'),
+    open: (dirPath: string) => ipcRenderer.invoke('agent-projects:open', dirPath),
+    openFolder: (dirPath: string) => ipcRenderer.invoke('agent-projects:openFolder', dirPath),
+    clearEmpty: (options?: { yes?: boolean }) => ipcRenderer.invoke('agent-projects:clearEmpty', options),
+    cleanTemp: (options?: { yes?: boolean }) => ipcRenderer.invoke('agent-projects:cleanTemp', options),
+    intro: (projectPath: string, aiConfig?: { apiUrl?: string; apiKey?: string; model?: string }) =>
+      ipcRenderer.invoke('agent-projects:intro', { projectPath, aiConfig }),
+    context: (projectPath: string) => ipcRenderer.invoke('agent-projects:context', projectPath),
+    checkEnv: () => ipcRenderer.invoke('agent-projects:checkEnv'),
   },
   // Shell 功能
   shell: {

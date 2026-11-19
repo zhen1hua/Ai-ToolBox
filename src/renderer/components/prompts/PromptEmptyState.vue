@@ -41,16 +41,15 @@
         </NButton>
       </div>
 
-      <div class="onboarding__steps">
-        <span class="ui-overline">{{ t('promptOnboarding.beforeYouStart') }}</span>
-        <button v-for="(step, index) in steps" :key="step.key" type="button" class="onboarding-step" @click="runStep(step.key)">
-          <span class="onboarding-step__number">{{ index + 1 }}</span>
-          <span class="onboarding-step__text">
-            <span class="onboarding-step__title">{{ step.title }}</span>
-            <span class="onboarding-step__description">{{ step.description }}</span>
-          </span>
-          <NIcon :size="16" class="onboarding-step__chevron"><ChevronRight /></NIcon>
-        </button>
+      <!-- 一次性兜底入口：三步引导已并入设置，这里只留一条可关闭的跳板 -->
+      <div v-if="showImportHint" class="onboarding__import-hint">
+        <span>{{ t('promptOnboarding.importHint') }}</span>
+        <NButton text type="primary" size="tiny" @click="emit('import-data')">
+          {{ t('promptOnboarding.importHintAction') }}
+        </NButton>
+        <NButton text size="tiny" class="onboarding__dismiss" :aria-label="t('common.close')" @click="dismissImportHint">
+          <NIcon :size="14"><X /></NIcon>
+        </NButton>
       </div>
     </div>
   </section>
@@ -67,8 +66,7 @@ const onboardingDraft = ref('')
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NIcon, NTooltip, useMessage } from 'naive-ui'
-import { ChevronRight, Stars } from '@vicons/tabler'
-import { PlatformDetector } from '@shared/platform'
+import { Stars, X } from '@vicons/tabler'
 import appIcon from '@/assets/images/logo.png'
 import { useAIModels } from '@/composables/prompt/useAIModels'
 import { handleEnterKey } from '@/lib/utils/ime'
@@ -81,6 +79,26 @@ const emit = defineEmits<{
   'enable-sync': []
 }>()
 
+// 三步引导已并入设置各子栏（连接模型 → 设置·模型；导入 → 设置·数据管理；同步 → 设置·数据同步），
+// 这里只保留一次性「从备份导入」跳板，关掉后不再出现
+const IMPORT_HINT_KEY = 'ai-gist:prompt-import-hint-dismissed'
+const showImportHint = ref(false)
+onMounted(() => {
+  try {
+    showImportHint.value = localStorage.getItem(IMPORT_HINT_KEY) !== '1'
+  } catch {
+    showImportHint.value = false
+  }
+})
+const dismissImportHint = () => {
+  showImportHint.value = false
+  try {
+    localStorage.setItem(IMPORT_HINT_KEY, '1')
+  } catch {
+    /* 隐私模式下写不了，只是下次还会出现 */
+  }
+}
+
 const { t } = useI18n()
 const models = useAIModels()
 const hasModels = computed(() => models.hasModels.value)
@@ -90,10 +108,6 @@ const generateBlockedReason = computed(() => {
   if (!hasModels.value) return t('promptOnboarding.needModel')
   return description.value.trim() ? '' : t('promptOnboarding.describeFirst')
 })
-// Web 版和 Windows 等平台只能用 WebDAV，同步步骤的说明不提 iCloud
-const syncStepDescription = PlatformDetector.getCapabilities().icloud
-  ? 'promptOnboarding.stepSyncDescription' : 'promptOnboarding.stepSyncDescriptionWebdav'
-
 // 带着之前写的描述回来（比如刚连好模型）：光标放回输入框末尾，可以接着改或直接生成
 onMounted(() => {
   const input = inputRef.value
@@ -109,18 +123,6 @@ const examples = computed(() => [
   { label: t('promptOnboarding.exampleEmail'), text: t('promptOnboarding.exampleEmailText') },
   { label: t('promptOnboarding.exampleTranslate'), text: t('promptOnboarding.exampleTranslateText') },
 ])
-
-const steps = computed(() => [
-  { key: 'model' as const, title: t('promptOnboarding.stepModel'), description: t('promptOnboarding.stepModelDescription') },
-  { key: 'import' as const, title: t('promptOnboarding.stepImport'), description: t('promptOnboarding.stepImportDescription') },
-  { key: 'sync' as const, title: t('promptOnboarding.stepSync'), description: t(syncStepDescription) },
-])
-
-const runStep = (key: 'model' | 'import' | 'sync') => {
-  if (key === 'model') emit('connect-model')
-  else if (key === 'import') emit('import-data')
-  else emit('enable-sync')
-}
 
 const generate = () => {
   if (!hasModels.value || !description.value.trim()) return
@@ -244,67 +246,19 @@ const generateFromKeyboard = () => {
   font-size: var(--font-size-xs);
 }
 
-.onboarding__steps {
+.onboarding__import-hint {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.onboarding-step {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-panel);
-  background: var(--surface-primary);
-  color: var(--content-primary);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.onboarding-step:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-secondary);
-}
-
-.onboarding-step:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.onboarding-step__number {
-  display: inline-flex;
-  flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 12px;
-  background: var(--surface-tertiary);
-  color: var(--content-secondary);
-  font-size: var(--font-size-xs);
-}
-
-.onboarding-step__text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.onboarding-step__title {
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-medium);
-}
-
-.onboarding-step__description {
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
   color: var(--content-tertiary);
   font-size: var(--font-size-sm);
 }
 
-.onboarding-step__chevron {
+.onboarding__dismiss {
   color: var(--content-tertiary);
 }
 </style>

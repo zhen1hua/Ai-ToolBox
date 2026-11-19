@@ -15,6 +15,11 @@ const config = defineConfig({
     root: Path.join(Root, 'src', 'renderer'),
     publicDir: 'public',
     server: {
+        // 绑定 IPv4 回环地址：Electron 用 http://localhost:8080 加载页面，
+        // Chromium 常把 localhost 解析为 127.0.0.1；若 Vite 只监听 IPv6 ::1，
+        // 页面会加载失败、窗口停在最小化/白屏，看起来像"启动不了"。
+        // 无局域网用户，故只用 127.0.0.1，不暴露到 0.0.0.0。
+        host: '127.0.0.1',
         port: 8080,
     },
     open: false,

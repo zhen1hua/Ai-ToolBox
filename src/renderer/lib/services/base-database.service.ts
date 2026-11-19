@@ -133,6 +133,83 @@ const DATABASE_SCHEMA: Record<string, DatabaseStoreSchema> = {
   [LOCAL_SYNC_METADATA_STORE]: {
     keyPath: 'key',
     indexes: {}
+  },
+  // ─── 迁移自 PromptHub：GitHub 项目库 / 技能商店 / Agent 项目 ────────────────
+  githubProjects: {
+    keyPath: 'id',
+    autoIncrement: true,
+    indexes: {
+      uuid: { keyPath: 'uuid', unique: true },
+      ownerRepo: { keyPath: 'ownerRepo', unique: true },
+      categoryId: { keyPath: 'categoryId', unique: false },
+      language: { keyPath: 'language', unique: false },
+      stars: { keyPath: 'stars', unique: false },
+      updatedAt: { keyPath: 'updatedAt', unique: false }
+    }
+  },
+  githubCategories: {
+    keyPath: 'id',
+    autoIncrement: true,
+    indexes: {
+      uuid: { keyPath: 'uuid', unique: true },
+      name: { keyPath: 'name', unique: true },
+      sort: { keyPath: 'sort', unique: false }
+    }
+  },
+  installedSkills: {
+    keyPath: 'id',
+    autoIncrement: true,
+    indexes: {
+      uuid: { keyPath: 'uuid', unique: true },
+      slug: { keyPath: 'slug', unique: false },
+      source_id: { keyPath: 'source_id', unique: false },
+      category: { keyPath: 'category', unique: false }
+    }
+  },
+  skillStoreSources: {
+    keyPath: 'id',
+    autoIncrement: true,
+    indexes: {
+      uuid: { keyPath: 'uuid', unique: true },
+      type: { keyPath: 'type', unique: false },
+      order: { keyPath: 'order', unique: false }
+    }
+  },
+  remoteStoreCache: {
+    keyPath: 'id',
+    autoIncrement: true,
+    indexes: {
+      sourceId: { keyPath: 'sourceId', unique: true }
+    }
+  },
+  agentProjects: {
+    keyPath: 'id',
+    autoIncrement: true,
+    indexes: {
+      uuid: { keyPath: 'uuid', unique: true },
+      path: { keyPath: 'path', unique: true },
+      name: { keyPath: 'name', unique: false },
+      modified: { keyPath: 'modified', unique: false }
+    }
+  },
+  // ─── 规范文件同步（三方合并）────────────────────────────────────────────
+  specOrigins: {
+    keyPath: 'id',
+    autoIncrement: true,
+    indexes: {
+      uuid: { keyPath: 'uuid', unique: true },
+      diskPath: { keyPath: 'diskPath', unique: false }
+    }
+  },
+  specLinks: {
+    keyPath: 'id',
+    autoIncrement: true,
+    indexes: {
+      uuid: { keyPath: 'uuid', unique: true },
+      originFileId: { keyPath: 'originFileId', unique: false },
+      projectId: { keyPath: 'projectId', unique: false },
+      conflictState: { keyPath: 'conflictState', unique: false }
+    }
   }
 };
 
@@ -157,7 +234,7 @@ export class BaseDatabaseService {
   protected readonly dbVersion = 12; // 增加本地同步元数据存储，避免 localStorage 容量降级
   protected initializationPromise: Promise<void> | null = null;
   protected isInitialized = false;
-  private currentDbVersion = 12; // 添加一个可变的版本号变量
+  private currentDbVersion = 14; // 添加一个可变的版本号变量（v14: 新增 specOrigins / specLinks）
 
   /**
    * 初始化数据库连接

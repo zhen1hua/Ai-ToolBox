@@ -754,8 +754,8 @@
     "rail": {
       "navigation": "Navigazione principale",
       "prompts": "Prompt",
-      "models": "Modelli",
       "settings": "Impostazioni",
+      "specsync": "Sincronizza specifiche",
       "launcher": "Launcher",
       "launcherWithShortcut": "Launcher ({shortcut})"
     },
@@ -1116,6 +1116,7 @@
   },
   "settings": {
     "groups": {
+      "ai": "AI",
       "data": "Dati",
       "other": "Altro",
       "preferences": "Preferenze",
@@ -1174,6 +1175,9 @@
       "general": {
         "description": "Aspetto e lingua dell'interfaccia",
         "title": "Impostazioni generali"
+      },
+      "models": {
+        "description": "Connetti, attiva o disattiva i servizi AI e scegli il modello predefinito"
       }
     },
     "sections": {
@@ -1186,11 +1190,20 @@
       "laboratory": "Laboratorio",
       "networkProxy": "Proxy di rete",
       "shortcuts": "Scorciatoie",
-      "startup": "Avvio"
+      "startup": "Avvio",
+      "models": "Gestione modelli"
     },
     "selectSection": "Scegli una sezione delle impostazioni",
     "settingsMenu": "Navigazione impostazioni",
-    "title": "Impostazioni"
+    "title": "Impostazioni",
+    "hints": {
+      "modelDescription": "Supporta API compatibili OpenAI, Anthropic, Ollama e altri servizi online o locali. Dopo la connessione l'AI può scrivere i prompt.",
+      "importTitle": "Importa i dati esistenti",
+      "importDescription": "Ripristina prompt, categorie e configurazioni dei modelli da un file di backup.",
+      "syncTitle": "Attiva la sincronizzazione",
+      "syncDescription": "Mantieni allineati computer e telefono tramite WebDAV o iCloud.",
+      "syncDescriptionWebdav": "Mantieni allineati i dispositivi tramite WebDAV."
+    }
   },
   "settingsMessages": {
     "backupCreatedFailed": "Creazione del backup non riuscita",
@@ -1435,7 +1448,6 @@
   },
   "promptOnboarding": {
     "aiHint": "L'AI scrive il prompt e segna le parti sostituibili",
-    "beforeYouStart": "Prima di iniziare",
     "describeTask": "Descrivi l'attività",
     "exampleEmail": "Risposta email",
     "exampleEmailText": "Prepara una risposta a un'email ricevuta; tono e punti chiave sono sostituibili",
@@ -1450,16 +1462,11 @@
     "lead": "I dati restano su questo dispositivo. Inizia descrivendo qualcosa che chiedi spesso all'AI.",
     "needModel": "Per generare con l'AI, collega prima un modello",
     "placeholder": "Ad esempio: ogni venerdì trasforma il mio registro in un report settimanale, con nome del progetto e tono sostituibili",
-    "stepImport": "Importa i dati esistenti",
-    "stepImportDescription": "Ripristina prompt, categorie e configurazioni dei modelli da un backup",
-    "stepModel": "Collega un modello AI",
-    "stepModelDescription": "Supporta API compatibili con OpenAI, Anthropic, Ollama e altri servizi online o locali",
-    "stepSync": "Attiva la sincronizzazione tra dispositivi",
-    "stepSyncDescription": "Mantieni allineati computer e telefono con WebDAV o iCloud",
     "title": "Trasforma le istruzioni che usi spesso in prompt pronti all'uso",
     "writeManually": "Scrivi a mano",
     "describeFirst": "Prima descrivi l'attività qui sopra",
-    "stepSyncDescriptionWebdav": "Mantieni allineati computer e telefono con WebDAV"
+    "importHint": "Hai dati precedenti?",
+    "importHintAction": "Importa dal backup"
   },
   "promptUsage": {
     "note": "Ogni copia registra i valori inseriti e il testo risultante. I dati restano solo su questo dispositivo.",
@@ -1757,7 +1764,14 @@
     "systemPromptDefaultLanguageNote": "Il prompt predefinito integrato è scritto in cinese e viene inviato al modello così com'è. Per dare istruzioni in un'altra lingua, sostituiscilo con una tua versione.",
     "switchProviderTitle": "Passare a «{name}»?",
     "switchProviderMessage": "La chiave API, l'indirizzo e l'elenco dei modelli inseriti verranno cancellati e dovrai compilarli di nuovo per il nuovo provider.",
-    "switchProvider": "Cambia"
+    "switchProvider": "Cambia",
+    "enableAll": "Attiva tutti",
+    "disableAll": "Disattiva tutti",
+    "enabledStat": "{enabled} attivi · {disabled} disattivati",
+    "toggleAria": "Attiva o disattiva {name}",
+    "rename": "Rinomina",
+    "renameHint": "Fai clic sul titolo per rinominare questa configurazione",
+    "renamePlaceholder": "Nome del modello"
   },
   "mobileNav": {
     "label": "Navigazione principale",

@@ -754,8 +754,8 @@
     "rail": {
       "navigation": "主導覽",
       "prompts": "提示詞",
-      "models": "模型",
       "settings": "設定",
+      "specsync": "規範同步",
       "launcher": "啟動器",
       "launcherWithShortcut": "啟動器（{shortcut}）"
     },
@@ -1116,6 +1116,7 @@
   },
   "settings": {
     "groups": {
+      "ai": "AI",
       "data": "資料",
       "other": "其他",
       "preferences": "偏好",
@@ -1174,11 +1175,15 @@
       "general": {
         "description": "外觀和介面語言",
         "title": "一般設定"
+      },
+      "models": {
+        "description": "連接、啟用或停用 AI 服務，並設定首選模型"
       }
     },
     "sections": {
       "about": "關於",
       "cliBridge": "本機 CLI",
+      "github": "GitHub 存取",
       "close": "關閉行為",
       "cloudBackup": "資料同步",
       "dataManagement": "資料備份",
@@ -1186,11 +1191,20 @@
       "laboratory": "實驗室",
       "networkProxy": "網路代理",
       "shortcuts": "快速鍵",
-      "startup": "啟動"
+      "startup": "啟動",
+      "models": "模型管理"
     },
     "selectSection": "選擇設定項目",
     "settingsMenu": "設定導覽",
-    "title": "設定"
+    "title": "設定",
+    "hints": {
+      "modelDescription": "支援 OpenAI 相容介面、Anthropic、Ollama 等線上或本地服務。連接後 AI 才能幫你產生提示詞。",
+      "importTitle": "匯入既有資料",
+      "importDescription": "從備份檔案還原提示詞、分類和模型設定。",
+      "syncTitle": "開啟多裝置同步",
+      "syncDescription": "透過 WebDAV 或 iCloud 在電腦和手機之間保持一致。",
+      "syncDescriptionWebdav": "透過 WebDAV 在多台裝置之間保持一致。"
+    }
   },
   "settingsMessages": {
     "backupCreatedFailed": "建立備份失敗",
@@ -1435,7 +1449,6 @@
   },
   "promptOnboarding": {
     "aiHint": "AI 會寫好提示詞並辨識可以替換的部分",
-    "beforeYouStart": "開始之前",
     "describeTask": "描述任務",
     "exampleEmail": "郵件回覆",
     "exampleEmailText": "根據來信內容起草一封回覆，語氣和重點可以替換",
@@ -1450,16 +1463,11 @@
     "lead": "資料只儲存在本機。描述一件你經常讓 AI 做的事，從這裡開始。",
     "needModel": "用 AI 產生需要先連接一個模型",
     "placeholder": "例如：每週五把工作紀錄整理成週報，專案名稱和語氣可以替換",
-    "stepImport": "匯入既有資料",
-    "stepImportDescription": "從備份檔案還原提示詞、分類和模型設定",
-    "stepModel": "連接 AI 模型",
-    "stepModelDescription": "支援 OpenAI 相容介面、Anthropic、Ollama 等線上或本機服務",
-    "stepSync": "開啟多裝置同步",
-    "stepSyncDescription": "透過 WebDAV 或 iCloud 在電腦和手機之間保持一致",
     "title": "把常用的指令變成隨取隨用的提示詞",
     "writeManually": "手動撰寫",
     "describeFirst": "先在上方描述要做的事",
-    "stepSyncDescriptionWebdav": "透過 WebDAV 在電腦和手機之間保持一致"
+    "importHint": "有舊資料？",
+    "importHintAction": "從備份匯入"
   },
   "promptUsage": {
     "note": "每次複製都會記下當時的填寫值和產生的文字。只儲存在本機。",
@@ -1757,7 +1765,14 @@
     "systemPromptDefaultLanguageNote": "內建的預設提示詞是以簡體中文撰寫，會原樣傳給模型。想用其他語言下指示，可以改寫成自己的版本。",
     "switchProviderTitle": "切換到「{name}」？",
     "switchProviderMessage": "已填寫的 API Key、位址和模型清單會被清空，需要依新的服務供應商重新填寫。",
-    "switchProvider": "切換"
+    "switchProvider": "切換",
+    "enableAll": "全部啟用",
+    "disableAll": "全部停用",
+    "enabledStat": "啟用 {enabled} · 停用 {disabled}",
+    "toggleAria": "開啟或關閉 {name}",
+    "rename": "重新命名",
+    "renameHint": "點標題即可重新命名這個模型設定",
+    "renamePlaceholder": "輸入模型名稱"
   },
   "mobileNav": {
     "label": "主導覽",

@@ -15,6 +15,11 @@ import { cliBridgeManager } from './cli-bridge-manager';
 import type { ProxyTestSiteResult } from '@shared/types/network-proxy';
 import type { PromptShortcutBinding, ShortcutCommandId, ShortcutExecutionRequest, UserPreferences, SystemTheme, AIConfig, AIGenerationRequest } from '@shared/types';
 
+import { registerSkillStoreIpcHandlers } from "./skill-store-ipc";
+import { registerGithubFetchIpcHandlers } from "./github-fetch-ipc";
+import { registerWorkbuddyStoreIpcHandlers } from "./workbuddy-store-ipc";
+import { registerSpecSyncIpcHandlers } from "../spec-sync/spec-sync-ipc";
+
 /**
  * IPC 处理器管理器
  */
@@ -34,6 +39,10 @@ class IpcHandlers {
     this.setupDataHandlers();
     this.setupProxyHandlers();
     this.setupCliBridgeHandlers();
+    registerSkillStoreIpcHandlers();
+    registerGithubFetchIpcHandlers();
+    registerWorkbuddyStoreIpcHandlers();
+    registerSpecSyncIpcHandlers();
   }
 
   /**

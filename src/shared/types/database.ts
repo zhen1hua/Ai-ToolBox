@@ -254,3 +254,270 @@ export interface Post {
   createdAt: Date;
   updatedAt: Date;
 }
+
+// ============================================================================
+// 迁移自 PromptHub：GitHub 项目库 / 技能商店 / Agent 项目
+// 字段风格对齐 AI Gist（id / uuid / createdAt / updatedAt）
+// ============================================================================
+
+// ─── GitHub 项目库 ───────────────────────────────────────────────────────────
+export type GithubSummarySource = 'ai' | 'github' | 'readme' | 'manual';
+export type GithubSort = 'stars' | 'forks' | 'createdAt' | 'updatedAt' | 'name';
+
+export interface GithubProject {
+  id?: number;
+  uuid: string;
+  ownerRepo: string;
+  name: string;
+  titleZh: string;
+  url: string;
+  description: string;
+  summary: string;
+  summarySource: GithubSummarySource;
+  categoryId: number | null;
+  categoryName: string | null;
+  tags: string[];
+  stars: number;
+  forks: number;
+  license: string | null;
+  language: string | null;
+  topics: string[];
+  archived: boolean;
+  homepage: string | null;
+  readmeExcerpt: string;
+  hasSkill: boolean;
+  fetchedAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface GithubCategory {
+  id?: number;
+  uuid: string;
+  name: string;
+  sort: number;
+  projectCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** 抓取/搜索返回的项目草稿（尚未落库，无 id/uuid/时间戳） */
+export interface GithubDraft {
+  ownerRepo: string;
+  name: string;
+  titleZh: string;
+  url: string;
+  description: string;
+  summary: string;
+  summarySource: GithubSummarySource;
+  tags: string[];
+  stars: number;
+  forks: number;
+  license: string | null;
+  language: string | null;
+  topics: string[];
+  archived: boolean;
+  homepage: string | null;
+  readmeExcerpt: string;
+  hasSkill: boolean;
+  /** 导入时指定归属分类（搜索结果可选分类导入） */
+  categoryId?: number | null;
+  categoryName?: string | null;
+  existing?: boolean;
+  error?: string;
+}
+
+/** WorkBuddy 官方商城技能条目（远程返回结构） */
+export interface WbSkillItem {
+  skill_id: string;
+  name: string;
+  display_name_zh?: string;
+  display_name_en?: string;
+  description?: string;
+  description_zh?: string;
+  version?: string;
+  icon?: string;
+  lifecycle_status?: string;
+  category?: string;
+  /** 官方分类标识数组（与本地库一级目录同名） */
+  categories?: string[];
+  source?: string;
+  tags?: string[];
+}
+
+/** 本地已下载技能库条目（索引式对接 H:\workbuddy，不复制文件） */
+export interface WbLocalSkillEntry {
+  /** 技能安装目录（绝对路径） */
+  dir: string;
+  /** 技能相对 root 的目录名 */
+  folder: string;
+  /** 一级分类目录名 */
+  categoryDir: string;
+  skillId: string;
+  name: string;
+  version: string;
+  categories: string[];
+  author: string;
+  description: string;
+  tags: string[];
+  displayNameEn: string;
+  pluginName: string;
+  license: string;
+  homepage: string;
+  pkgHash: string;
+  downloadedAt: number;
+  hasSkillMd: boolean;
+  mtimeMs: number;
+}
+
+// ─── 技能商店 ─────────────────────────────────────────────────────────────────
+export type SkillCategory =
+  | 'general' | 'office' | 'dev' | 'ai' | 'data'
+  | 'management' | 'deploy' | 'design' | 'security' | 'meta';
+
+export type SkillStoreSourceType =
+  | 'official' | 'community' | 'marketplace-json' | 'git-repo' | 'local-dir';
+
+export interface InstalledSkill {
+  id?: number;
+  uuid: string;
+  slug: string;
+  name: string;
+  description: string;
+  content: string;
+  source_url?: string;
+  source_id?: string;
+  source_label?: string;
+  source_branch?: string;
+  source_directory?: string;
+  category: SkillCategory;
+  tags: string[];
+  icon_url?: string;
+  icon_emoji?: string;
+  icon_background?: string;
+  author?: string;
+  version?: string;
+  installed_content_hash?: string;
+  is_favorite: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface SkillStoreSource {
+  id?: number;
+  uuid: string;
+  name: string;
+  type: SkillStoreSourceType;
+  url: string;
+  branch?: string;
+  directory?: string;
+  enabled: boolean;
+  order?: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** 远端商店缓存条目（按 sourceId 索引，keyPath 为 id，索引 sourceId） */
+export interface RemoteStoreCacheEntry {
+  id?: number;
+  uuid: string;
+  sourceId: string;
+  loadedAt: Date;
+  catalogComplete: boolean;
+  skills: Array<{
+    slug: string;
+    name: string;
+    description: string;
+    category: SkillCategory;
+    author: string;
+    source_url: string;
+    source_branch?: string;
+    source_directory?: string;
+    tags: string[];
+    version: string;
+    content: string;
+    icon_url?: string;
+  }>;
+  totalCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// ─── Agent 项目 ───────────────────────────────────────────────────────────────
+export type AgentScanTool =
+  | 'claude-code' | 'cursor' | 'windsurf' | 'codex'
+  | 'gemini-cli' | 'kiro' | 'trae' | 'roo-code';
+
+export interface AgentProject {
+  id?: number;
+  uuid: string;
+  name: string;
+  path: string;
+  tools: AgentScanTool[];
+  size_bytes: number;
+  file_count?: number;
+  is_complete: boolean;
+  intro?: string;
+  created: string;
+  modified: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// ─── 规范文件同步（三方合并）─────────────────────────────────────────────────
+
+/** 原稿的单个历史版本快照（内容存于软件内部，不依赖磁盘原文件） */
+export interface SpecOriginVersion {
+  version: number;
+  content: string;
+  /** 内容哈希，用于「同步时自动检测原稿变化」判定是否生成新版本 */
+  hash: string;
+  createdAt: Date;
+}
+
+/** 原稿：磁盘路径 + 内部版本快照库 */
+export interface SpecOrigin {
+  id?: number;
+  uuid: string;
+  name: string;
+  /** 用户上传时保存的原稿磁盘路径（便于「打开原稿」与自动检测变化） */
+  diskPath: string;
+  currentVersion: number;
+  versions: SpecOriginVersion[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** 冲突中的单处（一段同一位置的原稿与项目内容） */
+export interface SpecConflictBlock {
+  index: number;
+  origin: string;
+  target: string;
+  /** 用户裁决结果，null 表示尚未处理 */
+  resolution: 'origin' | 'target' | 'both' | null;
+}
+
+/** 项目—原稿挂载关系（baseVersion 为整套机制的灵魂） */
+export interface SpecLink {
+  id?: number;
+  uuid: string;
+  /** 项目标识：自选磁盘目录的绝对路径（同时作为项目展示名来源） */
+  projectId: string;
+  /** 项目目录绝对路径 */
+  projectPath: string;
+  /** 原稿标识（SpecOrigin.id） */
+  originFileId: number;
+  /** 项目内规范文件的相对路径，如 docs/DEV_GUIDE.md */
+  targetPath: string;
+  /** 该项目上次成功同步到的原稿版本号；有未解决冲突时不推进 */
+  baseVersion: number;
+  /** 该项目累计成功同步（含裁决后写回）的次数，用于列表「更新次数」列 */
+  syncCount?: number;
+  lastSyncAt: Date | null;
+  /** 是否存在未解决冲突 */
+  conflictState: boolean;
+  /** 未解决冲突块（含用户裁决进度），无冲突时为空 */
+  conflicts: SpecConflictBlock[];
+  createdAt: Date;
+  updatedAt: Date;
+}

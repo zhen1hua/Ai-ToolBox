@@ -56,7 +56,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NIcon, NTooltip } from 'naive-ui'
-import { FileText, Robot, Search, Settings } from '@vicons/tabler'
+import { FileText, Search, Settings, BrandGithub, Package, Folder, FileDiff } from '@vicons/tabler'
 import type { AppView } from './types'
 import appIcon from '~/assets/images/logo.png'
 
@@ -78,7 +78,10 @@ const { t } = useI18n()
 
 const primaryItems = computed(() => [
   { key: 'prompts' as const, label: t('mainPage.rail.prompts'), icon: FileText },
-  { key: 'models' as const, label: t('mainPage.rail.models'), icon: Robot }
+  { key: 'github' as const, label: t('mainPage.rail.github'), icon: BrandGithub },
+  { key: 'skillstore' as const, label: t('mainPage.rail.skillstore'), icon: Package },
+  { key: 'agentprojects' as const, label: t('mainPage.rail.agentprojects'), icon: Folder },
+  { key: 'specsync' as const, label: t('mainPage.rail.specsync'), icon: FileDiff },
 ])
 
 const launcherLabel = computed(() => (

@@ -1,2 +1,2 @@
-/** 主导航对应的三个顶层视图 */
-export type AppView = 'prompts' | 'models' | 'settings'
+/** 主导航对应的顶层视图；模型已并入设置（settings#models），不再是顶层视图 */
+export type AppView = 'prompts' | 'settings' | 'github' | 'skillstore' | 'agentprojects' | 'specsync'
