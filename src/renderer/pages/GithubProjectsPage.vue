@@ -8,6 +8,7 @@ import { NIcon } from 'naive-ui'
 import { Search, Refresh, Trash, Plus, FolderPlus, ExternalLink, Link, Bolt as Sparkles, Language, Settings, ListCheck, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand } from '@vicons/tabler'
 import { useGithubProjects } from '~/composables/useGithubProjects'
 import type { GithubDraft } from '@shared/types/database'
+import { GITHUB_SEARCH_PAGE_SIZE, maxSearchPage, hasMoreSearch } from '@shared/github-pagination'
 import { api } from '~/lib/api'
 import { streamGeneration } from '~/lib/utils/ai-request'
 import {
@@ -73,6 +74,30 @@ const searchStage = ref('')
 const searchDegraded = ref(false)
 type RankedDraft = GithubDraft & { _score?: number; _reason?: string }
 const searchRankNotes = ref<Record<string, { score: number; reason: string }>>({})
+
+/** 搜索分页：GitHub 单页上限 100，搜索最多返回前 1000 条；先展示 30，其余按需加载 */
+const SEARCH_FIRST_BATCH = 30
+interface SearchContext {
+  queries: string[]
+  raw: boolean
+  page: number
+  /** GitHub 返回的真实结果总数（多路时取各路最大值） */
+  total: number
+  /** 已经出现过的仓库，避免翻页/多路重复 */
+  seen: Set<string>
+  /** 已抓取但尚未展示的候选 */
+  pending: GithubDraft[]
+}
+const searchContext = ref<SearchContext | null>(null)
+const searchLoadingMore = ref(false)
+const searchHasMore = computed(() => {
+  const ctx = searchContext.value
+  if (!ctx) return false
+  return hasMoreSearch(ctx.page, ctx.total, ctx.pending.length)
+})
+function repoKey(item: GithubDraft): string {
+  return String(item.ownerRepo || '').toLowerCase()
+}
 
 onMounted(() => {
   void loadGithubToken()
@@ -428,6 +453,7 @@ async function doSearch() {
   searchZh.value = {}
   searchZhLoading.value = {}
   enrichTask = null
+  searchContext.value = null
   searchImportCategory.value = {}
   selectedSearchRepos.value = new Set()
   batchSearchCategory.value = null
@@ -447,10 +473,17 @@ async function doSearch() {
       // 降级：原规则搜索
       searchDegraded.value = true
       searchStage.value = 'AI 不可用，使用基础搜索…'
-      const result = await gh.searchRepos(input, 30, token, false)
-      searchResults.value = result.items
+      const result = await gh.searchRepos(input, GITHUB_SEARCH_PAGE_SIZE, token, false, 1)
+      const first = result.items.slice(0, SEARCH_FIRST_BATCH)
+      searchContext.value = {
+        queries: [input], raw: false, page: result.page || 1,
+        total: result.totalCount,
+        seen: new Set(result.items.map(repoKey)),
+        pending: result.items.slice(SEARCH_FIRST_BATCH),
+      }
+      searchResults.value = first
       searchTotal.value = result.totalCount
-      void enrichSearchResults(result.items)
+      scheduleEnrich(first)
       searchIntent.value = '基础搜索（未启用 AI）'
       searchRefinedQuery.value = result.query
       return
@@ -462,38 +495,56 @@ async function doSearch() {
     const groups: GithubDraft[][] = []
     const settled = await Promise.all(
       queries.map((q) =>
-        gh.searchRepos(q, 30, token, true)
-          .then((r) => r.items)
+        gh.searchRepos(q, GITHUB_SEARCH_PAGE_SIZE, token, true, 1)
           .catch(() => null)
       )
     )
-    for (const g of settled) {
-      if (g && g.length) groups.push(g)
+    const responses = settled.filter(
+      (r): r is NonNullable<typeof settled[number]> => r !== null
+    )
+    for (const r of responses) {
+      if (r.items.length) groups.push(r.items)
     }
     if (groups.length === 0) {
       // 全部失败（如限流），回退单路基础搜索
-      const result = await gh.searchRepos(input, 30, token, false)
-      searchResults.value = result.items
+      const result = await gh.searchRepos(input, GITHUB_SEARCH_PAGE_SIZE, token, false, 1)
+      const first = result.items.slice(0, SEARCH_FIRST_BATCH)
+      searchContext.value = {
+        queries: [input], raw: false, page: result.page || 1,
+        total: result.totalCount,
+        seen: new Set(result.items.map(repoKey)),
+        pending: result.items.slice(SEARCH_FIRST_BATCH),
+      }
+      searchResults.value = first
       searchTotal.value = result.totalCount
-      void enrichSearchResults(result.items)
+      scheduleEnrich(first)
       searchIntent.value = '基础搜索（并发搜索失败，已回退）'
-      searchRefinedQuery.value = result.query
+      searchRefinedQuery.value = queries.join('\n')
       return
     }
-    const merged = mergeResults(groups).slice(0, 30)
+    const merged = mergeResults(groups)
+    const firstBatch = merged.slice(0, SEARCH_FIRST_BATCH)
+    searchContext.value = {
+      queries,
+      raw: true,
+      page: 1,
+      total: responses.reduce((max, r) => Math.max(max, Number(r.totalCount) || 0), 0),
+      seen: new Set(merged.map(repoKey)),
+      pending: merged.slice(SEARCH_FIRST_BATCH),
+    }
 
-    // 3) AI 筛选
+    // 3) AI 筛选：只对首批展示的候选精排，避免长上下文拖慢响应
     searchStage.value = '正在 AI 筛选与排序…'
-    let ranked: RankedDraft[] = merged
+    let ranked: RankedDraft[] = firstBatch
     try {
-      const candidates = merged.map((d) => ({
+      const candidates = firstBatch.map((d) => ({
         ownerRepo: d.ownerRepo, description: d.description || '', stars: d.stars || 0,
         language: d.language, topics: d.topics || [],
       }))
       const raw = await callLLM(buildRankPrompt(input, candidates))
       const ranks = extractJson<RankResult[]>(raw)
       if (Array.isArray(ranks)) {
-        ranked = applyRanking(merged, ranks)
+        ranked = applyRanking(firstBatch, ranks)
         const notes: Record<string, { score: number; reason: string }> = {}
         for (const item of ranked) {
           if (item._score != null) notes[item.ownerRepo] = { score: item._score, reason: item._reason || '' }
@@ -503,15 +554,72 @@ async function doSearch() {
     } catch { /* 筛选失败时保留合并结果 */ }
 
     searchResults.value = ranked
-    searchTotal.value = merged.length
+    searchTotal.value = searchContext.value?.total ?? 0
     // 后台批量中文化：标题 / 正文（润色）/ 标签，不阻塞结果展示
-    enrichTask = enrichSearchResults(ranked)
+    scheduleEnrich(ranked)
     searchIntent.value = plan.intent
     searchRefinedQuery.value = queries.join('\n')
   } catch (e) {
     message.error(e instanceof Error ? e.message : '搜索失败')
   } finally {
     searchLoading.value = false
+    searchStage.value = ''
+  }
+}
+
+/**
+ * 加载更多：先消费已抓取的候选池；池空时继续抓下一页（GitHub 搜索最多前 1000 条）。
+ */
+async function loadMoreSearch(): Promise<void> {
+  const ctx = searchContext.value
+  if (!ctx || searchLoading.value || searchLoadingMore.value) return
+  const gh = window.electronAPI?.github
+  if (!gh) { message.error('当前环境不支持 GitHub 搜索（请在桌面端使用）'); return }
+
+  searchLoadingMore.value = true
+  searchStage.value = '正在加载更多结果…'
+  try {
+    let batch = ctx.pending.splice(0, SEARCH_FIRST_BATCH)
+
+    if (batch.length === 0) {
+      const maxPage = maxSearchPage(ctx.total)
+      if (ctx.page >= maxPage) {
+        message.info('已加载 GitHub 可返回的全部结果（搜索最多返回前 1000 条）')
+        return
+      }
+      const nextPage = ctx.page + 1
+      const token = githubToken.value.trim()
+      const settled = await Promise.all(
+        ctx.queries.map((q) =>
+          gh.searchRepos(q, GITHUB_SEARCH_PAGE_SIZE, token, ctx.raw, nextPage).catch(() => null)
+        )
+      )
+      const responses = settled.filter(
+        (r): r is NonNullable<typeof settled[number]> => r !== null
+      )
+      if (responses.length === 0) {
+        message.warning('加载更多失败，请稍后重试')
+        return
+      }
+      ctx.page = nextPage
+      for (const r of responses) ctx.total = Math.max(ctx.total, Number(r.totalCount) || 0)
+      const fresh = mergeResults(responses.map((r) => r.items))
+        .filter((d) => !ctx.seen.has(repoKey(d)))
+      for (const d of fresh) ctx.seen.add(repoKey(d))
+      ctx.pending.push(...fresh)
+      batch = ctx.pending.splice(0, SEARCH_FIRST_BATCH)
+    }
+
+    if (batch.length === 0) {
+      message.info('已经没有更多结果了')
+      return
+    }
+    searchResults.value = [...searchResults.value, ...batch]
+    scheduleEnrich(batch)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '加载更多失败')
+  } finally {
+    searchLoadingMore.value = false
     searchStage.value = ''
   }
 }
@@ -641,6 +749,13 @@ async function enrichSearchResults(items: GithubDraft[]): Promise<void> {
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batches.length) }, worker))
+}
+
+/** 中文化任务串行排队，加载更多后导入时也能等到全部译文 */
+function scheduleEnrich(items: GithubDraft[]): void {
+  if (items.length === 0) return
+  const task = enrichSearchResults(items)
+  enrichTask = enrichTask ? enrichTask.catch(() => {}).then(() => task) : task
 }
 
 /** 合并搜索结果的中文化结果，导入时一并保留 */
@@ -782,6 +897,8 @@ function categoryCountOf(id: number | undefined): number {
 
 function resetSearch() {
   searchQuery.value = ''
+  searchContext.value = null
+  searchLoadingMore.value = false
   searchResults.value = []
   searchTotal.value = 0
   searchIntent.value = ''
@@ -821,7 +938,9 @@ onMounted(async () => {
     <!-- 左侧分类 / 标签导航（宽度与技能商店、项目管理一致：186px） -->
     <aside class="github-nav" :class="{ 'github-nav--collapsed': navCollapsed }">
       <div class="github-nav__top">
-        <NButton class="github-nav__collapse" size="tiny" quaternary @click="navCollapsed = !navCollapsed">
+        <NButton class="github-nav__collapse" size="tiny" secondary
+          :title="navCollapsed ? '展开侧边栏' : '收起侧边栏'"
+          @click="navCollapsed = !navCollapsed">
           <template #icon>
             <NIcon :component="navCollapsed ? LayoutSidebarLeftExpand : LayoutSidebarLeftCollapse" />
           </template>
@@ -838,9 +957,9 @@ onMounted(async () => {
           v-for="opt in categoryOptions"
           :key="'cat-' + String(opt.value)"
           class="github-nav__item"
-          :class="{ 'github-nav__item--active': isCategoryActive(opt.value) }"
+          :class="{ 'github-nav__item--active': isCategoryActive((opt.value as number | '' | null)) }"
           :title="opt.label"
-          @click="handleCategory(opt.value)"
+          @click="handleCategory(opt.value as number | '' | null)"
         >
           <span class="github-nav__name">{{ opt.label }}</span>
         </div>
@@ -1060,6 +1179,13 @@ onMounted(async () => {
           >
             导入全部 ({{ searchResults.length }})
           </NButton>
+          <NButton
+            v-if="searchHasMore && searchResults.length > 0"
+            :loading="searchLoadingMore"
+            @click="loadMoreSearch"
+          >
+            加载更多
+          </NButton>
         </NSpace>
 
         <!-- 一键批量设置分类：勾选结果 -> 选目标分类 -> 应用，再「导入全部」生效 -->
@@ -1087,7 +1213,7 @@ onMounted(async () => {
         <NAlert v-if="searchStage" type="warning" :bordered="false">{{ searchStage }}</NAlert>
         <NAlert v-if="searchIntent || searchRefinedQuery" type="info" :bordered="false">
           检索分析：{{ searchIntent || '已生成检索式' }}
-          <span class="search-analysis__count">（共 {{ searchTotal }} 个结果，展示前 {{ searchResults.length }} 个）</span>
+          <span class="search-analysis__count">（GitHub 共 {{ searchTotal }} 个结果，已展示 {{ searchResults.length }} 个<span v-if="searchTotal > 1000">；搜索最多返回前 1000 个</span>）</span>
           <a v-if="searchRefinedQuery" class="search-analysis__toggle"
             @click="showQueries = !showQueries">{{ showQueries ? '收起检索式' : '查看检索式' }}</a>
           <pre v-if="showQueries" class="search-analysis__queries">{{ searchRefinedQuery }}</pre>
@@ -1153,6 +1279,11 @@ onMounted(async () => {
                 </div>
               </div>
             </div>
+          </div>
+          <div v-if="searchHasMore" class="search-load-more">
+            <NButton size="small" :loading="searchLoadingMore" @click="loadMoreSearch">
+              加载更多（已展示 {{ searchResults.length }} / {{ searchTotal }}）
+            </NButton>
           </div>
         </NSpin>
       </NSpace>
@@ -1495,6 +1626,11 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.search-load-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 10px;
 }
 
 .search-item {

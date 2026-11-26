@@ -264,8 +264,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   github: {
     fetchDrafts: (inputs: string[]) => ipcRenderer.invoke('github:fetchDrafts', { inputs }),
-    searchRepos: (query: string, perPage?: number, token?: string, raw?: boolean) =>
-      ipcRenderer.invoke('github:searchRepos', { query, perPage, token, raw }),
+    searchRepos: (query: string, perPage?: number, token?: string, raw?: boolean, page?: number) =>
+      ipcRenderer.invoke('github:searchRepos', { query, perPage, token, raw, page }),
     refreshRepos: (inputs: string[], token?: string) =>
       ipcRenderer.invoke('github:refreshRepos', { inputs, token }),
     readLegacyData: () => ipcRenderer.invoke('github:readLegacyData'),

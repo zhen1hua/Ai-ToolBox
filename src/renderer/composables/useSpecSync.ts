@@ -21,6 +21,8 @@ export interface SyncReportItem {
   status: 'synced' | 'conflict' | 'error' | 'unchanged';
   message: string;
   conflictCount?: number;
+  /** 原稿名（按项目批量同步时用于区分多条原稿的结果） */
+  originName?: string;
 }
 
 export interface SyncReport {
@@ -31,6 +33,15 @@ export interface SyncReport {
 function basename(p: string): string {
   const parts = p.replace(/\\/g, '/').split('/');
   return parts[parts.length - 1] || p;
+}
+
+function joinTarget(projectPath: string, targetPath: string): string {
+  return `${projectPath.replace(/[\\/]+$/, '')}\\${targetPath.replace(/\//g, '\\')}`;
+}
+
+/** 项目路径归一化：统一分隔符并忽略大小写差异（Windows） */
+function normProjectPath(p: string): string {
+  return p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 }
 
 export function useSpecSync() {
@@ -111,27 +122,28 @@ export function useSpecSync() {
     }
   }
 
-  /** 挂载原稿到项目目录：首次把原稿最新版写入项目文件 */
+  /** 挂载原稿到项目目录：先备份已有文件，再把原稿最新版写入项目文件 */
   async function addLink(
     originId: number,
     projectPath: string,
-    targetPathInput: string
-  ): Promise<{ ok: boolean; message: string }> {
+    targetPathInput: string,
+    options: { skipWrite?: boolean } = {}
+  ): Promise<{ ok: boolean; message: string; linkId?: number }> {
     const origin = origins.value.find((o) => o.id === originId);
     const a = api();
     if (!origin || origin.id === undefined) return { ok: false, message: '原稿不存在' };
     if (!a) return { ok: false, message: '当前环境不支持文件操作' };
     const targetPath = (targetPathInput.trim() || basename(origin.name)).replace(/^\/+/, '');
-    const fullPath = `${projectPath.replace(/[\\/]+$/, '')}\\${targetPath.replace(/\//g, '\\')}`;
+    const fullPath = joinTarget(projectPath, targetPath);
     try {
       // 避免重复挂载同一 项目+路径
       const dup = links.value.find(
-        (l) => l.originFileId === originId && l.projectId === projectPath && l.targetPath === targetPath
+        (l) => l.originFileId === originId && normProjectPath(l.projectId) === normProjectPath(projectPath) && l.targetPath === targetPath
       );
       if (dup) return { ok: false, message: '该项目已挂载此原稿的相同路径' };
 
       const latest = origin.versions[origin.versions.length - 1];
-      await a.atomicWrite(fullPath, latest.content);
+      // 先建记录，备份目录才能用 linkId 归档；写入失败则回滚记录。
       const created = await specSyncService.createLink({
         projectId: projectPath,
         projectPath,
@@ -143,23 +155,63 @@ export function useSpecSync() {
         conflictState: false,
         conflicts: [],
       });
+      try {
+        // 用户要求：目标文件已存在时先备份再写入（不存在时备份函数返回 null）
+        await a.backup(String(created.id), fullPath);
+        if (!options.skipWrite) await a.atomicWrite(fullPath, latest.content);
+      } catch (writeErr) {
+        await specSyncService.deleteLink(created.id!);
+        throw writeErr;
+      }
       links.value.push(created);
-      return { ok: true, message: `已挂载到 ${basename(projectPath)}` };
+      return { ok: true, message: `已挂载到 ${basename(projectPath)}`, linkId: created.id };
     } catch (e) {
       return { ok: false, message: `挂载失败：${(e as Error).message}` };
     }
   }
 
+  /** 检测磁盘原稿是否变化，变化则生成新版本；返回最新原稿与新版本号 */
+  async function detectOriginUpdate(
+    originId: number,
+    report?: SyncReport
+  ): Promise<{ origin: SpecOrigin | null; newVersion: number | null }> {
+    const a = api();
+    let origin = origins.value.find((o) => o.id === originId);
+    if (!origin || origin.id === undefined || !a) return { origin: origin ?? null, newVersion: null };
+    try {
+      const { content, hash } = await a.readWithHash(origin.diskPath);
+      const latest = origin.versions[origin.versions.length - 1];
+      if (latest && latest.hash !== hash) {
+        const nextVersion = origin.currentVersion + 1;
+        const updated = await specSyncService.updateOrigin(origin.id, {
+          currentVersion: nextVersion,
+          versions: [...origin.versions, { version: nextVersion, content, hash, createdAt: new Date() }],
+        });
+        origin = updated;
+        origins.value = origins.value.map((o) => (o.id === originId ? updated : o));
+        if (report) report.newVersion = nextVersion;
+        return { origin: updated, newVersion: nextVersion };
+      }
+    } catch (e) {
+      // 原稿磁盘读取失败（可能被移动/删除）：仍用已有最新版本继续同步其它项目
+      report?.items.push({
+        linkId: 0, projectPath: origin.diskPath, targetPath: '', status: 'error',
+        message: `读取原稿失败，沿用已存最新版本：${(e as Error).message}`,
+      });
+    }
+    return { origin, newVersion: null };
+  }
+
   /**
-   * 一键同步某个原稿到所有挂载项目。
+   * 同步某个原稿到挂载项目。
+   * @param linkIds 可选：只同步指定挂载（项目管理页勾选项目时使用）；不传则同步全部。
    */
-  async function syncOrigin(originId: number): Promise<SyncReport> {
+  async function syncOrigin(originId: number, linkIds?: number[]): Promise<SyncReport> {
     const a = api();
     if (!a) {
       return { newVersion: null, items: [{ linkId: 0, projectPath: '', targetPath: '', status: 'error', message: '不支持文件操作' }] };
     }
-    let origin = origins.value.find((o) => o.id === originId);
-    if (!origin || origin.id === undefined) {
+    if (!origins.value.some((o) => o.id === originId)) {
       return { newVersion: null, items: [{ linkId: 0, projectPath: '', targetPath: '', status: 'error', message: '原稿不存在' }] };
     }
 
@@ -167,29 +219,17 @@ export function useSpecSync() {
     const report: SyncReport = { newVersion: null, items: [] };
     try {
       // ── 步骤 1：自动检测原稿变化并生成新版本 ──────────────────────────
-      try {
-        const { content, hash } = await a.readWithHash(origin.diskPath);
-        const latest = origin.versions[origin.versions.length - 1];
-        if (latest && latest.hash !== hash) {
-          const nextVersion = origin.currentVersion + 1;
-          const updated = await specSyncService.updateOrigin(origin.id, {
-            currentVersion: nextVersion,
-            versions: [...origin.versions, { version: nextVersion, content, hash, createdAt: new Date() }],
-          });
-          origin = updated;
-          origins.value = origins.value.map((o) => (o.id === originId ? updated : o));
-          report.newVersion = nextVersion;
-        }
-      } catch (e) {
-        // 原稿磁盘读取失败（可能被移动/删除）：仍用已有最新版本继续同步其它项目
-        report.items.push({
-          linkId: 0, projectPath: origin.diskPath, targetPath: '', status: 'error',
-          message: `读取原稿失败，沿用已存最新版本：${(e as Error).message}`,
-        });
+      const detected = await detectOriginUpdate(originId, report);
+      const origin = detected.origin;
+      if (!origin || origin.id === undefined) {
+        report.items.push({ linkId: 0, projectPath: '', targetPath: '', status: 'error', message: '原稿不存在' });
+        return report;
       }
-
       const originLatest = origin.versions[origin.versions.length - 1];
-      const targetLinks = links.value.filter((l) => l.originFileId === originId);
+      const idSet = linkIds && new Set(linkIds);
+      const targetLinks = links.value.filter(
+        (l) => l.originFileId === originId && (!idSet || (l.id !== undefined && idSet.has(l.id)))
+      );
 
       // ── 步骤 2~5：逐项目三方合并 ──────────────────────────────────────
       for (const link of targetLinks) {
@@ -245,6 +285,79 @@ export function useSpecSync() {
             linkId: link.id, projectPath: link.projectPath, targetPath: link.targetPath,
             status: 'error', message: `失败：${(e as Error).message}`,
           });
+        }
+      }
+      return report;
+    } finally {
+      isSyncing.value = false;
+    }
+  }
+
+  /**
+   * 批量同步：把多选原稿写入勾选的本地项目目录。
+   * 每个（原稿 × 项目）视为一次挂载：目标文件 = 原稿文件名，已存在则先备份；
+   * 已挂载过的组合直接复用，避免重复覆盖用户已有修改。
+   */
+  async function syncOriginsToProjects(
+    originIds: number[],
+    projectPaths: string[]
+  ): Promise<SyncReport> {
+    const report: SyncReport = { newVersion: null, items: [] };
+    if (!originIds.length || !projectPaths.length) return report;
+    if (!api()) {
+      return { newVersion: null, items: [{ linkId: 0, projectPath: '', targetPath: '', status: 'error', message: '不支持文件操作' }] };
+    }
+
+    isSyncing.value = true;
+    try {
+      for (const originId of originIds) {
+        const origin = origins.value.find((o) => o.id === originId);
+        if (!origin || origin.id === undefined) {
+          report.items.push({ linkId: 0, projectPath: '', targetPath: '', status: 'error', message: `原稿不存在 (${originId})` });
+          continue;
+        }
+        // 先检测磁盘原稿变化，保证挂载写入的是最新版
+        const detected = await detectOriginUpdate(originId, report);
+        if (!detected.origin || detected.origin.id === undefined) continue;
+        const targetPath = basename(detected.origin.name);
+        const involvedLinkIds: number[] = [];
+
+        for (const projectPath of projectPaths) {
+          const existing = links.value.find(
+            (l) => l.originFileId === originId && normProjectPath(l.projectId) === normProjectPath(projectPath) && l.targetPath === targetPath
+          );
+          if (existing?.id !== undefined) {
+            involvedLinkIds.push(existing.id);
+            continue;
+          }
+          // 新项目：挂载即写入最新版（addLink 内部先备份已有目标文件）
+          const result = await addLink(originId, projectPath, targetPath);
+          if (result.ok && result.linkId !== undefined) {
+            involvedLinkIds.push(result.linkId);
+            report.items.push({
+              linkId: result.linkId, projectPath, targetPath, status: 'synced',
+              message: `已写入 ${targetPath}`, originName: origin.name,
+            });
+          } else {
+            report.items.push({
+              linkId: 0, projectPath, targetPath, status: 'error',
+              message: result.message || '挂载失败', originName: origin.name,
+            });
+          }
+        }
+
+        // 对已挂载的项目做同步（三方合并）；新挂载的项目刚写入最新版，也走一遍保证一致。
+        if (involvedLinkIds.length) {
+          const syncReport = await syncOrigin(originId, involvedLinkIds);
+          if (syncReport.newVersion) report.newVersion = syncReport.newVersion;
+          // 新挂载项已单独记过一条，这里只补充已有挂载的结果
+          const newIds = new Set(
+            report.items.filter((i) => i.originName === origin.name && i.linkId > 0).map((i) => i.linkId)
+          );
+          for (const item of syncReport.items) {
+            if (newIds.has(item.linkId)) continue;
+            report.items.push({ ...item, originName: origin.name });
+          }
         }
       }
       return report;
@@ -325,7 +438,7 @@ export function useSpecSync() {
 
   return {
     origins, links, isLoading, isSyncing, linksByOrigin, conflictCount,
-    loadAll, addOrigin, recordVersion, addLink, syncOrigin,
+    loadAll, addOrigin, recordVersion, addLink, syncOrigin, syncOriginsToProjects,
     resolveLinkConflicts, rollback, removeLink, removeOrigin,
   };
 }

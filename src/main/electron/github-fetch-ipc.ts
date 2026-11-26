@@ -12,6 +12,7 @@ import { ipcMain, app } from 'electron';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { parseGithubDate } from '../../shared/github-date';
+import { GITHUB_SEARCH_PAGE_SIZE, clampSearchPage } from '../../shared/github-pagination';
 import type { GithubRefreshResult } from '../../shared/types/database';
 
 const GITHUB_API = 'https://api.github.com';
@@ -432,21 +433,24 @@ function buildSearchQuery(text: string): string {
 
 async function searchRepos(
   query: string,
-  perPage = 30,
+  perPage = 100,
   token?: string,
-  raw = false
-): Promise<{ query: string; totalCount: number; items: GithubDraft[] }> {
+  raw = false,
+  page = 1
+): Promise<{ query: string; totalCount: number; items: GithubDraft[]; page: number }> {
   const keyword = query.trim();
   if (!keyword) throw new Error('请输入搜索内容');
 
   // raw=true 时跳过规则解析（LLM 已生成标准 GitHub 查询串）
   const q = raw ? keyword : buildSearchQuery(keyword) || keyword;
-  const limit = Math.max(1, Math.min(Math.trunc(perPage) || 30, 50));
+  // GitHub Search API：单页最多 100 条，最多返回前 1000 条（10 页）
+  const limit = Math.max(1, Math.min(Math.trunc(perPage) || GITHUB_SEARCH_PAGE_SIZE, GITHUB_SEARCH_PAGE_SIZE));
+  const pageNo = clampSearchPage(page);
 
   let resp: Response;
   try {
     resp = await fetchWithTimeout(
-      `${GITHUB_API}/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=${limit}`,
+      `${GITHUB_API}/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=${limit}&page=${pageNo}`,
       { headers: buildHeaders(token) }
     );
   } catch (e) {
@@ -494,7 +498,12 @@ async function searchRepos(
     };
   });
 
-  return { query: q, totalCount: Number(data.total_count ?? items.length), items };
+  return {
+    query: q,
+    totalCount: Number(data.total_count ?? items.length),
+    items,
+    page: pageNo,
+  };
 }
 
 /**
@@ -559,12 +568,13 @@ export function registerGithubFetchIpcHandlers(): void {
 
   ipcMain.handle(
     'github:searchRepos',
-    async (_e, payload?: { query?: unknown; perPage?: unknown; token?: unknown; raw?: unknown }) => {
+    async (_e, payload?: { query?: unknown; perPage?: unknown; token?: unknown; raw?: unknown; page?: unknown }) => {
       if (!payload || typeof payload.query !== 'string') throw new Error('请输入搜索内容');
       const perPage = typeof payload.perPage === 'number' ? payload.perPage : undefined;
       const token = typeof payload.token === 'string' ? payload.token : undefined;
       const raw = payload.raw === true;
-      return searchRepos(payload.query, perPage, token, raw);
+      const page = typeof payload.page === 'number' ? payload.page : undefined;
+      return searchRepos(payload.query, perPage, token, raw, page);
     }
   );
 

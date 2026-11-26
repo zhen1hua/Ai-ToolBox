@@ -15,8 +15,8 @@ import designTokens from '../../renderer/design-tokens.json';
  */
 const CONSTANTS = {
   WINDOW_DIMENSIONS: {
-    DEFAULT_WIDTH: 1200,
-    DEFAULT_HEIGHT: 800,
+    DEFAULT_WIDTH: 1400,
+    DEFAULT_HEIGHT: 900,
     MIN_WIDTH: 375, // 调整为移动端宽度，支持预览移动端效果
     MIN_HEIGHT: 660
   },

@@ -56,3 +56,6 @@ resources/agent-scanner/agent_projects_report.md
 # 依赖重装时的旧目录让位备份 + 启动体检错误缓存
 node_modules.stale-bak/
 .preflight-error.txt
+
+# WorkBuddy 本地工作日志（含本机路径，不进代码仓库）
+.workbuddy/

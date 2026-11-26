@@ -67,8 +67,8 @@ class PreferencesManager {
     showNotifications: true,
     checkUpdates: true,
     windowSize: {
-      width: 1200,
-      height: 800,
+      width: 1400,
+      height: 900,
     },
     windowPosition: {
       x: -1,

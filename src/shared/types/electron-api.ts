@@ -274,8 +274,14 @@ export default interface ElectronApi {
       query: string,
       perPage?: number,
       token?: string,
-      raw?: boolean
-    ) => Promise<{ query: string; totalCount: number; items: import('./database').GithubDraft[] }>
+      raw?: boolean,
+      page?: number
+    ) => Promise<{
+      query: string;
+      totalCount: number;
+      page: number;
+      items: import('./database').GithubDraft[];
+    }>
     /** 一键更新：只刷新卡片元数据（GET /repos），不下载 README/SKILL/项目内容 */
     refreshRepos: (
       inputs: string[],

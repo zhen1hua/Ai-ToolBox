@@ -2,14 +2,16 @@
 import { ref, onMounted, computed, h } from 'vue'
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
-  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress,
+  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
-import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand } from '@vicons/tabler'
+import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff } from '@vicons/tabler'
 import { api } from '~/lib/api'
 import { streamGeneration } from '~/lib/utils/ai-request'
 import { useAgentProjects } from '~/composables/useAgentProjects'
+import { useSpecSync } from '~/composables/useSpecSync'
+import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
 
 const message = useMessage()
@@ -54,6 +56,101 @@ const isGeneratingIntro = ref(false)
 const cleaningTemp = ref(false)
 const clearingEmpty = ref(false)
 
+// ─── 项目管理页整合规范同步：搜索 → 勾选 → 批量挂载并同步 ───────────────
+const searchText = ref('')
+const checkedPaths = ref<string[]>([])
+const spec = useSpecSync()
+const showSpecModal = ref(false)
+const selectedOriginIds = ref<number[]>([])
+const specReport = ref<SyncReport | null>(null)
+const showSpecReport = ref(false)
+
+/** 搜索按项目名 / 路径 / 简介过滤，与左侧工具分类叠加 */
+const searchedProjects = computed(() => {
+  const q = searchText.value.trim().toLowerCase()
+  if (!q) return filteredProjects.value
+  return filteredProjects.value.filter((p) =>
+    [p.name, p.path, p.intro || ''].some((s) => s.toLowerCase().includes(q))
+  )
+})
+
+const selectedProjects = computed(() =>
+  searchedProjects.value.filter((p) => checkedPaths.value.includes(p.path))
+)
+
+/** 每个项目的规范同步状态：未同步 / 已同步 vN / 有冲突 N */
+const specStatusByPath = computed(() => {
+  const map = new Map<string, { type: 'none' | 'synced' | 'conflict'; version: number; conflicts: number }>()
+  const norm = (p: string) => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+  for (const link of spec.links.value) {
+    const key = norm(link.projectPath)
+    const prev = map.get(key) || { type: 'none' as const, version: 0, conflicts: 0 }
+    if (link.conflictState) {
+      prev.type = 'conflict'
+      prev.conflicts += (link.conflicts || []).length || 1
+    } else if (prev.type !== 'conflict') {
+      prev.type = 'synced'
+      prev.version = Math.max(prev.version, link.baseVersion)
+    }
+    map.set(key, prev)
+  }
+  return map
+})
+
+function specStatus(path: string) {
+  return specStatusByPath.value.get(path.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase())
+}
+
+function toggleAllChecked() {
+  checkedPaths.value = checkedPaths.value.length === searchedProjects.value.length
+    ? []
+    : searchedProjects.value.map((p) => p.path)
+}
+
+function openSpecModal() {
+  if (!selectedProjects.value.length) {
+    message.warning('请先勾选要同步的项目')
+    return
+  }
+  selectedOriginIds.value = []
+  specReport.value = null
+  showSpecModal.value = true
+}
+
+async function handleSpecSync() {
+  if (!selectedOriginIds.value.length) {
+    message.warning('请勾选要同步过去的原稿文件')
+    return
+  }
+  const loading = message.loading('正在挂载并同步规范文件...', { duration: 0 })
+  try {
+    const paths = selectedProjects.value.map((p) => p.path)
+    const report = await spec.syncOriginsToProjects(selectedOriginIds.value.slice(), paths)
+    await spec.loadAll()
+    specReport.value = report
+    showSpecModal.value = false
+    showSpecReport.value = true
+    const ok = report.items.filter((i) => i.status === 'synced' || i.status === 'unchanged').length
+    const bad = report.items.filter((i) => i.status === 'error' || i.status === 'conflict').length
+    message.success(`同步完成：成功 ${ok}，冲突/失败 ${bad}`)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '同步失败')
+  } finally {
+    loading.destroy()
+  }
+}
+
+async function handleAddOrigin() {
+  const result = await spec.addOrigin()
+  if (!result.message) return
+  if (result.ok) {
+    message.success(result.message)
+    await spec.loadAll()
+  } else {
+    message.warning(result.message)
+  }
+}
+
 /** 检查 Python 扫描器是否可用 */
 async function checkEnv() {
   try {
@@ -74,11 +171,11 @@ async function checkEnv() {
 const hasFileCount = computed(() => projects.value.some((p) => (p.file_count ?? 0) > 0))
 
 const columns = computed<DataTableColumns<AgentProject>>(() => [
+  { type: 'selection', fixed: 'left', width: 44 },
   {
     title: '项目名',
     key: 'name',
     width: 200,
-    fixed: 'left',
     render: (row) => h('div', { style: 'display:flex;flex-direction:column' }, [
       h('strong', row.name),
       h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, row.path),
@@ -124,10 +221,37 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     },
   },
   {
+    title: '规范同步',
+    key: 'specStatus',
+    width: 106,
+    render: (row) => {
+      const s = specStatus(row.path)
+      if (!s || s.type === 'none') return h(NTag, { size: 'small', bordered: false }, { default: () => '未同步' })
+      if (s.type === 'conflict') {
+        return h(NTag, { size: 'small', type: 'warning', bordered: false }, { default: () => `冲突 ${s.conflicts}` })
+      }
+      return h(NTag, { size: 'small', type: 'success', bordered: false }, { default: () => `已同步 v${s.version}` })
+    },
+  },
+  {
     title: '项目简介',
     key: 'intro',
     minWidth: 160,
-    ellipsis: { tooltip: true },
+    ellipsis: {
+      // 固定宽度 + 强制换行，交给 naive-ui follower 的 flip/shift 做边界检测，
+      // 避免长简介单行铺满屏幕、超出窗口边界。
+      tooltip: {
+        placement: 'top',
+        flip: true,
+        width: 420,
+        contentStyle: {
+          whiteSpace: 'normal',
+          wordBreak: 'break-word',
+          overflowWrap: 'anywhere',
+          lineHeight: '1.6',
+        },
+      },
+    },
     render: (row) =>
       h(
         'span',
@@ -454,6 +578,7 @@ async function handleCleanTemp() {
 onMounted(async () => {
   await checkEnv()
   await loadProjects()
+  await spec.loadAll()
 })
 </script>
 
@@ -504,10 +629,30 @@ onMounted(async () => {
         </NAlert>
 
         <div class="agentprojects-page__toolbar">
+          <NInput
+            v-model:value="searchText"
+            clearable
+            placeholder="搜索项目名、路径或简介"
+            style="width: 220px"
+          >
+            <template #prefix><NIcon :component="Search" /></template>
+          </NInput>
           <span class="agentprojects-page__stats">
-            共 {{ filteredProjects.length }} 个项目 · {{ totalSizeFormatted }}
+            共 {{ searchedProjects.length }} 个项目 · {{ totalSizeFormatted }}
+            <template v-if="checkedPaths.length"> · 已选 {{ checkedPaths.length }}</template>
           </span>
           <NSpace :size="8">
+            <NButton size="small" quaternary @click="toggleAllChecked">
+              {{ checkedPaths.length === searchedProjects.length && searchedProjects.length > 0 ? '取消全选' : '全选' }}
+            </NButton>
+            <NButton
+              type="primary"
+              :disabled="checkedPaths.length === 0"
+              @click="openSpecModal"
+            >
+              <template #icon><NIcon :component="FileDiff" /></template>
+              同步规范<span v-if="checkedPaths.length"> ({{ checkedPaths.length }})</span>
+            </NButton>
             <NButton
               v-if="!batchRunning"
               :disabled="missingIntroProjects.length === 0 || envOk === false"
@@ -554,7 +699,7 @@ onMounted(async () => {
 
         <div class="agentprojects-page__table">
           <NSpin :show="isLoading" style="height: 100%">
-            <div v-if="filteredProjects.length === 0" class="agentprojects-page__empty">
+            <div v-if="searchedProjects.length === 0" class="agentprojects-page__empty">
               <NEmpty description="暂无项目，点击「扫描」发现本机 AI 开发项目">
                 <template #extra>
                   <NButton type="primary" :loading="isScanning" :disabled="envOk === false" @click="handleScan">
@@ -566,9 +711,10 @@ onMounted(async () => {
             <NDataTable
               v-else
               :columns="columns"
-              :data="filteredProjects"
-              :scroll-x="hasFileCount ? 965 : 893"
-              :row-key="(row: AgentProject) => row.uuid"
+              :data="searchedProjects"
+              v-model:checked-row-keys="checkedPaths"
+              :scroll-x="hasFileCount ? 1115 : 1043"
+              :row-key="(row: AgentProject) => row.path"
               size="small"
               flex-height
               style="height: 100%"
@@ -578,6 +724,84 @@ onMounted(async () => {
 
       </div>
     </div>
+
+    <!-- 规范同步弹窗：勾选原稿 → 写入勾选项目 -->
+    <NModal v-model:show="showSpecModal" preset="card" title="同步规范到选中项目" style="width: 560px">
+      <NAlert type="info" :bordered="false" style="margin-bottom: 12px">
+        将把勾选的原稿写入 {{ selectedProjects.length }} 个项目的根目录（文件名与原稿一致）。
+        已有同名文件会先备份，不会直接丢弃；已挂载过的项目会按规范同步的三方合并流程更新。
+      </NAlert>
+      <div class="spec-modal__section-title">选择要同步过去的原稿</div>
+      <div class="spec-modal__origins">
+        <NCheckboxGroup v-model:value="selectedOriginIds">
+          <NSpace vertical :size="8">
+            <NCheckbox
+              v-for="origin in spec.origins.value"
+              :key="origin.id"
+              :value="origin.id!"
+              :label="origin.name"
+            >
+              <template #default>
+                <div class="spec-modal__origin">
+                  <span class="spec-modal__origin-name">{{ origin.name }}</span>
+                  <span class="spec-modal__origin-meta">
+                    v{{ origin.currentVersion }} · {{ origin.diskPath }}
+                  </span>
+                </div>
+              </template>
+            </NCheckbox>
+          </NSpace>
+        </NCheckboxGroup>
+        <NEmpty v-if="spec.origins.value.length === 0" description="还没有原稿，请先添加">
+          <template #extra>
+            <NButton size="small" type="primary" @click="handleAddOrigin">添加原稿</NButton>
+          </template>
+        </NEmpty>
+      </div>
+      <div v-if="spec.origins.value.length" class="spec-modal__hint">
+        <NButton size="tiny" quaternary @click="handleAddOrigin">+ 添加新原稿</NButton>
+      </div>
+      <div class="spec-modal__section-title">目标项目（{{ selectedProjects.length }}）</div>
+      <div class="spec-modal__projects">
+        <span v-for="p in selectedProjects" :key="p.path" class="spec-modal__project">{{ p.name }}</span>
+      </div>
+      <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end">
+        <NButton @click="showSpecModal = false">取消</NButton>
+        <NButton
+          type="primary"
+          :loading="spec.isSyncing.value"
+          :disabled="selectedOriginIds.length === 0"
+          @click="handleSpecSync"
+        >
+          开始同步
+        </NButton>
+      </div>
+    </NModal>
+
+    <!-- 同步结果 -->
+    <NModal v-model:show="showSpecReport" preset="card" title="同步结果" style="width: 600px">
+      <div v-if="specReport?.items.length" class="spec-report">
+        <div v-for="(item, i) in specReport.items" :key="i" class="spec-report__item">
+          <NTag
+            size="small"
+            :type="item.status === 'synced' ? 'success' : item.status === 'conflict' ? 'warning' : item.status === 'error' ? 'error' : 'default'"
+            :bordered="false"
+          >
+            {{ item.status === 'synced' ? '已同步' : item.status === 'conflict' ? '冲突' : item.status === 'error' ? '失败' : '无变化' }}
+          </NTag>
+          <div class="spec-report__detail">
+            <span>{{ item.originName || '原稿' }} → {{ item.projectPath }}</span>
+            <span class="spec-report__msg">{{ item.message }}</span>
+          </div>
+        </div>
+      </div>
+      <NEmpty v-else description="所有项目已是最新" />
+      <template #footer>
+        <div style="display: flex; justify-content: flex-end">
+          <NButton type="primary" @click="showSpecReport = false">完成</NButton>
+        </div>
+      </template>
+    </NModal>
 
     <!-- 简介编辑弹窗 -->
     <NModal v-model:show="showIntroModal" preset="card" title="项目简介" style="width: 560px">
@@ -673,6 +897,51 @@ onMounted(async () => {
   color: var(--n-text-color-3);
   margin-bottom: 8px;
   word-break: break-all;
+}
+
+.spec-modal {
+  &__section-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--content-primary);
+    margin-bottom: 8px;
+  }
+  &__origins {
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-small);
+  }
+  &__origin { display: flex; flex-direction: column; line-height: 1.35; }
+  &__origin-name { font-size: 13px; }
+  &__origin-meta { font-size: 11px; color: var(--n-text-color-3); word-break: break-all; }
+  &__hint { margin-top: 6px; text-align: right; }
+  &__projects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+  &__project {
+    font-size: 12px;
+    padding: 3px 8px;
+    border-radius: var(--radius-small);
+    background: var(--surface-tertiary);
+    color: var(--content-secondary);
+  }
+}
+
+.spec-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 420px;
+  overflow-y: auto;
+  &__item { display: flex; gap: 10px; align-items: flex-start; }
+  &__detail { display: flex; flex-direction: column; min-width: 0; font-size: 12px; word-break: break-all; }
+  &__msg { color: var(--n-text-color-3); }
 }
 
 /* 左侧二级菜单（与规范同步页同宽同款） */
