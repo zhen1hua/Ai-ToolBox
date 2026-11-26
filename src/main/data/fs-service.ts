@@ -89,6 +89,40 @@ export class FSService {
       throw new Error(`删除文件失败: ${errorMessage}`);
     }
   }
+
+  /**
+   * 复制文件（覆盖已存在的同名文件由调用方决定，这里直接覆盖）。
+   */
+  async copyFile(source: string, target: string): Promise<{ success: boolean }> {
+    try {
+      await fs.copyFile(source, target);
+      return { success: true };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : '未知错误';
+      throw new Error(`复制文件失败: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * 探测目录是否可写：先确保目录存在，再实际写一个临时文件后删除。
+   * Windows 上 fs.access(W_OK) 判断不准，实际写一次最可靠。
+   */
+  async isWritable(dirPath: string): Promise<boolean> {
+    const probe = `${dirPath}/.ai-gist-write-probe-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      await fs.mkdir(dirPath, { recursive: true });
+      await fs.writeFile(probe, 'ok', 'utf-8');
+      return true;
+    } catch {
+      return false;
+    } finally {
+      try {
+        await fs.unlink(probe);
+      } catch {
+        // 探测文件可能压根没创建成功，删不掉就算了
+      }
+    }
+  }
 }
 
 // 单例模式

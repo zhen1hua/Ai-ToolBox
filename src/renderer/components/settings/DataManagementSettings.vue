@@ -2,6 +2,46 @@
     <div class="backup-settings">
         <!-- 自动备份：开关、间隔、保留份数都是改完即保存，和数据同步页一致 (#443) -->
         <UiPanel :title="t('dataBackup.automaticBackupTitle')" body="rows">
+            <!-- 备份目录是备份的前提：未设置合法的非 C 盘目录前，开关和「立即备份」都不可用 -->
+            <div class="backup-dir">
+                <div class="backup-dir__info">
+                    <span class="backup-dir__label">{{ t('dataBackup.backupDirectory') }}</span>
+                    <span class="backup-dir__value" :class="{ 'backup-dir__value--empty': !backupDirectory }">
+                        {{ backupDirectory || t('dataBackup.backupDirectoryNotSet') }}
+                    </span>
+                    <span v-if="!backupReady" class="backup-dir__hint">{{ t('dataBackup.backupDirectoryHint') }}</span>
+                </div>
+                <NButton size="tiny" :loading="backupDirLoading" @click="handleChooseBackupDirectory">
+                    {{ backupDirectory ? t('dataBackup.backupDirectoryChange') : t('dataBackup.backupDirectoryChoose') }}
+                </NButton>
+            </div>
+            <!-- 备份口令：敏感字段（API Key 等）用口令加密后才写入备份文件，口令不进备份 -->
+            <div class="backup-dir backup-dir--password">
+                <div class="backup-dir__info">
+                    <span class="backup-dir__label">{{ t('dataBackup.backupPassword') }}</span>
+                    <span class="backup-dir__value" :class="{ 'backup-dir__value--empty': !passwordStatus.configured }">
+                        {{ passwordStatus.configured ? t('dataBackup.backupPasswordSet') : t('dataBackup.backupPasswordNotSet') }}
+                    </span>
+                    <span class="backup-dir__hint">{{ t('dataBackup.backupPasswordHint') }}</span>
+                </div>
+                <NSpace :size="6">
+                    <NButton size="tiny" :disabled="!passwordStatus.encryptionAvailable || passwordLoading"
+                        :loading="passwordLoading" @click="openPasswordDialog('setup')">
+                        {{ passwordStatus.configured ? t('dataBackup.backupPasswordChange') : t('dataBackup.backupPasswordSetAction') }}
+                    </NButton>
+                    <NButton v-if="passwordStatus.configured" size="tiny" quaternary :disabled="passwordLoading"
+                        @click="handleClearPassword">{{ t('dataBackup.backupPasswordClear') }}</NButton>
+                </NSpace>
+            </div>
+            <UiAlert v-if="!passwordStatus.encryptionAvailable && passwordStatus.unavailableReason"
+                type="warning" class="backup-settings__notice">
+                {{ t('dataBackup.backupPasswordUnavailable', { reason: passwordStatus.unavailableReason }) }}
+            </UiAlert>
+            <!-- C 盘旧备份：设置新目录后提示一键迁移（复制不删原文件） -->
+            <div v-if="backupReady && legacyBackupCount > 0" class="backup-dir__migrate">
+                <span>{{ t('dataBackup.legacyBackupHint', { count: legacyBackupCount }) }}</span>
+                <NButton size="tiny" :loading="migrating" @click="handleMigrateLegacy">{{ t('dataBackup.legacyBackupMigrate') }}</NButton>
+            </div>
             <template #actions>
                 <span class="backup-settings__meta">
                     {{ t('dataBackup.lastAutomaticBackup', { time: autoBackupStatus.lastBackupAt ? formatBackupDate(autoBackupStatus.lastBackupAt) : t('dataBackup.none') }) }}<template
@@ -9,7 +49,7 @@
                 </span>
             </template>
             <UiSettingRow :title="t('dataBackup.enableAutomaticBackup')" :description="t('dataBackup.automaticBackupLifecycleDescription')">
-                <NSwitch v-model:value="autoBackupEnabled" :aria-label="t('dataBackup.enableAutomaticBackup')" @update:value="saveAutoBackupEnabled" />
+                <NSwitch v-model:value="autoBackupEnabled" :disabled="!backupReady" :aria-label="t('dataBackup.enableAutomaticBackup')" @update:value="saveAutoBackupEnabled" />
             </UiSettingRow>
             <UiSettingRow :title="t('dataBackup.automaticBackupInterval')">
                 <span class="backup-settings__inline">
@@ -47,7 +87,8 @@
                         @click="handleRefresh">
                         <template #icon><NIcon :size="14"><Refresh /></NIcon></template>
                     </NButton>
-                    <NButton size="tiny" :loading="activeBackupLocation === 'local' ? loading.backup : cloudPaneRef?.loading.create"
+                    <NButton size="tiny" :disabled="activeBackupLocation === 'local' && !backupReady"
+                        :loading="activeBackupLocation === 'local' ? loading.backup : cloudPaneRef?.loading.create"
                         @click="handleCreate">
                         <template #icon><NIcon :size="12"><Plus /></NIcon></template>{{ t('dataManagement.createBackup') }}
                     </NButton>
@@ -118,7 +159,7 @@
             <div class="backup-full">
                 <p class="backup-full__text">{{ t('dataManagement.fullBackupDescription') }}</p>
                 <div class="backup-full__actions">
-                    <NButton :loading="loading.import" @click="handleImportFullBackup">{{ t('dataManagement.importFullBackup') }}</NButton>
+                    <NButton :loading="loading.import" @click="openImportDialog">{{ t('dataManagement.importFullBackup') }}</NButton>
                     <NButton :loading="fullExportLoading" @click="handleExportFullBackup">{{ t('dataManagement.exportFullBackup') }}</NButton>
                 </div>
             </div>
@@ -170,6 +211,29 @@
             </UiSettingRow>
         </UiPanel>
 
+        <!-- 备份 / 导入范围选择 -->
+        <BackupScopeDialog :show="scopeDialogShow" :mode="scopeMode" :available-scope="scopeAvailable"
+            :loading="loading.backup || loading.import" @close="scopeDialogShow = false" @confirm="handleScopeConfirm" />
+
+        <!-- 备份口令：设置/修改，或导入加密备份时解锁 -->
+        <UiModal :show="passwordDialogShow" :title="passwordDialogTitle" width="var(--overlay-width-confirm)"
+            :mask-closable="!passwordLoading" :close-label="t('common.close')" @close="passwordDialogShow = false">
+            <div class="backup-password-modal__body">
+                <p class="backup-password-modal__hint">{{ t('dataBackup.backupPasswordModalHint') }}</p>
+                <NInput v-model:value="passwordInput" type="password" show-password-on="click"
+                    :placeholder="t('dataBackup.backupPasswordPlaceholder')" :aria-label="t('dataBackup.backupPassword')"
+                    @keydown.enter.prevent="submitPasswordDialog" />
+                <NInput v-if="passwordDialogMode === 'setup'" v-model:value="passwordConfirm" type="password" show-password-on="click"
+                    :placeholder="t('dataBackup.backupPasswordConfirmPlaceholder')"
+                    :aria-label="t('dataBackup.backupPasswordConfirm')" @keydown.enter.prevent="submitPasswordDialog" />
+                <p v-if="passwordError" class="backup-password-modal__error">{{ passwordError }}</p>
+            </div>
+            <template #footer>
+                <NButton :disabled="passwordLoading" @click="passwordDialogShow = false">{{ t('common.cancel') }}</NButton>
+                <NButton type="primary" :loading="passwordLoading" @click="submitPasswordDialog">{{ t('common.confirm') }}</NButton>
+            </template>
+        </UiModal>
+
         <!-- 数据库维护 -->
         <UiPanel :title="t('dataManagement.databaseMaintenance')" body="rows">
             <template #actions><span class="backup-settings__meta">{{ t('dataBackup.maintenanceHint') }}</span></template>
@@ -189,19 +253,19 @@
 </template>
 
 <script setup lang="ts">
-import { NButton, NCheckbox, NIcon, NInput, NInputNumber, NPopconfirm, NSelect, NSwitch, NTooltip, useDialog, useMessage } from "naive-ui";
+import { NButton, NCheckbox, NIcon, NInput, NInputNumber, NPopconfirm, NSelect, NSpace, NSwitch, NTooltip, useDialog, useMessage } from "naive-ui";
 import { InfoCircle, Plus, Refresh, Trash } from "@vicons/tabler";
 import UiAlert from '@/components/ui/UiAlert.vue';
 import UiPanel from '@/components/ui/UiPanel.vue';
 import UiSegmented from '@/components/ui/UiSegmented.vue';
 import UiSettingRow from '@/components/ui/UiSettingRow.vue';
-import { ref, computed, h, onMounted, onUnmounted } from "vue";
+import { ref, computed, h, watch, onMounted, onUnmounted } from "vue";
 import { useI18n } from 'vue-i18n';
 import { useDataManagement } from '@renderer/composables/useDataManagement';
 import { PlatformDetector } from '@shared/platform';
 import { api } from '@/lib/api';
 import { CloudBackupAPI } from '@/lib/api/cloud-backup.api';
-import type { FullBackupImportSummary } from '@/lib/api/data-management.api';
+import { DataManagementAPI, type FullBackupImportSummary } from '@/lib/api/data-management.api';
 import {
     automaticBackupService,
     AUTOMATIC_BACKUP_INTERVAL_PRESETS,
@@ -218,18 +282,49 @@ import { onDataChange } from '@/lib/services/data-change-events';
 import type { CloudStorageConfig } from '@shared/types/cloud-backup';
 import { formatFriendlyDate } from '@/lib/utils/date';
 import CloudBackupLocationPane from './CloudBackupLocationPane.vue';
+import BackupScopeDialog from './BackupScopeDialog.vue';
+import UiModal from '@/components/ui/UiModal.vue';
+import { backupLocationService } from '@/lib/services/backup-location.service';
+import { isBackupLocationNotReady, isBackupPasswordNeeded } from '@/lib/services/local-backup.service';
+import { backupPasswordService, type BackupPasswordStatus } from '@/lib/services/backup-password.service';
+import { readBackupEncryption } from '@shared/backup-crypto';
+import { inferScopeFromData, type BackupScope } from '@shared/backup-scope';
 
 const { t, locale } = useI18n();
 const message = useMessage();
 const dialog = useDialog();
 const capabilities = PlatformDetector.getCapabilities();
+const props = defineProps<{ openImportSignal?: number }>();
 const emit = defineEmits<{ 'navigate-section': [section: string] }>();
 
 const activeBackupLocation = ref('local');
 const storageConfigs = ref<CloudStorageConfig[]>([]);
 const CUSTOM_AUTO_BACKUP_INTERVAL = 'custom' as const;
 type AutoBackupIntervalSelection = number | typeof CUSTOM_AUTO_BACKUP_INTERVAL;
-const autoBackupEnabled = ref(true);
+const autoBackupEnabled = ref(false);
+// 备份目录与就绪状态：桌面端必须设置合法的非 C 盘目录才能备份
+const backupDirectory = ref('');
+const backupReady = ref(false);
+const backupDirLoading = ref(false);
+const legacyBackupCount = ref(0);
+const migrating = ref(false);
+// 备份口令状态与对话框
+const passwordStatus = ref<BackupPasswordStatus>({ configured: false, encryptionAvailable: true });
+const passwordLoading = ref(false);
+const passwordDialogShow = ref(false);
+const passwordDialogMode = ref<'setup' | 'unlock'>('setup');
+const passwordInput = ref('');
+const passwordConfirm = ref('');
+const passwordError = ref('');
+// 解锁后要继续的动作：导入或恢复；口令验证成功后再执行
+const pendingPasswordAction = ref<null | (() => Promise<void>)>(null);
+const passwordDialogTitle = computed(() => passwordDialogMode.value === 'setup'
+    ? t('dataBackup.backupPasswordSetAction')
+    : t('dataBackup.backupPasswordUnlockTitle'));
+// 范围选择对话框状态
+const scopeDialogShow = ref(false);
+const scopeMode = ref<'backup' | 'import'>('backup');
+const scopeAvailable = ref<BackupScope | undefined>(undefined);
 const autoBackupIntervalMinutes = ref(DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES);
 const autoBackupIntervalSelection = ref<AutoBackupIntervalSelection>(DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES);
 const autoBackupRetention = ref(DEFAULT_AUTO_BACKUP_RETENTION);
@@ -426,10 +521,208 @@ const saveSkillDownloadRoot = async () => {
     }
 };
 
+// ─── 备份目录（桌面端必须先设置非 C 盘目录才能备份）─────
+const loadBackupLocation = async () => {
+    try {
+        const [dir, ready, legacyCount] = await Promise.all([
+            backupLocationService.getConfiguredDirectory(),
+            backupLocationService.isReady(),
+            backupLocationService.getLegacyBackupCount(),
+        ]);
+        backupDirectory.value = dir;
+        backupReady.value = ready;
+        legacyBackupCount.value = legacyCount;
+        // 目录没就绪时，自动备份开关显示关闭（与 getEnabled 的默认 false 一致）
+        if (!ready) autoBackupEnabled.value = false;
+    } catch (error) {
+        console.error('读取备份目录设置失败:', error);
+    }
+};
+
+const loadPasswordStatus = async () => {
+    try {
+        passwordStatus.value = await backupPasswordService.getStatus();
+    } catch (error) {
+        console.error('读取备份口令状态失败:', error);
+    }
+};
+
+const openPasswordDialog = (mode: 'setup' | 'unlock', after?: () => Promise<void>) => {
+    passwordDialogMode.value = mode;
+    passwordInput.value = '';
+    passwordConfirm.value = '';
+    passwordError.value = '';
+    pendingPasswordAction.value = after ?? null;
+    passwordDialogShow.value = true;
+};
+
+const submitPasswordDialog = async () => {
+    const value = passwordInput.value.trim();
+    if (!value) {
+        passwordError.value = t('dataBackup.backupPasswordEmpty');
+        return;
+    }
+    if (passwordDialogMode.value === 'setup') {
+        if (value !== passwordConfirm.value.trim()) {
+            passwordError.value = t('dataBackup.backupPasswordMismatch');
+            return;
+        }
+        passwordLoading.value = true;
+        try {
+            passwordStatus.value = await backupPasswordService.setPassword(value);
+            message.success(t('dataBackup.backupPasswordSaved'));
+            passwordDialogShow.value = false;
+        } catch (error) {
+            passwordError.value = error instanceof Error ? error.message : t('dataBackup.backupPasswordSaveFailed');
+        } finally {
+            passwordLoading.value = false;
+        }
+        return;
+    }
+    // unlock：先记住口令，交给调用方去试解密；口令错误由调用方回滚并再次弹窗
+    backupPasswordService.rememberSessionPassword(value);
+    passwordDialogShow.value = false;
+    const action = pendingPasswordAction.value;
+    pendingPasswordAction.value = null;
+    if (action) await action();
+};
+
+const handleClearPassword = async () => {
+    passwordLoading.value = true;
+    try {
+        passwordStatus.value = await backupPasswordService.clearPassword();
+        message.success(t('dataBackup.backupPasswordCleared'));
+    } catch (error) {
+        message.error(error instanceof Error ? error.message : t('dataBackup.backupPasswordSaveFailed'));
+    } finally {
+        passwordLoading.value = false;
+    }
+};
+
+const backupIssueMessage = (issue?: string) => {
+    const key = issue === 'on-c-drive' ? 'backupDirectoryIssueCDrive'
+        : issue === 'not-absolute' ? 'backupDirectoryIssueAbsolute'
+        : issue === 'not-writable' ? 'backupDirectoryIssueWritable'
+        : 'backupDirectoryIssueInvalid';
+    return t(`dataBackup.${key}`);
+};
+
+const handleChooseBackupDirectory = async () => {
+    backupDirLoading.value = true;
+    try {
+        const picked = await backupLocationService.pickDirectory();
+        if (!picked) return; // 取消
+        const result = await backupLocationService.setDirectory(picked);
+        if (!result.success) {
+            message.error(result.issue ? backupIssueMessage(result.issue) : (result.error || t('dataBackup.backupDirectorySaveFailed')));
+            return;
+        }
+        backupDirectory.value = picked;
+        message.success(t('dataBackup.backupDirectorySaved'));
+        await loadBackupLocation();
+    } finally {
+        backupDirLoading.value = false;
+    }
+};
+
+const handleMigrateLegacy = async () => {
+    if (!backupDirectory.value) return;
+    migrating.value = true;
+    try {
+        const result = await backupLocationService.migrateLegacyBackups(backupDirectory.value);
+        if (result.error) {
+            message.error(t('dataBackup.legacyBackupMigrateFailed'));
+            return;
+        }
+        message.success(t('dataBackup.legacyBackupMigrateDone', { copied: result.copied, skipped: result.skipped }));
+        await Promise.all([loadBackupLocation(), getBackupList()]);
+    } finally {
+        migrating.value = false;
+    }
+};
+
+// ─── 备份 / 导入范围 ─────
+const openBackupScopeDialog = () => {
+    scopeMode.value = 'backup';
+    scopeAvailable.value = undefined;
+    scopeDialogShow.value = true;
+};
+
+const openImportDialog = async () => {
+    // 先读文件拿 scope，弹对话框预选文件里实际包含的组，选好范围后再执行导入
+    const parsed = await DataManagementAPI.readFullBackupFromFile();
+    if (!parsed.ok) {
+        if (!parsed.cancelled) message.error(parsed.message);
+        return;
+    }
+    pendingImport.value = parsed;
+    scopeMode.value = 'import';
+    scopeAvailable.value = parsed.scope;
+    scopeDialogShow.value = true;
+};
+
+const pendingImport = ref<{
+    data: any;
+    scope: BackupScope;
+    summary: FullBackupImportSummary;
+    encryption?: import('@shared/backup-crypto').BackupEncryptionMeta;
+} | null>(null);
+
+const finishImport = async (scope: BackupScope, password?: string) => {
+    const pending = pendingImport.value;
+    if (!pending) return;
+    const ok = await importFullBackup(
+        approveImport,
+        scope,
+        { data: pending.data, scope: pending.scope, encryption: pending.encryption },
+        password
+    );
+    pendingImport.value = null;
+    if (ok) {
+        message.success(t('dataBackup.importDoneWithBackup'));
+        clearMessages();
+        await refreshDataStats();
+    } else {
+        notifyResult();
+    }
+};
+
+const handleScopeConfirm = async (scope: BackupScope) => {
+    scopeDialogShow.value = false;
+    if (scopeMode.value === 'backup') {
+        // 备份含 AI 配置时会加密 API Key，必须先设置口令
+        const includesKeys = scope.includes('aiConfigs');
+        if (includesKeys && !passwordStatus.value.configured) {
+            message.warning(t('dataBackup.backupPasswordRequiredToBackup'));
+            openPasswordDialog('setup');
+            return;
+        }
+        await createBackup(undefined, scope);
+        notifyResult();
+        return;
+    }
+    const pending = pendingImport.value;
+    if (!pending) return;
+    // 加密备份：先弹口令框让用户输入（口令不随文件走，跨机也能恢复）；明文备份直接导入
+    if (pending.encryption) {
+        openPasswordDialog('unlock', () => finishImport(scope, passwordInput.value.trim()));
+        return;
+    }
+    await finishImport(scope);
+};
+
+// 从设置页「导入已有数据」引导提示点进来时，父组件递增 signal，这里弹出导入范围对话框
+watch(() => props.openImportSignal, (value) => {
+    if (value && value > 0) void openImportDialog();
+});
+
 // 事件处理函数
 const handleCreateBackup = async () => {
-    await createBackup();
-    notifyResult();
+    if (!backupReady) {
+        message.warning(t('dataBackup.backupDirectoryHint'));
+        return;
+    }
+    openBackupScopeDialog();
 };
 
 const handleRefreshBackupList = async () => {
@@ -437,10 +730,10 @@ const handleRefreshBackupList = async () => {
     notifyResult();
 };
 
-const handleRestoreBackup = async (backupId: string) => {
-    const restored = await restoreBackup(backupId);
+const doRestore = async (backupId: string, password?: string) => {
+    const restored = await restoreBackup(backupId, password);
     notifyResult();
-    if (!restored) return;
+    if (!restored) return false;
     await Promise.all([getBackupList(), refreshDataStats()]);
     // 恢复后同步会停下来，等用户选择覆盖云端还是与云端合并：当场说明，并带去数据同步里选
     if (cloudSyncService.getPendingRestoreDecisions().length > 0) {
@@ -452,6 +745,20 @@ const handleRestoreBackup = async (backupId: string) => {
             onPositiveClick: () => emit('navigate-section', 'cloud-backup'),
         });
     }
+    return true;
+};
+
+const handleRestoreBackup = async (backupId: string) => {
+    const target = backupList.value.find(item => item.id === backupId);
+    // 加密备份恢复需要口令：本机口令可用时 restoreBackup 内部自动取；这里统一让用户输入，
+    // 既覆盖本机口令被清除的情况，也覆盖从别处拷来的备份。
+    if (target && readBackupEncryption((target as any).payload)) {
+        openPasswordDialog('unlock', async () => {
+            await doRestore(backupId, passwordInput.value.trim());
+        });
+        return;
+    }
+    await doRestore(backupId);
 };
 
 const handleDeleteBackup = async (backupId: string) => {
@@ -492,16 +799,6 @@ const approveImport = (summary: FullBackupImportSummary) => new Promise<boolean>
         onAfterLeave: () => finish(false),
     });
 });
-
-const handleImportFullBackup = async () => {
-    if (await importFullBackup(approveImport)) {
-        message.success(t('dataBackup.importDoneWithBackup'));
-        clearMessages();
-        await refreshDataStats();
-        return;
-    }
-    notifyResult();
-};
 
 const handleExportSelectedData = async (format: 'csv' | 'json') => {
     const options = {
@@ -598,6 +895,11 @@ const handleAutoBackupIntervalSelection = (value: AutoBackupIntervalSelection) =
 };
 
 const saveAutoBackupEnabled = async (enabled: boolean) => {
+    if (enabled && !backupReady) {
+        autoBackupEnabled.value = false;
+        message.warning(t('dataBackup.backupDirectoryHint'));
+        return;
+    }
     autoBackupEnabled.value = await automaticBackupService.setEnabled(enabled);
     message.success(enabled ? t('dataBackup.automaticBackupEnabled') : t('dataBackup.automaticBackupDisabled'));
 };
@@ -705,6 +1007,8 @@ onMounted(async () => {
         loadAutomaticBackupSettings(),
         refreshDataStats(),
         loadSkillDownloadRoot(),
+        loadBackupLocation(),
+        loadPasswordStatus(),
     ]);
     notifyResult();
 });
@@ -762,6 +1066,79 @@ onUnmounted(() => {
     margin: 0;
     padding: 8px 0 12px;
     color: var(--accent-warning);
+    font-size: var(--font-size-sm);
+}
+
+.backup-dir {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.backup-dir__info {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.backup-dir__label {
+    font-size: var(--font-size-base);
+}
+
+.backup-dir__value {
+    overflow: hidden;
+    color: var(--content-secondary);
+    font-size: var(--font-size-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.backup-dir__value--empty,
+.backup-dir__hint {
+    color: var(--accent-warning);
+}
+
+.backup-dir__hint {
+    font-size: var(--font-size-xs);
+}
+
+.backup-dir--password .backup-dir__hint {
+    color: var(--content-tertiary);
+}
+
+.backup-password-modal__body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.backup-password-modal__hint {
+    margin: 0;
+    color: var(--content-secondary);
+    font-size: var(--font-size-sm);
+    line-height: 1.6;
+}
+
+.backup-password-modal__error {
+    margin: 0;
+    color: var(--accent-error, #e8808a);
+    font-size: var(--font-size-sm);
+}
+
+.backup-dir__migrate {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--content-tertiary);
     font-size: var(--font-size-sm);
 }
 

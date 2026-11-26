@@ -149,7 +149,7 @@ describe('mobile file import reuses the desktop checks', () => {
 
   it('accepts a plain data export', () => {
     expect(DataManagementAPI.parseFullBackupContent('{"categories":[],"prompts":[]}'))
-      .toEqual({ ok: true, data: { categories: [], prompts: [] } })
+      .toEqual({ ok: true, data: { categories: [], prompts: [] }, scope: ['prompts', 'categories'] })
   })
 
   it('the mobile page shows the coded message, never the parser text', () => {

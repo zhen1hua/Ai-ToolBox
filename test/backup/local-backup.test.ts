@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { webcrypto } from 'node:crypto'
 import { testDataGenerators } from '../helpers/test-utils'
 import { PlatformDetector } from '../../src/shared/platform'
 import { createBackupPayload } from '../../src/shared/backup-integrity'
@@ -31,6 +32,13 @@ function setupWindowMocks(overrides: Record<string, any> = {}) {
       }
       return null
     }),
+    // 备份口令：测试里固定返回，让加密走真实路径
+    data: {
+      getBackupPassword: vi.fn().mockResolvedValue('test-password'),
+      getBackupPasswordStatus: vi.fn().mockResolvedValue({ configured: true, encryptionAvailable: true }),
+      setBackupPassword: vi.fn(),
+      clearBackupPassword: vi.fn(),
+    },
     ...overrides.electronAPI,
   }
 
@@ -47,6 +55,7 @@ import { DataManagementAPI } from '../../src/renderer/lib/api/data-management.ap
 
 describe('DataManagementAPI - 本地备份/恢复', () => {
   beforeEach(() => {
+    Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true })
     ;(PlatformDetector as any)._platform = null
     setupWindowMocks()
   })
@@ -300,7 +309,11 @@ describe('DataManagementAPI - 本地备份/恢复', () => {
 
       const result = await DataManagementAPI.importFullBackup()
       expect(result.success).toBe(true)
-      expect((window as any).databaseAPI.replaceAllData).toHaveBeenCalledWith(mockExportData)
+      // 现在会附带 scope（旧裸数据按字段推断为全部 4 组）
+      expect((window as any).databaseAPI.replaceAllData).toHaveBeenCalledWith(
+        mockExportData,
+        { scope: ['prompts', 'categories', 'aiConfigs', 'settings'] }
+      )
     })
 
     it('checksum 不匹配时拒绝导入且不替换数据库', async () => {
@@ -338,11 +351,14 @@ describe('DataManagementAPI - 本地备份/恢复', () => {
 
       const result = await DataManagementAPI.importFullBackup({ approve, beforeReplace })
 
-      expect(approve).toHaveBeenCalledWith({
-        prompts: mockExportData.prompts.length,
-        categories: mockExportData.categories.length,
-        aiConfigs: mockExportData.aiConfigs.length,
-      })
+      expect(approve).toHaveBeenCalledWith(
+        {
+          prompts: mockExportData.prompts.length,
+          categories: mockExportData.categories.length,
+          aiConfigs: mockExportData.aiConfigs.length,
+        },
+        expect.arrayContaining(['prompts', 'categories', 'aiConfigs', 'settings'])
+      )
       expect(result).toMatchObject({ success: false, cancelled: true })
       expect(beforeReplace).not.toHaveBeenCalled()
       expect((window as any).databaseAPI.replaceAllData).not.toHaveBeenCalled()

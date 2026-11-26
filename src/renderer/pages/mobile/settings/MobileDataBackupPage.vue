@@ -247,6 +247,12 @@ const handleImport = () => {
       await showToast(t(`dataBackup.importErrors.${parsed.errorCode}`, parsed.params ?? {}), 'danger')
       return
     }
+    // 加密备份（API Key 用口令加密）需要先解密；移动端没有本机口令存储，
+    // 也不能把密文占位符当成密钥写进数据库，明确提示到桌面端输入口令导入。
+    if (parsed.encryption) {
+      await showToast(t('dataBackup.mobileEncryptedNotSupported'), 'danger')
+      return
+    }
     const prepared = dataRestoreService.prepare(parsed.data)
 
     const confirmed = await confirmAction({

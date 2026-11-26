@@ -121,6 +121,28 @@ export default interface ElectronApi {
     selectExportPath: (defaultName: string) => Promise<string | null>
     writeFile: (filePath: string, content: string) => Promise<{ success: boolean; error?: string }>
     readFile: (filePath: string) => Promise<{ success: boolean; content?: string; error?: string }>
+    selectBackupDirectory: () => Promise<string | null>
+    checkBackupDirectory: (dirPath: string) => Promise<import('../backup-directory').BackupDirectoryValidation>
+    getLegacyBackupCount: () => Promise<number>
+    migrateLegacyBackups: (targetDir: string) => Promise<{ copied: number; skipped: number; error?: string }>
+    /** 备份口令状态：是否已设置、系统加密是否可用 */
+    getBackupPasswordStatus: () => Promise<{
+      configured: boolean
+      encryptionAvailable: boolean
+      unavailableReason?: string
+    }>
+    /** 读取本机口令；未设置返回 null */
+    getBackupPassword: () => Promise<string | null>
+    setBackupPassword: (password: string) => Promise<{
+      configured: boolean
+      encryptionAvailable: boolean
+      unavailableReason?: string
+    }>
+    clearBackupPassword: () => Promise<{
+      configured: boolean
+      encryptionAvailable: boolean
+      unavailableReason?: string
+    }>
   }
 
   // 文件操作
@@ -254,6 +276,11 @@ export default interface ElectronApi {
       token?: string,
       raw?: boolean
     ) => Promise<{ query: string; totalCount: number; items: import('./database').GithubDraft[] }>
+    /** 一键更新：只刷新卡片元数据（GET /repos），不下载 README/SKILL/项目内容 */
+    refreshRepos: (
+      inputs: string[],
+      token?: string
+    ) => Promise<import('./database').GithubRefreshResult[]>
     /** 读取随包分发的旧版（PromptHub）GitHub 数据 */
     readLegacyData: () => Promise<{
       file: string

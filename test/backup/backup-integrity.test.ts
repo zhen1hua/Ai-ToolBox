@@ -77,4 +77,40 @@ describe('backup-integrity', () => {
     expect(parsed.legacy).toBe(true)
     expect(parsed.data).toEqual(data)
   })
+
+  it('写入并解析 scope 元数据', () => {
+    const payload = createBackupPayload({
+      id: 'backup-scope-1',
+      name: 'backup-partial',
+      createdAt: '2026-11-21T00:00:00.000Z',
+      data: { prompts: [], aiConfigs: [] },
+      scope: ['prompts', 'aiConfigs']
+    })
+
+    expect(parseBackupPayload(payload).payload.scope).toEqual(['prompts', 'aiConfigs'])
+  })
+
+  it('旧备份无 scope 时解析结果不含 scope', () => {
+    const payload = createBackupPayload({
+      id: 'backup-full-1',
+      name: 'backup-full',
+      createdAt: '2026-11-21T00:00:00.000Z',
+      data
+    })
+    expect(parseBackupPayload(payload).payload.scope).toBeUndefined()
+  })
+
+  it('scope 结构非法时忽略 scope，不影响 data 解析', () => {
+    const payload = createBackupPayload({
+      id: 'backup-bad-scope',
+      name: 'backup-bad',
+      createdAt: '2026-11-21T00:00:00.000Z',
+      data
+    }) as any
+    payload.scope = ['unknown-group', 'unknown-group']
+
+    const parsed = parseBackupPayload(payload)
+    expect(parsed.data).toEqual(data)
+    expect((parsed.payload as any).scope).toBeUndefined()
+  })
 })

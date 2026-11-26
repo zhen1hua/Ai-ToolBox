@@ -13,6 +13,8 @@ import type {
 import { githubProjectService, type GithubProjectQuery } from "~/lib/services";
 import { useDatabase } from "./useDatabase";
 import { streamGeneration } from "~/lib/utils/ai-request";
+import { api } from "~/lib/api";
+import { buildRefreshUpdate } from "@shared/github-refresh-merge";
 
 export interface GithubFilters {
   keyword: string;
@@ -173,6 +175,7 @@ export function useGithubProjects() {
       homepage: d.homepage ?? null,
       readmeExcerpt: d.readmeExcerpt ?? "",
       hasSkill: d.hasSkill,
+      pushedAt: d.pushedAt ?? null,
       fetchedAt: now,
     }));
     const count = (await safeDbOperation(
@@ -240,6 +243,7 @@ export function useGithubProjects() {
         homepage: (p.homepage as string | null) ?? null,
         readmeExcerpt: String(p.readmeExcerpt ?? ''),
         hasSkill: Boolean(p.hasSkill),
+        pushedAt: p.pushedAt ? (() => { const d = new Date(String(p.pushedAt)); return Number.isNaN(d.getTime()) ? null : d; })() : null,
         fetchedAt: Number.isNaN(fetched.getTime()) ? now : fetched,
       };
     }).filter((d) => d.ownerRepo !== '');
@@ -332,6 +336,67 @@ export function useGithubProjects() {
     await safeDbOperation(() => githubProjectService.updateProject(id, { tags }));
   }
 
+  /** 一键更新结果统计 */
+  interface GithubRefreshSummary {
+    success: number;
+    failed: number;
+    skipped: number;
+    errors: string[];
+  }
+
+  /**
+   * 一键更新：从 GitHub 拉取最新元数据，只覆盖卡片显示字段。
+   * - ids 不传 → 更新全部项目；传 ids → 只更新选中项。
+   * - 只写 stars/forks/pushedAt/description/language/license/topics/archived/homepage；
+   *   titleZh/summary/summarySource/tags/categoryId/categoryName 一律不碰。
+   * - 通过 IPC 轻量刷新，不下载 README/SKILL/项目内容。
+   */
+  async function refreshProjects(ids?: number[]): Promise<GithubRefreshSummary> {
+    const summary: GithubRefreshSummary = { success: 0, failed: 0, skipped: 0, errors: [] };
+    const apiBridge = window.electronAPI?.github;
+    if (!apiBridge?.refreshRepos) {
+      throw new Error('当前环境不支持一键更新（请在桌面端使用）');
+    }
+
+    // 1. 选定目标项目
+    const targets = (ids == null
+      ? allProjects.value
+      : allProjects.value.filter((p) => p.id != null && ids.includes(p.id))
+    ).filter((p) => p.ownerRepo);
+    summary.skipped = (ids == null ? allProjects.value.length : ids.length) - targets.length;
+
+    if (targets.length === 0) return summary;
+
+    // 2. 读取 token（失败时按无 token 处理，走低配额但可用）
+    let token = '';
+    try {
+      token = (await api.settingValues.string.get.query({ key: 'github.token' })) || '';
+    } catch { /* 无 token 也能刷新 */ }
+
+    // 3. 按 ownerRepo 批量刷新（主进程逐条节流、逐条捕获错误）
+    const ownerRepos = targets.map((p) => p.ownerRepo);
+    const results = await apiBridge.refreshRepos(ownerRepos, token || undefined);
+
+    // 4. 按 ownerRepo 回写，只更新元数据字段
+    const byRepo = new Map(results.map((r) => [r.ownerRepo.toLowerCase(), r]));
+    for (const project of targets) {
+      const result = byRepo.get(project.ownerRepo.toLowerCase());
+      if (!result?.ok || !result.data || project.id == null) {
+        summary.failed++;
+        summary.errors.push(`${project.ownerRepo}: ${result?.error || '刷新失败'}`);
+        continue;
+      }
+      await safeDbOperation(() =>
+        githubProjectService.updateProject(project.id as number, buildRefreshUpdate(result.data!))
+      );
+      summary.success++;
+    }
+
+    // 5. 刷新列表以反映最新数据
+    await Promise.all([loadProjects(), loadCategories()]);
+    return summary;
+  }
+
   return {
     // state
     projects: readonly(projects),
@@ -362,6 +427,7 @@ export function useGithubProjects() {
     updateProjectCategory,
     saveTranslation,
     updateProjectTags,
+    refreshProjects,
     deleteCategory,
   };
 }

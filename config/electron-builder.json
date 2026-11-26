@@ -80,12 +80,18 @@
         "allowToChangeInstallationDirectory": true,
         "shortcutName": "AI Gist",
         "installerIcon": "src/assets/windows.ico",
-        "uninstallerIcon": "src/assets/windows.ico"
+        "uninstallerIcon": "src/assets/windows.ico",
+        "artifactName": "AI-Gist-${version}-Windows-Setup.${ext}"
+    },
+    "portable": {
+        "artifactName": "AI-Gist-${version}-Windows-Portable.${ext}"
     },
     "win": {
-        "target": "nsis",
-        "icon": "src/assets/windows.ico",
-        "artifactName": "AI-Gist-${version}-Windows-Setup.${ext}"
+        "target": [
+            "nsis",
+            "portable"
+        ],
+        "icon": "src/assets/windows.ico"
     },
     "appx": {
         "applicationId": "AIGist",

@@ -173,6 +173,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     selectExportPath: (defaultName: string) => ipcRenderer.invoke('data:select-export-path', { defaultName }),
     writeFile: (filePath: string, content: string) => ipcRenderer.invoke('data:write-file', { filePath, content }),
     readFile: (filePath: string) => ipcRenderer.invoke('data:read-file', { filePath }),
+    selectBackupDirectory: () => ipcRenderer.invoke('data:select-backup-directory'),
+    checkBackupDirectory: (dirPath: string) => ipcRenderer.invoke('data:check-backup-directory', { dirPath }),
+    getLegacyBackupCount: () => ipcRenderer.invoke('data:get-legacy-backup-count'),
+    migrateLegacyBackups: (targetDir: string) => ipcRenderer.invoke('data:migrate-legacy-backups', { targetDir }),
+    getBackupPasswordStatus: () => ipcRenderer.invoke('data:backup-password-status'),
+    getBackupPassword: () => ipcRenderer.invoke('data:backup-password-get'),
+    setBackupPassword: (password: string) => ipcRenderer.invoke('data:backup-password-set', { password }),
+    clearBackupPassword: () => ipcRenderer.invoke('data:backup-password-clear'),
   },
   // 文件操作
   fs: {
@@ -258,6 +266,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     fetchDrafts: (inputs: string[]) => ipcRenderer.invoke('github:fetchDrafts', { inputs }),
     searchRepos: (query: string, perPage?: number, token?: string, raw?: boolean) =>
       ipcRenderer.invoke('github:searchRepos', { query, perPage, token, raw }),
+    refreshRepos: (inputs: string[], token?: string) =>
+      ipcRenderer.invoke('github:refreshRepos', { inputs, token }),
     readLegacyData: () => ipcRenderer.invoke('github:readLegacyData'),
   },
   workbuddy: {

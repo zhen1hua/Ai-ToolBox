@@ -286,6 +286,8 @@ export interface GithubProject {
   homepage: string | null;
   readmeExcerpt: string;
   hasSkill: boolean;
+  /** GitHub 仓库最后一次代码推送时间（pushed_at）；未知为 null。区别于本地入库/修改时间 */
+  pushedAt: Date | null;
   fetchedAt: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -320,10 +322,34 @@ export interface GithubDraft {
   homepage: string | null;
   readmeExcerpt: string;
   hasSkill: boolean;
+  /** GitHub 仓库最后一次代码推送时间（pushed_at）；未知为 null */
+  pushedAt: Date | null;
   /** 导入时指定归属分类（搜索结果可选分类导入） */
   categoryId?: number | null;
   categoryName?: string | null;
   existing?: boolean;
+  error?: string;
+}
+
+/** 一键更新：主进程「轻量刷新」返回的单个仓库元数据（只来自 GET /repos，不含 README/项目内容） */
+export interface GithubRepoMetadata {
+  ownerRepo: string;
+  stars: number;
+  forks: number;
+  pushedAt: Date | null;
+  description: string;
+  language: string | null;
+  license: string | null;
+  topics: string[];
+  archived: boolean;
+  homepage: string | null;
+}
+
+/** 单个仓库刷新结果：成功带 data，失败带 error，逐条独立不中断整批 */
+export interface GithubRefreshResult {
+  ownerRepo: string;
+  ok: boolean;
+  data?: GithubRepoMetadata;
   error?: string;
 }
 

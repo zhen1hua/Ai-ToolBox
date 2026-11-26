@@ -183,7 +183,8 @@ export class AutomaticBackupService {
   }
 
   async getEnabled(): Promise<boolean> {
-    return this.settings.getBooleanValue(AUTO_BACKUP_ENABLED_SETTING_KEY, true);
+    // 默认关闭：用户必须先设置合法的非 C 盘备份目录，再手动开启（模块 2b 需求）。
+    return this.settings.getBooleanValue(AUTO_BACKUP_ENABLED_SETTING_KEY, false);
   }
 
   async setEnabled(enabled: boolean): Promise<boolean> {

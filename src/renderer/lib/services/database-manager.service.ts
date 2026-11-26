@@ -20,6 +20,7 @@ import { QuickOptimizationService } from './quick-optimization.service';
 import { generateUUID } from '../utils/uuid';
 import { emitDataChange } from './data-change-events';
 import { unwrapBackupData } from '@shared/backup-integrity';
+import { filterDataByScope, getFieldsForScope, type BackupScope } from '@shared/backup-scope';
 import { reconcileCloudSyncDataContract } from '@shared/cloud-sync-contract';
 import { dataOperationLock } from './data-operation-lock';
 
@@ -81,6 +82,11 @@ export interface ReplaceAllDataOptions {
    * 上传失败或重试时还要靠旧基线做三方合并 (#484)。恢复备份不传，基线随数据一起清空。
    */
   preserveSyncMetadata?: boolean;
+  /**
+   * 只替换选中的业务组：未选中组的 store 不清空、不写入，原样保留。
+   * 不传（缺省）表示全量替换，行为与以前完全一致。
+   */
+  scope?: BackupScope;
 }
 
 class StructuredDataOperationError extends Error {
@@ -1301,8 +1307,10 @@ export class DatabaseServiceManager {
     const operationId = generateUUID();
     try {
       this.debugLog('渲染进程: 开始完全替换数据...');
-      const dataToRestore = unwrapBackupData(backupData);
+      let dataToRestore = unwrapBackupData(backupData);
       this.assertRestorableDataShape(dataToRestore);
+      // 部分导入：先按 scope 裁剪数据，后续 prepare / relation 解析只处理选中组。
+      if (options.scope) dataToRestore = filterDataByScope(dataToRestore, options.scope);
 
       const normalizedData = this.ensureUUIDsInImportData(this.cloneRestoreInput(dataToRestore));
       const contractResult = reconcileCloudSyncDataContract(normalizedData);
@@ -1575,9 +1583,16 @@ export class DatabaseServiceManager {
       });
     }
 
-    const clearsSyncMetadata = !options.preserveSyncMetadata && db.objectStoreNames.contains('syncMetadata');
+    // 按组替换：只操作选中组涉及的 store，未选中组完全不动（不清空、不写入）。
+    const targetedStores = options.scope
+      ? getFieldsForScope(options.scope)
+          .map(field => RESTORE_STORE_BY_COLLECTION[field])
+          .filter(storeName => !!storeName && db.objectStoreNames.contains(storeName))
+      : SYNCABLE_DATA_STORES.filter(storeName => db.objectStoreNames.contains(storeName));
+    // 部分导入时不能清同步基线：其余组的数据还在，基线要保留给三方合并。
+    const clearsSyncMetadata = !options.preserveSyncMetadata && !options.scope && db.objectStoreNames.contains('syncMetadata');
     const transactionStores = [
-      ...SYNCABLE_DATA_STORES,
+      ...targetedStores,
       ...(clearsSyncMetadata ? ['syncMetadata'] : [])
     ];
     let transaction: IDBTransaction;
@@ -1635,7 +1650,7 @@ export class DatabaseServiceManager {
       throw error;
     }
 
-    for (const storeName of SYNCABLE_DATA_STORES) {
+    for (const storeName of targetedStores) {
       emitDataChange({ storeName, action: 'clear' });
     }
   }

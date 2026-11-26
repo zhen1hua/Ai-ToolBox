@@ -6,6 +6,7 @@
 import { ref, reactive, toRef } from 'vue';
 import i18n from '@renderer/i18n';
 import { DataManagementAPI, type FullBackupImportOptions } from '@renderer/lib/api/data-management.api';
+import type { BackupScope } from '@shared/backup-scope';
 import { useDatabase } from './useDatabase';
 import { databaseService } from '@renderer/lib/db';
 import {
@@ -69,14 +70,15 @@ export function useDataManagement() {
   };
 
   // 创建本地备份；内容未变化时复用最新版本。
-  const createBackup = async (description?: string): Promise<BackupInfo | null> => {
+  const createBackup = async (description?: string, scope?: BackupScope): Promise<BackupInfo | null> => {
     try {
       setLoading('backup', true);
       clearMessages();
       const result = await localBackupService.create({
         description,
         backupType: 'manual',
-        trigger: 'manual'
+        trigger: 'manual',
+        scope
       });
       await getBackupList();
       success.value = result.action === 'unchanged' ? tr('dataManagement.messages.backupUnchanged') : tr('dataManagement.messages.backupCreated');
@@ -90,12 +92,12 @@ export function useDataManagement() {
     }
   };
 
-  // 恢复本地备份
-  const restoreBackup = async (backupId: string): Promise<boolean> => {
+  // 恢复本地备份；password 用于加密备份（跨机或本机口令不可用时由界面输入）
+  const restoreBackup = async (backupId: string, password?: string): Promise<boolean> => {
     try {
       setLoading('restore', true);
       clearMessages();
-      await localBackupService.restore(backupId);
+      await localBackupService.restore(backupId, password);
       success.value = tr('dataManagement.messages.backupRestored');
       return true;
     } catch (err) {
@@ -164,13 +166,22 @@ export function useDataManagement() {
   };
 
   // 完整备份导入：会替换本机全部数据，先由界面确认，确认后先做一份导入前备份，备份失败就不导入
-  const importFullBackup = async (approve?: FullBackupImportOptions['approve']): Promise<boolean> => {
+  const importFullBackup = async (
+    approve?: FullBackupImportOptions['approve'],
+    scope?: BackupScope,
+    preloaded?: { data: any; scope: BackupScope; encryption?: import('@shared/backup-crypto').BackupEncryptionMeta },
+    password?: string,
+  ): Promise<boolean> => {
     try {
       setLoading('import', true);
       clearMessages();
 
       const result = await DataManagementAPI.importFullBackup({
         approve,
+        scope,
+        preloaded,
+        password,
+        // 部分导入同样可能误勾、选错文件；导入前无条件做一份全量快照，出事能整体回滚。
         beforeReplace: () => localBackupService.createSafetyBackup('import'),
       });
       if (result.success) {

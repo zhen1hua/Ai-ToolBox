@@ -5,7 +5,7 @@ import {
   useMessage, NSpace, NPopconfirm, NAlert,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
-import { Search, Refresh, Trash, Plus, FolderPlus, ExternalLink, Link, Bolt as Sparkles, Language, Settings, ListCheck } from '@vicons/tabler'
+import { Search, Refresh, Trash, Plus, FolderPlus, ExternalLink, Link, Bolt as Sparkles, Language, Settings, ListCheck, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand } from '@vicons/tabler'
 import { useGithubProjects } from '~/composables/useGithubProjects'
 import type { GithubDraft } from '@shared/types/database'
 import { api } from '~/lib/api'
@@ -43,6 +43,7 @@ const {
   updateProjectCategory,
   saveTranslation,
   updateProjectTags,
+  refreshProjects,
   deleteCategory,
   selectAll,
   clearSelection,
@@ -52,6 +53,13 @@ const searchInput = ref('')
 const showSearchModal = ref(false)
 const showLinkModal = ref(false)
 const showCategoryModal = ref(false)
+
+// ─── 左侧分类 / 标签导航 ─────────────────────────────────────────────
+const navCollapsed = ref(false)
+/** 侧边栏分类是否有筛选中的项（与工具栏分类下拉共用 filters.categoryId） */
+const isCategoryActive = (v: number | '' | null) => filters.value.categoryId === v
+/** 侧边栏标签是否有筛选中的项 */
+const isTagActive = (v: string) => filters.value.tag === v
 
 const searchQuery = ref('')
 const searchLoading = ref(false)
@@ -230,6 +238,55 @@ async function handleTranslateSelected() {
   } finally {
     translating.value = false
     translateProgress.value = ''
+  }
+}
+
+// ─── 一键更新：同步 GitHub 元数据（星星/更新时间等），不下载项目 ──────
+const refreshing = ref(false)
+
+/** 把刷新失败原因里的英文错误码换成中文，便于用户理解 */
+const REFRESH_ERROR_ZH: Record<string, string> = {
+  API_RATE_LIMITED: '触发 GitHub 限流（未配置 Token 时限 60 次/小时）',
+  NOT_FOUND: '仓库不存在或已改名',
+  UNAUTHORIZED: 'Token 无效或已过期',
+  FORBIDDEN: '无权访问该仓库',
+  NETWORK_ERROR: '网络异常',
+}
+function friendlyRefreshError(err: string): string {
+  // 形如 "owner/repo: CODE"，第一个 ": " 前是仓库名，后面是原因
+  const cut = err.indexOf(': ')
+  if (cut < 0) return REFRESH_ERROR_ZH[err.trim()] || err
+  const repo = err.slice(0, cut)
+  const reason = err.slice(cut + 2).trim()
+  return `${repo}：${REFRESH_ERROR_ZH[reason] || reason}`
+}
+
+/** 未勾选 → 更新全部；已勾选 → 只更新选中项（翻译内容不会被覆盖） */
+async function handleRefresh() {
+  if (refreshing.value) return
+  const useSelection = selectedIds.value.size > 0
+  refreshing.value = true
+  try {
+    const summary = await refreshProjects(useSelection ? Array.from(selectedIds.value) : undefined)
+    if (summary.success === 0 && summary.failed === 0) {
+      message.warning(summary.skipped > 0
+        ? `没有可更新的项目（${summary.skipped} 个缺少仓库链接）`
+        : '本地库没有可更新的项目')
+    } else if (summary.failed === 0) {
+      message.success(
+        `已更新 ${summary.success} 个项目${summary.skipped ? `，跳过 ${summary.skipped} 个（无仓库链接）` : ''}`
+      )
+    } else {
+      const detail = summary.errors.slice(0, 3).map(friendlyRefreshError).join('；')
+      const more = summary.errors.length > 3 ? ` 等 ${summary.errors.length} 项` : ''
+      message.warning(
+        `更新完成：成功 ${summary.success}，失败 ${summary.failed}${summary.skipped ? `，跳过 ${summary.skipped}` : ''}。${detail}${more}`
+      )
+    }
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '一键更新失败')
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -742,9 +799,10 @@ function formatStars(n: number): string {
   return String(n)
 }
 
-function formatTime(ts: number | Date | undefined): string {
+function formatTime(ts: number | Date | null | undefined): string {
   if (!ts) return ''
-  return new Date(ts).toLocaleDateString()
+  const d = new Date(ts)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString()
 }
 
 function openUrl(url: string) {
@@ -760,6 +818,52 @@ onMounted(async () => {
 
 <template>
   <div class="github-page">
+    <!-- 左侧分类 / 标签导航（宽度与技能商店、项目管理一致：186px） -->
+    <aside class="github-nav" :class="{ 'github-nav--collapsed': navCollapsed }">
+      <div class="github-nav__top">
+        <NButton class="github-nav__collapse" size="tiny" quaternary @click="navCollapsed = !navCollapsed">
+          <template #icon>
+            <NIcon :component="navCollapsed ? LayoutSidebarLeftExpand : LayoutSidebarLeftCollapse" />
+          </template>
+        </NButton>
+        <template v-if="!navCollapsed">
+          <div class="github-nav__heading">分类</div>
+        </template>
+      </div>
+
+      <template v-if="!navCollapsed">
+        <!-- 分类区：全部 / 未分组 / 各分类 -->
+        <div class="github-nav__group">分类 <span class="github-nav__group-count">{{ categories.length + 2 }}</span></div>
+        <div
+          v-for="opt in categoryOptions"
+          :key="'cat-' + String(opt.value)"
+          class="github-nav__item"
+          :class="{ 'github-nav__item--active': isCategoryActive(opt.value) }"
+          :title="opt.label"
+          @click="handleCategory(opt.value)"
+        >
+          <span class="github-nav__name">{{ opt.label }}</span>
+        </div>
+
+        <!-- 分隔线 -->
+        <div class="github-nav__divider" aria-hidden="true">----------------</div>
+
+        <!-- 标签区：全部标签 / 各标签 -->
+        <div class="github-nav__group">标签 <span class="github-nav__group-count">{{ tagOptions.length }}</span></div>
+        <div
+          v-for="opt in tagFilterOptions"
+          :key="'tag-' + String(opt.value)"
+          class="github-nav__item"
+          :class="{ 'github-nav__item--active': isTagActive(opt.value) }"
+          :title="opt.label"
+          @click="handleTag(opt.value)"
+        >
+          <span class="github-nav__name">{{ opt.label }}</span>
+        </div>
+      </template>
+    </aside>
+
+    <div class="github-page__main">
     <div class="github-page__toolbar">
       <NInput
         v-model:value="searchInput"
@@ -818,6 +922,11 @@ onMounted(async () => {
         <NButton type="primary" @click="showSearchModal = true">
           <template #icon><NIcon :component="Search" /></template>
           搜索 GitHub
+        </NButton>
+        <NButton :loading="refreshing" title="从 GitHub 同步星星、最近更新时间等元数据；已翻译内容保持不变"
+          @click="handleRefresh">
+          <template #icon><NIcon :component="Refresh" /></template>
+          {{ refreshing ? '更新中…' : (selectedIds.size > 0 ? '更新选中 (' + selectedIds.size + ')' : '一键更新') }}
         </NButton>
         <NButton @click="showLinkModal = true">
           <template #icon><NIcon :component="Link" /></template>
@@ -916,7 +1025,9 @@ onMounted(async () => {
             <span>⭐ {{ formatStars(project.stars) }}</span>
             <span>⑂ {{ formatStars(project.forks) }}</span>
             <span v-if="project.categoryName">{{ project.categoryName }}</span>
-            <span v-if="project.updatedAt">{{ formatTime(project.updatedAt) }}</span>
+            <span v-if="project.pushedAt || project.updatedAt" :title="'最近推送 ' + (formatTime(project.pushedAt) || '未知') + (project.updatedAt ? ' · 入库 ' + formatTime(project.updatedAt) : '')">
+              {{ formatTime(project.pushedAt) || formatTime(project.updatedAt) }}
+            </span>
           </div>
           <div v-if="project.tags && project.tags.length" class="github-card__tags">
             <NTag v-for="tag in project.tags.slice(0, 5)" :key="tag" size="tiny">{{ tag }}</NTag>
@@ -924,6 +1035,7 @@ onMounted(async () => {
         </div>
       </div>
     </NSpin>
+    </div>
 
     <!-- 搜索 GitHub 弹窗 -->
     <NModal v-model:show="showSearchModal" preset="card" title="搜索 GitHub 项目" style="width: 760px">
@@ -998,6 +1110,9 @@ onMounted(async () => {
                   <a class="search-item__name" @click="openUrl(item.url)">{{ displayTitle(item) }}</a>
                   <span v-if="displayTitle(item) !== item.ownerRepo" class="search-item__repo">{{ item.ownerRepo }}</span>
                   <span class="search-item__stars">⭐ {{ formatStars(item.stars) }}</span>
+                  <span v-if="item.pushedAt" class="search-item__time" :title="'最后推送 ' + formatTime(item.pushedAt)">
+                    🕒 {{ formatTime(item.pushedAt) }}
+                  </span>
                   <NTag v-if="item.hasSkill" size="tiny" type="success">Skill</NTag>
                   <NTag v-if="searchRankNotes[item.ownerRepo]" size="tiny" type="warning">匹配 {{ searchRankNotes[item.ownerRepo].score }}</NTag>
                 </div>
@@ -1145,10 +1260,19 @@ onMounted(async () => {
 .github-page {
   height: 100%;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  gap: var(--spacing-md);
   padding: var(--spacing-md);
   min-height: 0;
   box-sizing: border-box;
+
+  &__main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
 
   &__toolbar {
     display: flex;
@@ -1184,6 +1308,73 @@ onMounted(async () => {
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+}
+
+/* 左侧分类 / 标签导航（与技能商店 store-nav、项目管理 tool-nav 同宽 186px） */
+.github-nav {
+  width: 186px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-secondary);
+  overflow-y: auto;
+
+  &--collapsed { width: 52px; }
+
+  &__top {
+    padding: 2px 4px 8px;
+    border-bottom: 1px solid var(--border-default);
+    margin-bottom: 8px;
+  }
+  &__collapse { margin-bottom: 6px; }
+  &__heading { font-size: 14px; font-weight: 600; color: var(--content-primary); }
+  &__group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--content-tertiary);
+  }
+  &__group-count { margin-left: auto; font-weight: 400; }
+  &__item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 8px;
+    margin-bottom: 2px;
+    border-radius: var(--radius-small);
+    cursor: pointer;
+    transition: background .15s;
+    &:hover { background: var(--surface-tertiary); }
+    &--active { background: var(--accent-soft); }
+    &--active &-name { color: var(--accent-primary); font-weight: 600; }
+  }
+  &__name {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    color: var(--content-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  &__divider {
+    padding: 8px 4px;
+    margin: 4px 0;
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--content-tertiary);
+    opacity: 0.5;
+    overflow: hidden;
+    white-space: nowrap;
+    user-select: none;
   }
 }
 
@@ -1356,6 +1547,11 @@ onMounted(async () => {
   }
 
   &__stars {
+    font-size: 12px;
+    color: var(--n-text-color-3);
+  }
+
+  &__time {
     font-size: 12px;
     color: var(--n-text-color-3);
   }

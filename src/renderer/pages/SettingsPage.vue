@@ -35,13 +35,14 @@
                     :index="3" :title="t('settings.hints.syncTitle')" :description="syncHintDescription" />
 
                 <SettingsHint v-if="activeSettingKey === 'data-management' && promptCount === 0" :index="2"
-                    :title="t('settings.hints.importTitle')" :description="t('settings.hints.importDescription')" />
+                    :title="t('settings.hints.importTitle')" :description="t('settings.hints.importDescription')"
+                    :action-label="t('settings.hints.importAction')" @action="startImportFromHint" />
 
                 <!-- 数据同步 -->
                 <DataSyncSettings v-if="capabilities.cloudBackup && activeSettingKey === 'cloud-backup'" />
 
                 <!-- 数据备份 -->
-                <DataManagementSettings v-if="activeSettingKey === 'data-management'" @navigate-section="handleMenuSelect" />
+                <DataManagementSettings v-if="activeSettingKey === 'data-management'" :open-import-signal="importSignal" @navigate-section="handleMenuSelect" />
 
                 <!-- 通用设置：外观、语言、技能下载目录 -->
                 <template v-if="activeSettingKey === 'general'">
@@ -277,6 +278,13 @@ const currentSectionDescription = computed(() => t(`settings.sectionDescriptions
 // 处理菜单选择
 const handleMenuSelect = (key: string) => {
     activeSettingKey.value = key;
+};
+
+// 「导入已有数据」引导提示：切到数据备份页并触发范围选择导入对话框
+const importSignal = ref(0);
+const startImportFromHint = () => {
+    activeSettingKey.value = 'data-management';
+    importSignal.value += 1;
 };
 
 // 加载设置

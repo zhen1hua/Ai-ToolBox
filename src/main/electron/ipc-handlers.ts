@@ -8,7 +8,7 @@ import { themeManager } from './theme-manager';
 import { ShortcutManager } from './shortcut-manager';
 import { aiServiceManager } from '../ai/ai-service-manager';
 import { updateManager } from './update-manager';
-import { dataManagementService, fsService } from '../data';
+import { dataManagementService, fsService, backupPasswordService } from '../data';
 import { NetworkProxyManager } from './network-proxy';
 import { openShellPath } from './shell-operation-result';
 import { cliBridgeManager } from './cli-bridge-manager';
@@ -403,6 +403,26 @@ class IpcHandlers {
       return await dataManagementService.selectExportPath(defaultName);
     });
 
+    // 选择备份保存目录
+    ipcMain.handle('data:select-backup-directory', async () => {
+      return await dataManagementService.selectBackupDirectory();
+    });
+
+    // 校验备份目录（非 C 盘 + 可写探测）
+    ipcMain.handle('data:check-backup-directory', async (event, { dirPath }) => {
+      return await dataManagementService.checkBackupDirectory(dirPath);
+    });
+
+    // 旧备份数量
+    ipcMain.handle('data:get-legacy-backup-count', async () => {
+      return await dataManagementService.getLegacyBackupCount();
+    });
+
+    // 一键迁移旧备份到新目录
+    ipcMain.handle('data:migrate-legacy-backups', async (event, { targetDir }) => {
+      return await dataManagementService.migrateLegacyBackups(targetDir);
+    });
+
     // 写入文件
     ipcMain.handle('data:write-file', async (event, { filePath, content }) => {
       return await dataManagementService.writeFile(filePath, content);
@@ -412,6 +432,15 @@ class IpcHandlers {
     ipcMain.handle('data:read-file', async (event, { filePath }) => {
       return await dataManagementService.readFile(filePath);
     });
+
+    // 备份口令：本机安全存储，口令不进备份文件
+    ipcMain.handle('data:backup-password-status', () => backupPasswordService.getStatus());
+    ipcMain.handle('data:backup-password-get', async () => backupPasswordService.getPassword());
+    ipcMain.handle('data:backup-password-set', async (event, { password }) => {
+      await backupPasswordService.setPassword(password);
+      return backupPasswordService.getStatus();
+    });
+    ipcMain.handle('data:backup-password-clear', async () => backupPasswordService.clearPassword());
   }
 
   /**
@@ -531,6 +560,14 @@ class IpcHandlers {
     ipcMain.removeHandler('data:select-export-path');
     ipcMain.removeHandler('data:write-file');
     ipcMain.removeHandler('data:read-file');
+    ipcMain.removeHandler('data:select-backup-directory');
+    ipcMain.removeHandler('data:check-backup-directory');
+    ipcMain.removeHandler('data:get-legacy-backup-count');
+    ipcMain.removeHandler('data:migrate-legacy-backups');
+    ipcMain.removeHandler('data:backup-password-status');
+    ipcMain.removeHandler('data:backup-password-get');
+    ipcMain.removeHandler('data:backup-password-set');
+    ipcMain.removeHandler('data:backup-password-clear');
     
     // 清理网络代理处理器
     ipcMain.removeHandler('proxy:get-system-info');

@@ -11,6 +11,15 @@ import {
   parseBackupPayload
 } from '@shared/backup-integrity';
 import i18n from '@renderer/i18n';
+import { inferScopeFromData, isBackupScope, type BackupScope } from '@shared/backup-scope';
+import {
+  decryptBackupData,
+  encryptBackupData,
+  readBackupEncryption,
+  BackupDecryptError,
+  type BackupEncryptionMeta
+} from '@shared/backup-crypto';
+import { backupPasswordService } from '@renderer/lib/services/backup-password.service';
 import { parsePromptTemplate } from '@renderer/lib/utils/prompt-template';
 
 // 导入、导出的结果会直接显示在设置页上，必须跟随界面语言 (#442)
@@ -90,8 +99,14 @@ export interface FullBackupImportSummary {
 }
 
 export interface FullBackupImportOptions {
-  approve?: (summary: FullBackupImportSummary) => Promise<boolean>;
+  approve?: (summary: FullBackupImportSummary, scope: BackupScope) => Promise<boolean>;
   beforeReplace?: () => Promise<unknown>;
+  /** 只导入选中的业务组；不传时按备份文件的 scope（或全量）导入。 */
+  scope?: BackupScope;
+  /** 导入口令：加密备份用；不传时先取本机口令 */
+  password?: string;
+  /** 已预先选文件并解析好的数据；传入后跳过选文件/读文件步骤（用于先展示范围对话框） */
+  preloaded?: { data: any; scope: BackupScope; encryption?: BackupEncryptionMeta };
 }
 
 /**
@@ -105,6 +120,9 @@ export type FullBackupImportErrorCode =
   | 'notBackup'
   | 'unsupportedVersion'
   | 'corrupted'
+  | 'passwordRequired'
+  | 'wrongPassword'
+  | 'unsupportedEncryption'
   | 'backupFailed'
   | 'importFailed';
 
@@ -427,22 +445,34 @@ export class DataManagementAPI {
     try {
       // 1. 从数据库获取所有数据
       const data = await this.getAllDataFromDatabase();
-      
+
+      // 1.5 敏感字段加密：先取本机口令，没有口令又含密钥时拒绝，绝不导出明文 Key
+      const password = await backupPasswordService.getLocalPassword();
+      const encrypted = await encryptBackupData(data, password ?? '');
+      if (encrypted.fieldCount > 0 && !password) {
+        return {
+          success: false,
+          errorCode: 'passwordRequired',
+          message: tr('dataBackup.importErrors.passwordRequired')
+        };
+      }
+
       // 2. 选择导出路径
       const timestamp = new Date().toISOString().split('T')[0];
       const defaultName = `ai-gist-backup-${timestamp}.json`;
       const filePath = await this.selectExportPath(defaultName);
-      
+
       if (!filePath) {
         return { success: false, cancelled: true, message: tr('dataBackup.exportCancelled') };
       }
-      
+
       const backupPayload = createBackupPayload({
         id: this.createBackupId(),
         name: defaultName.replace(/\.json$/i, ''),
         description: '完整备份',
         createdAt: new Date().toISOString(),
-        data
+        data: encrypted.data,
+        encryption: encrypted.encryption
       });
 
       // 3. 导出数据
@@ -465,11 +495,45 @@ export class DataManagementAPI {
   }
 
   /**
+   * 只做「选文件 + 读取 + 解析」，不替换数据。用于导入前先拿到备份文件包含的范围，
+   * 让用户选择要导入哪些组；真正的替换由 importFullBackup(options.preloaded) 完成。
+   */
+  static async readFullBackupFromFile(): Promise<
+    | { ok: true; data: any; scope: BackupScope; summary: FullBackupImportSummary; encryption?: BackupEncryptionMeta }
+    | { ok: false; cancelled?: boolean; errorCode: FullBackupImportErrorCode; message: string }
+  > {
+    const filePath = await this.selectImportFile('json');
+    if (!filePath) {
+      return { ok: false, cancelled: true, errorCode: 'cancelled', message: tr('dataBackup.importErrors.cancelled') };
+    }
+    let content: string | null;
+    try {
+      content = await this.readFile(filePath);
+    } catch (error) {
+      console.warn('读取备份文件失败:', error);
+      return { ok: false, errorCode: 'readFailed', message: tr('dataBackup.importErrors.readFailed') };
+    }
+    if (!content) return { ok: false, errorCode: 'readFailed', message: tr('dataBackup.importErrors.readFailed') };
+
+    const parsed = this.parseFullBackupContent(content);
+    if (!parsed.ok) {
+      return { ok: false, errorCode: parsed.errorCode, message: tr(`dataBackup.importErrors.${parsed.errorCode}`, parsed.params ?? {}) };
+    }
+    return {
+      ok: true,
+      data: parsed.data,
+      scope: parsed.scope,
+      summary: summarizeBackupData(parsed.data),
+      ...(parsed.encryption ? { encryption: parsed.encryption } : {})
+    };
+  }
+
+  /**
    * 把备份文件的文本读成可以导入的数据：不是 JSON、不是 AI Gist 的完整备份、版本太新、校验不通过分开报。
    * 桌面端导入和移动端「从文件导入」共用，失败时界面按错误码显示 dataBackup.importErrors.* 里的说明。
    */
   static parseFullBackupContent(content: string):
-    | { ok: true; data: any }
+    | { ok: true; data: any; scope: BackupScope; encryption?: BackupEncryptionMeta }
     | { ok: false; errorCode: FullBackupImportErrorCode; params?: Record<string, unknown>; error?: unknown } {
     let imported: unknown;
     try {
@@ -485,21 +549,59 @@ export class DataManagementAPI {
    * 旧版本导出的裸数据直接检查数据表。返回的错误码决定给用户看哪一句说明。
    */
   private static readFullBackupData(value: unknown):
-    | { ok: true; data: any }
+    | { ok: true; data: any; scope: BackupScope; encryption?: BackupEncryptionMeta }
     | { ok: false; errorCode: FullBackupImportErrorCode; params?: Record<string, unknown>; error?: unknown } {
     let data: unknown = value;
+    let scope: BackupScope | undefined;
+    let encryption: BackupEncryptionMeta | undefined;
     if (isBackupPayload(value)) {
       const version = (value as { schemaVersion?: unknown }).schemaVersion;
       if (version !== undefined && version !== BACKUP_PAYLOAD_SCHEMA_VERSION) {
         return { ok: false, errorCode: 'unsupportedVersion', params: { version: String(version) } };
       }
+      // 加密元数据存在但结构非法：parseBackupPayload 会抛错，归入 corrupted，不能当明文导入。
+      encryption = readBackupEncryption(value);
+      // scope 是可选元数据：新备份直接用文件里的，旧备份/非法值回退为按字段推断。
+      const rawScope = (value as { scope?: unknown }).scope;
+      if (isBackupScope(rawScope)) scope = rawScope;
       try {
         data = parseBackupPayload(value).data;
       } catch (error) {
         return { ok: false, errorCode: 'corrupted', error };
       }
     }
-    return isRestorableBackupData(data) ? { ok: true, data } : { ok: false, errorCode: 'notBackup' };
+    if (!isRestorableBackupData(data)) return { ok: false, errorCode: 'notBackup' };
+    return {
+      ok: true,
+      data,
+      scope: scope ?? inferScopeFromData(data),
+      ...(encryption ? { encryption } : {})
+    };
+  }
+
+  /**
+   * 解密导入的备份数据。口令优先用显式传入的，否则取本机保存的。
+   * 明文备份（无 encryption）原样返回。
+   */
+  static async decryptImportedData(
+    data: any,
+    encryption: BackupEncryptionMeta | undefined,
+    password?: string
+  ): Promise<{ ok: true; data: any } | { ok: false; errorCode: FullBackupImportErrorCode; error?: unknown }> {
+    if (!encryption) return { ok: true, data };
+    const secret = password || await backupPasswordService.getLocalPassword();
+    if (!secret) return { ok: false, errorCode: 'passwordRequired' };
+    try {
+      const plain = await decryptBackupData(data, secret, encryption);
+      return { ok: true, data: plain };
+    } catch (error) {
+      const code = error instanceof BackupDecryptError ? error.code : 'wrong-password';
+      const errorCode: FullBackupImportErrorCode =
+        code === 'password-required' ? 'passwordRequired'
+          : code === 'unsupported-encryption' ? 'unsupportedEncryption'
+            : 'wrongPassword';
+      return { ok: false, errorCode, error };
+    }
   }
 
   /**
@@ -520,27 +622,47 @@ export class DataManagementAPI {
     };
 
     try {
-      // 1. 选择导入文件
-      const filePath = await this.selectImportFile('json');
-      if (!filePath) {
-        return { success: false, cancelled: true, errorCode: 'cancelled', message: tr('dataBackup.importErrors.cancelled') };
+      let data: any;
+      let fileScope: BackupScope;
+      let encryption: BackupEncryptionMeta | undefined;
+      if (options.preloaded) {
+        // 已经选过文件并解析好了（范围对话框之前读的），直接用
+        data = options.preloaded.data;
+        fileScope = options.preloaded.scope;
+        encryption = options.preloaded.encryption;
+      } else {
+        // 1. 选择导入文件
+        const filePath = await this.selectImportFile('json');
+        if (!filePath) {
+          return { success: false, cancelled: true, errorCode: 'cancelled', message: tr('dataBackup.importErrors.cancelled') };
+        }
+
+        // 2. 读取并解析数据：读不出来、不是 JSON、不是备份、版本太新、校验不通过分开说
+        let content: string | null;
+        try {
+          content = await this.readFile(filePath);
+        } catch (error) {
+          return fail('readFailed', {}, error);
+        }
+        if (!content) return fail('readFailed');
+
+        const parsed = this.parseFullBackupContent(content);
+        if (!parsed.ok) return fail(parsed.errorCode, parsed.params, parsed.error);
+        data = parsed.data;
+        fileScope = parsed.scope;
+        encryption = parsed.encryption;
       }
 
-      // 2. 读取并解析数据：读不出来、不是 JSON、不是备份、版本太新、校验不通过分开说
-      let content: string | null;
-      try {
-        content = await this.readFile(filePath);
-      } catch (error) {
-        return fail('readFailed', {}, error);
-      }
-      if (!content) return fail('readFailed');
+      // 2.5 加密备份先解密：在确认和「导入前备份」之前做，口令错了就不动本机数据
+      const decrypted = await this.decryptImportedData(data, encryption, options.password);
+      if (!decrypted.ok) return fail(decrypted.errorCode, {}, decrypted.error);
+      data = decrypted.data;
 
-      const parsed = this.parseFullBackupContent(content);
-      if (!parsed.ok) return fail(parsed.errorCode, parsed.params, parsed.error);
-      const data = parsed.data;
+      // 导入范围：调用方显式指定优先；否则跟随备份文件里的 scope（旧备份按字段推断）。
+      const importScope = options.scope ?? fileScope;
 
       // 3. 确认后再替换，替换前留一份当前数据；备份做不成就不导入
-      if (options.approve && !(await options.approve(summarizeBackupData(data)))) {
+      if (options.approve && !(await options.approve(summarizeBackupData(data), importScope))) {
         return { success: false, cancelled: true, errorCode: 'cancelled', message: tr('dataBackup.importErrors.cancelled') };
       }
       try {
@@ -550,7 +672,7 @@ export class DataManagementAPI {
       }
 
       // 4. 导入到数据库（整体替换是原子的，失败时本机数据保持原样）
-      const result = await this.importDataToDatabase(data);
+      const result = await this.importDataToDatabase(data, importScope);
       if (!result.success) {
         return {
           ...fail('importFailed', {}, result.error || result.errorCode || 'unknown'),
@@ -656,11 +778,11 @@ export class DataManagementAPI {
   /**
    * 将数据导入到数据库
    */
-  private static async importDataToDatabase(data: any): Promise<any> {
+  private static async importDataToDatabase(data: any, scope?: BackupScope): Promise<any> {
     try {
       // 从 window 对象获取数据库服务
       if (typeof window !== 'undefined' && (window as any).databaseAPI) {
-        const result = await (window as any).databaseAPI.replaceAllData(data);
+        const result = await (window as any).databaseAPI.replaceAllData(data, scope ? { scope } : undefined);
         return {
           success: result.success,
           error: result.error,

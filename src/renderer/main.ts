@@ -116,9 +116,9 @@ async function startApp() {
         return await databaseService.restoreData(backupData);
       },
       
-      // 数据完全替换方法
-      replaceAllData: async (backupData: any) => {
-        return await databaseService.replaceAllData(backupData);
+      // 数据完全替换方法（options.scope 可只替换选中的业务组）
+      replaceAllData: async (backupData: any, options?: any) => {
+        return await databaseService.replaceAllData(backupData, options);
       },
       
       // 健康检查方法

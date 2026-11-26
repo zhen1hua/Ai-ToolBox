@@ -76,8 +76,8 @@ export class DatabaseManager {
   /**
    * 完全替换数据（先清空，再恢复）
    */
-  async replaceAllData(backupData: any): Promise<any> {
-    return await databaseService.replaceAllData(backupData);
+  async replaceAllData(backupData: any, options?: any): Promise<any> {
+    return await databaseService.replaceAllData(backupData, options);
   }
 
   /**
@@ -123,7 +123,7 @@ if (typeof window !== 'undefined') {
     importData: (data: any) => databaseManager.importData(data),
     backupData: () => databaseManager.backupData(),
     restoreData: (backupData: any) => databaseManager.restoreData(backupData),
-    replaceAllData: (backupData: any) => databaseManager.replaceAllData(backupData),
+    replaceAllData: (backupData: any, options?: any) => databaseManager.replaceAllData(backupData, options),
     syncImportDataObject: (data: any) => databaseManager.importData(data),
     getHealthStatus: () => databaseManager.getHealthStatus(),
     getStats: async () => {
@@ -162,7 +162,7 @@ export function createDatabaseAPI() {
     exportAllDataForSync: () => databaseManager.exportAllDataForSync(),
     importData: (data: any) => databaseManager.importData(data),
     restoreData: (backupData: any) => databaseManager.restoreData(backupData),
-    replaceAllData: (backupData: any) => databaseManager.replaceAllData(backupData),
+    replaceAllData: (backupData: any, options?: any) => databaseManager.replaceAllData(backupData, options),
     syncImportDataObject: (data: any) => databaseManager.importData(data),
     importDataObject: (data: any) => databaseManager.importData(data),
     getDataStatistics: () => databaseManager.exportAllData(),

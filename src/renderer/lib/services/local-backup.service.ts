@@ -12,6 +12,18 @@ import {
 } from '@shared/cloud-sync-engine';
 import { normalizeForChecksum, stableSerialize } from '@shared/data-checksum';
 import { PlatformDetector } from '@shared/platform';
+import { BACKUP_DIRECTORY_SETTING_KEY, checkBackupDirectoryPath, isBackupLocationReady } from '@shared/backup-directory';
+import { filterDataByScope, type BackupScope } from '@shared/backup-scope';
+import {
+  decryptBackupData,
+  encryptBackupData,
+  isBackupEncrypted,
+  readBackupEncryption,
+  BackupDecryptError,
+  type BackupEncryptionMeta
+} from '@shared/backup-crypto';
+import { AppSettingsService } from './app-settings.service';
+import { backupPasswordService } from './backup-password.service';
 import type { ExportResult } from '@shared/types/data-management';
 import { DatabaseServiceManager } from './database-manager.service';
 import i18n from '../../i18n';
@@ -30,6 +42,7 @@ export interface LocalBackupInfo {
   backupType?: BackupType;
   trigger?: string;
   dataChecksum?: string;
+  scope?: BackupScope;
   payload?: BackupPayload | Record<string, any>;
 }
 
@@ -46,9 +59,13 @@ export interface LocalBackupCreateOptions {
   trigger?: string;
   deviceId?: string;
   data?: any;
+  /** 只备份选中的业务组；不传表示完整备份 */
+  scope?: BackupScope;
   retention?: number;
   /** 数据没变时能否复用最近一份备份；'manual' 表示只复用不会被保留策略清理的手动备份 */
   reuse?: 'any' | 'manual';
+  /** 加密口令；不传时自动取本机口令。无口令且数据含密钥时拒绝创建，避免明文泄露。 */
+  password?: string | null;
 }
 
 export interface LocalBackupCreateResult {
@@ -73,6 +90,31 @@ export class LocalBackupRestoreError extends Error {
 /** 恢复失败时能否告诉用户「本机数据没有变化」 */
 export const isLocalDataUnchangedAfterFailedRestore = (error: unknown): boolean =>
   !!error && typeof error === 'object' && (error as { localDataUnchanged?: unknown }).localDataUnchanged === true;
+
+/** 备份位置未设置或不合法（桌面端必须先设置非 C 盘目录），创建备份会被拒绝。 */
+export class BackupLocationNotReadyError extends Error {
+  constructor(message = '备份位置未就绪') {
+    super(message);
+    this.name = 'BackupLocationNotReadyError';
+  }
+}
+
+export const isBackupLocationNotReady = (error: unknown): boolean =>
+  !!error && typeof error === 'object' && (error as { name?: string }).name === 'BackupLocationNotReadyError';
+
+/** 备份含密钥但未设置本机口令，或加密备份在恢复时需要口令。UI 据此提示去设置/输入口令。 */
+export class BackupPasswordNeededError extends Error {
+  readonly reason: 'setup-required' | 'enter-required' | 'wrong-password';
+
+  constructor(reason: 'setup-required' | 'enter-required' | 'wrong-password') {
+    super(reason);
+    this.name = 'BackupPasswordNeededError';
+    this.reason = reason;
+  }
+}
+
+export const isBackupPasswordNeeded = (error: unknown): error is BackupPasswordNeededError =>
+  !!error && typeof error === 'object' && (error as { name?: string }).name === 'BackupPasswordNeededError';
 
 export interface LocalBackupServiceDeps {
   database?: { exportAllDataForBackup(): Promise<ExportResult> };
@@ -132,17 +174,36 @@ export class LocalBackupService {
   }
 
   async create(options: LocalBackupCreateOptions = {}): Promise<LocalBackupCreateResult> {
-    const data = options.data ?? await this.exportBackupData();
+    // 桌面端必须先设置合法的非 C 盘备份目录，否则任何备份（自动/手动/保护性）都拒绝写入。
+    // Web/移动端不受此约束。真实校验交给平台的 isBackupLocationReady。
+    if (PlatformDetector.isElectron()) {
+      const configured = await AppSettingsService.getInstance().getStringValue(BACKUP_DIRECTORY_SETTING_KEY, '');
+      if (!isBackupLocationReady(configured, true)) throw new BackupLocationNotReadyError();
+    }
+    // 按 scope 裁剪数据：部分备份只写选中组，checksum 也基于裁剪后的数据计算。
+    const rawData = options.data ?? await this.exportBackupData();
+    const data = options.scope ? filterDataByScope(rawData, options.scope) : rawData;
+    // 语义签名基于明文计算：salt/iv 每次随机，密文不同不代表内容变了，复用判断必须用明文。
     const dataChecksum = createLocalBackupSemanticChecksum(data);
     const backups = await this.list();
     const latest = backups[0];
-    const reusable = latest && (options.reuse !== 'manual' || latest.backupType !== 'automatic');
+    // 部分备份不参与「内容未变则复用」：它的语义签名只覆盖部分组，和完整数据不可比。
+    const reusable = !options.scope && latest && (options.reuse !== 'manual' || latest.backupType !== 'automatic');
 
     if (reusable && await this.backupMatches(latest, data, dataChecksum)) {
       const deletedCount = options.retention === undefined
         ? 0
         : await this.pruneAutomatic(options.retention, backups);
       return { action: 'unchanged', backup: latest, deletedCount };
+    }
+
+    // 敏感字段加密：口令不写文件。没有口令又含密钥时拒绝创建，绝不落盘明文 API Key。
+    const password = options.password !== undefined
+      ? options.password
+      : await backupPasswordService.getLocalPassword();
+    const encrypted = await encryptBackupData(data, password ?? '');
+    if (encrypted.fieldCount > 0 && !password) {
+      throw new BackupPasswordNeededError('setup-required');
     }
 
     const id = this.createId();
@@ -153,11 +214,13 @@ export class LocalBackupService {
       name,
       description: options.description || getDefaultLocalBackupDescription(options.backupType || 'manual'),
       createdAt,
-      data,
+      data: encrypted.data,
       backupType: options.backupType || 'manual',
       trigger: options.trigger,
       deviceId: options.deviceId,
-      dataChecksum
+      dataChecksum,
+      scope: options.scope,
+      encryption: encrypted.encryption
     });
     const writtenBackup = await this.repository.write(payload);
     let backup: LocalBackupInfo | undefined;
@@ -193,11 +256,27 @@ export class LocalBackupService {
     });
   }
 
-  async restore(backupId: string): Promise<boolean> {
+  async restore(backupId: string, password?: string): Promise<boolean> {
     const backup = (await this.list()).find(item => item.id === backupId);
     if (!backup?.payload) throw new LocalBackupRestoreError('备份不存在或内容不可读');
+
+    // 加密备份先解密：优先用传入口令（跨机场景），否则取本机口令。
+    const meta = readBackupEncryption(backup.payload);
+    let payloadForRestore = backup.payload;
+    if (meta) {
+      const secret = password ?? await backupPasswordService.getLocalPassword();
+      if (!secret) throw new BackupPasswordNeededError('enter-required');
+      try {
+        const plainData = await decryptBackupData((backup.payload as any).data, secret, meta);
+        payloadForRestore = { ...(backup.payload as any), data: plainData, encryption: undefined } as any;
+      } catch (error) {
+        const code = error instanceof BackupDecryptError ? error.code : 'wrong-password';
+        throw new BackupPasswordNeededError(code === 'password-required' ? 'enter-required' : 'wrong-password');
+      }
+    }
+
     const { dataRestoreService } = await import('./data-restore.service');
-    const result = await dataRestoreService.restore(backup.payload, {
+    const result = await dataRestoreService.restore(payloadForRestore, {
       source: 'local-file',
       backupId
     });
@@ -250,6 +329,11 @@ export class LocalBackupService {
     if (!backup.payload) return false;
     const parsed = parseBackupPayload(backup.payload);
     const storedSemanticChecksum = backup.dataChecksum || parsed.payload.dataChecksum;
+    if (readBackupEncryption(backup.payload)) {
+      // 加密备份每次 salt/iv 随机，密文签名不可比；语义签名基于明文，是可复用的唯一可靠依据。
+      return !!storedSemanticChecksum && storedSemanticChecksum === semanticChecksum;
+    }
+    // 明文备份：语义签名相等还不够，仍需按实际数据的签名校验，防止伪造 checksum 误复用
     if (storedSemanticChecksum && storedSemanticChecksum !== semanticChecksum) return false;
     if (!storedSemanticChecksum && parsed.checksum !== createBackupDataChecksum(data)) return false;
     return createLocalBackupSemanticSignature(parsed.data) === createLocalBackupSemanticSignature(data);
@@ -301,7 +385,11 @@ class ElectronLocalBackupRepository implements LocalBackupRepository {
 
   private async getDirectory(): Promise<string> {
     const userDataPath = await window.electronAPI.app.getPath('userData');
-    return `${userDataPath}/${LOCAL_BACKUP_DIRECTORY}`;
+    const legacyDir = `${userDataPath}/${LOCAL_BACKUP_DIRECTORY}`;
+    const configured = await AppSettingsService.getInstance().getStringValue(BACKUP_DIRECTORY_SETTING_KEY, '');
+    // 只有配置了合法的非 C 盘目录才用它；否则回退旧目录（仍可读旧备份，但不再产生新写入由上层把关）
+    if (configured && checkBackupDirectoryPath(configured).valid) return configured;
+    return legacyDir;
   }
 }
 
@@ -492,6 +580,7 @@ function toLocalBackupInfo(input: unknown, size: number): LocalBackupInfo {
     backupType: payload.backupType,
     trigger: payload.trigger,
     dataChecksum: payload.dataChecksum,
+    scope: (payload as any).scope,
     payload
   };
 }

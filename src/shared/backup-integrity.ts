@@ -1,4 +1,9 @@
 import { createStableChecksum } from './data-checksum';
+import { isBackupScope, type BackupScope } from './backup-scope';
+import {
+  readBackupEncryption,
+  type BackupEncryptionMeta
+} from './backup-crypto';
 
 export const BACKUP_PAYLOAD_SCHEMA_VERSION = 1;
 
@@ -9,6 +14,10 @@ export interface BackupMetadata {
   trigger?: string;
   deviceId?: string;
   dataChecksum?: string;
+  /** 备份包含的业务组范围；缺省表示完整备份（旧备份兼容） */
+  scope?: BackupScope;
+  /** 敏感字段加密元数据；缺省表示旧版明文备份 */
+  encryption?: BackupEncryptionMeta;
 }
 
 export interface BackupPayload<TData = any> {
@@ -25,6 +34,8 @@ export interface BackupPayload<TData = any> {
   trigger?: string;
   deviceId?: string;
   dataChecksum?: string;
+  scope?: BackupScope;
+  encryption?: BackupEncryptionMeta;
 }
 
 export interface ParsedBackupPayload<TData = any> {
@@ -68,7 +79,9 @@ export function createBackupPayload<TData>(
     backupType: input.backupType,
     trigger: input.trigger,
     deviceId: input.deviceId,
-    dataChecksum: input.dataChecksum
+      dataChecksum: input.dataChecksum,
+      ...(input.scope ? { scope: input.scope } : {}),
+      ...(input.encryption ? { encryption: input.encryption } : {})
   };
 }
 
@@ -84,6 +97,18 @@ export function parseBackupPayload<TData = any>(value: unknown): ParsedBackupPay
   const payload = value as LegacyBackupPayload<TData>;
   if (!('data' in payload) || payload.data === undefined || payload.data === null) {
     throw new Error('备份文件缺少 data 字段');
+  }
+
+  // scope 是可选元数据：结构非法时不当成错误，仅去掉它，让消费方回退到按字段推断。
+  // 这样旧备份（无 scope）和第三方生成的备份都能正常解析。
+  if ('scope' in payload && !isBackupScope(payload.scope)) {
+    delete payload.scope;
+  }
+
+  // encryption 存在但结构非法时不能静默当明文处理：否则加密备份会被当成明文导入，
+  // 把密文占位符写进数据库。这里显式报错，让用户知道备份格式有问题。
+  if (payload.encryption !== undefined && !readBackupEncryption(payload)) {
+    throw new Error('备份的加密信息无效，无法读取');
   }
 
   if (typeof payload.id !== 'string' || !payload.id) {

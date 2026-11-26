@@ -11,6 +11,8 @@
 import { ipcMain, app } from 'electron';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { parseGithubDate } from '../../shared/github-date';
+import type { GithubRefreshResult } from '../../shared/types/database';
 
 const GITHUB_API = 'https://api.github.com';
 const GITHUB_WEB = 'https://github.com';
@@ -37,6 +39,8 @@ export interface GithubDraft {
   homepage: string | null;
   readmeExcerpt: string;
   hasSkill: boolean;
+  /** GitHub 仓库最后一次代码推送时间（pushed_at）；未知为 null */
+  pushedAt: Date | null;
   existing?: boolean;
   error?: string;
 }
@@ -53,6 +57,7 @@ interface RepoInfo {
   topics: string[];
   archived: boolean;
   homepage: string | null;
+  pushedAt: Date | null;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -127,9 +132,9 @@ function stripReadme(readme: string): string {
 
 // ─── API 通道 ───────────────────────────────────────────────────────────────
 
-async function apiRepo(owner: string, repo: string): Promise<RepoInfo> {
+async function apiRepo(owner: string, repo: string, token?: string): Promise<RepoInfo> {
   const resp = await fetchWithTimeout(`${GITHUB_API}/repos/${owner}/${repo}`, {
-    headers: buildHeaders(),
+    headers: buildHeaders(token),
   });
   if (resp.status === 404) throw new Error('仓库不存在或不可访问');
   if (resp.status === 403 || resp.status === 429) {
@@ -154,6 +159,7 @@ async function apiRepo(owner: string, repo: string): Promise<RepoInfo> {
     topics: topics.slice(0, 12),
     archived: data.archived === true,
     homepage: (data.homepage as string | null) || null,
+    pushedAt: parseGithubDate(data.pushed_at),
   };
 }
 
@@ -225,6 +231,8 @@ async function webRepo(owner: string, repo: string): Promise<RepoInfo> {
     topics: topics.slice(0, 12),
     archived: /This repository has been archived/i.test(html),
     homepage: null,
+    // 网页回退：仓库页的 <relative-time datetime="..."> 第一个通常是最新 commit 时间
+    pushedAt: parseGithubDate(pick(/<relative-time[^>]*\bdatetime="([^"]+)"/i)),
   };
 }
 
@@ -310,6 +318,7 @@ async function draftFromRepo(
     homepage: info.homepage,
     readmeExcerpt: excerpt,
     hasSkill,
+    pushedAt: info.pushedAt,
     existing: false,
   };
 }
@@ -333,6 +342,7 @@ function emptyDraft(ownerRepo: string, name: string, error?: string): GithubDraf
     homepage: null,
     readmeExcerpt: '',
     hasSkill: false,
+    pushedAt: null,
     existing: false,
     error,
   };
@@ -479,11 +489,60 @@ async function searchRepos(
       homepage: (item.homepage as string | null) || null,
       readmeExcerpt: '',
       hasSkill: false,
+      pushedAt: parseGithubDate(item.pushed_at),
       existing: false,
     };
   });
 
   return { query: q, totalCount: Number(data.total_count ?? items.length), items };
+}
+
+/**
+ * 一键更新：只刷新卡片上显示的元数据（GET /repos），不下载 README / SKILL.md / 项目内容。
+ * - 逐条请求、逐条捕获错误：单个仓库 404/限流/网络失败不影响整批。
+ * - 不做网页回退：回退需抓整页 HTML，违背「只更新元数据」的约束。
+ * - token 可选：带 token 走 5000 次/小时配额，不带则 60 次/小时。
+ */
+async function refreshRepoMetadatas(
+  inputs: string[],
+  token?: string
+): Promise<GithubRefreshResult[]> {
+  const parsed = inputs
+    .map((item) => parseRepoInput(item))
+    .filter((item): item is NonNullable<ReturnType<typeof parseRepoInput>> => Boolean(item));
+
+  const unique = new Map(parsed.map((item) => [item.ownerRepo, item]));
+  const results: GithubRefreshResult[] = [];
+
+  for (const repo of unique.values()) {
+    try {
+      const info = await apiRepo(repo.owner, repo.repo, token);
+      results.push({
+        ownerRepo: repo.ownerRepo,
+        ok: true,
+        data: {
+          ownerRepo: info.ownerRepo,
+          stars: info.stars,
+          forks: info.forks,
+          pushedAt: info.pushedAt,
+          description: info.description,
+          language: info.language,
+          license: info.license,
+          topics: info.topics,
+          archived: info.archived,
+          homepage: info.homepage,
+        },
+      });
+    } catch (error) {
+      results.push({
+        ownerRepo: repo.ownerRepo,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    await sleep(FETCH_INTERVAL_MS);
+  }
+  return results;
 }
 
 export function registerGithubFetchIpcHandlers(): void {
@@ -506,6 +565,24 @@ export function registerGithubFetchIpcHandlers(): void {
       const token = typeof payload.token === 'string' ? payload.token : undefined;
       const raw = payload.raw === true;
       return searchRepos(payload.query, perPage, token, raw);
+    }
+  );
+
+  /** 一键更新：只刷新卡片元数据，不下载项目内容 */
+  ipcMain.handle(
+    'github:refreshRepos',
+    async (_e, payload?: { inputs?: unknown; token?: unknown }) => {
+      if (!payload || !Array.isArray(payload.inputs)) {
+        throw new Error('需要提供 inputs 数组');
+      }
+      const inputs = payload.inputs
+        .filter((item): item is string => typeof item === 'string')
+        .slice(0, 50);
+      if (inputs.length === 0) throw new Error('请提供至少一个 GitHub 仓库');
+      const token = typeof payload.token === 'string' && payload.token.trim()
+        ? payload.token.trim()
+        : undefined;
+      return refreshRepoMetadatas(inputs, token);
     }
   );
 
