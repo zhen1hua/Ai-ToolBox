@@ -272,17 +272,18 @@ async function startApp() {
     }
   }
 
-  // 挂载完成后再启动后台服务：即使全部失败，界面也已经可见
-  if (!isLauncherSurface) {
-    try {
-      await startBackgroundServices();
-    } catch (error) {
-      console.warn('[Main] 后台服务初始化异常（不影响界面使用）:', error);
-    }
-  }
-
-  // Vue 应用挂载完成后移除加载屏幕
+  // 关键：挂载一完成就撤掉加载屏。
+  // 之前这里先 await 后台服务（云同步要联网、自动备份要读盘），
+  // 网络慢或备份盘不可用时加载屏会一直停在「正在启动」，看起来像卡死。
   removeInitialLoading();
+
+  // 后台服务放到加载屏之后执行，且不阻塞界面：
+  // 云同步 / 自动备份 / CLI 桥接任何一项慢或失败都不影响使用。
+  if (!isLauncherSurface) {
+    void startBackgroundServices().catch((error) => {
+      console.warn('[Main] 后台服务初始化异常（不影响界面使用）:', error);
+    });
+  }
 }
 
 startApp();

@@ -59,3 +59,6 @@ node_modules.stale-bak/
 
 # WorkBuddy 本地工作日志（含本机路径，不进代码仓库）
 .workbuddy/
+
+# 构建目录清理采用「改名后再删」，异常退出时可能残留
+build.old-*/

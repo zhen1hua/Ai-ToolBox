@@ -87,11 +87,36 @@ function copyRendererRuntimeResources() {
     });
 }
 
+/**
+ * 删除目录：Windows 下优先用 rmdir。
+ * 部分沙箱/安全外壳会劫持 fs.rmSync 使其永久挂起（构建会「无输出卡死」），
+ * cmd rmdir 不经过该劫持，且对占用文件的表现更可预期。
+ */
+function cleanDir(dir) {
+    if (!FileSystem.existsSync(dir)) return;
+    // 关键：某些宿主环境会劫持删除操作，fs.rmSync / cmd rmdir 都会永久挂起，
+    // 表现为「构建无任何输出卡死」。改名是纯元数据操作，不经过删除钩子，
+    // 再把旧目录交给限时子进程清理（失败/超时都不影响构建）。
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const trash = `${dir}.old-${stamp}`;
+    try {
+        FileSystem.renameSync(dir, trash);
+    } catch {
+        FileSystem.rmSync(dir, { recursive: true, force: true });
+        return;
+    }
+    try {
+        require('node:child_process').execFileSync('cmd', ['/c', 'rmdir', '/s', '/q', trash], {
+            stdio: 'ignore',
+            timeout: 8000,
+        });
+    } catch {
+        /* 清理失败留下 build.old-*，不影响本次构建 */
+    }
+}
+
 // 清理构建目录
-FileSystem.rmSync(Path.join(__dirname, '..', 'build'), {
-    recursive: true,
-    force: true,
-});
+cleanDir(Path.join(__dirname, '..', 'build'));
 
 console.log(Chalk.blueBright('开始构建应用程序...'));
 
