@@ -17,6 +17,33 @@ export function classifyProxyTestError(message: string): ProxyTestErrorCode {
 }
 
 /**
+ * resolveProxy 的超时保护。
+ * 某些环境（如本地 Clash 代理 + Electron 32）下 resolveProxy 会永久挂起，
+ * 直接 await 会把主进程卡死。超时后返回 null，调用方跳过依赖代理字符串的后续步骤。
+ */
+const PROXY_RESOLVE_TIMEOUT_MS = 1500;
+
+async function resolveProxyWithTimeout(
+  sessionProxy: Electron.Session,
+  url: string
+): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      sessionProxy.resolveProxy(url),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), PROXY_RESOLVE_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error) {
+    console.error('resolveProxy 失败:', error);
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
  * 网络代理管理器
  * 负责配置 Electron 应用的网络代理设置
  */
@@ -100,13 +127,16 @@ export class NetworkProxyManager {
       // 等待一下确保代理配置生效
       await new Promise(resolve => setTimeout(resolve, 500));
       
-      // 获取系统代理配置
-      const proxyConfig = await session.defaultSession.resolveProxy('https://www.google.com');
-      console.log('系统代理配置:', proxyConfig);
-      
-      // 为 Node.js 模块设置代理环境变量
-      if (proxyConfig && proxyConfig !== 'DIRECT') {
-        await this.configureNodeProxyEnvironment(proxyConfig);
+      // 获取系统代理配置（带超时，避免 resolveProxy 挂起卡死启动）
+      const proxyConfig = await resolveProxyWithTimeout(session.defaultSession, 'https://www.google.com');
+      if (proxyConfig === null) {
+        console.warn('resolveProxy 超时，跳过 Node.js 代理环境变量设置（不影响 Electron 代理生效）');
+      } else {
+        console.log('系统代理配置:', proxyConfig);
+        // 为 Node.js 模块设置代理环境变量
+        if (proxyConfig && proxyConfig !== 'DIRECT') {
+          await this.configureNodeProxyEnvironment(proxyConfig);
+        }
       }
       
       console.log('✅ 已配置使用系统代理');
@@ -284,7 +314,11 @@ export class NetworkProxyManager {
    */
   static async getProxyInfo(url = 'https://www.google.com'): Promise<string> {
     try {
-      const proxyInfo = await session.defaultSession.resolveProxy(url);
+      const proxyInfo = await resolveProxyWithTimeout(session.defaultSession, url);
+      if (proxyInfo === null) {
+        console.warn(`获取代理信息 (${url}) 超时，返回 DIRECT`);
+        return 'DIRECT';
+      }
       console.log(`获取代理信息 (${url}):`, proxyInfo);
       return proxyInfo;
     } catch (error) {

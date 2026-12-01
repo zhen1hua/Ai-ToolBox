@@ -62,23 +62,6 @@ singleInstanceManager.initialize();
 app.whenReady().then(async () => {
   console.log('应用启动中...');
 
-  // 配置网络代理设置
-  try {
-    const userPrefs = preferencesManager.getPreferences();
-    const proxyConfig = userPrefs.networkProxy;
-    
-    if (proxyConfig) {
-      await NetworkProxyManager.initialize(proxyConfig);
-    } else {
-      // 如果没有用户配置，使用系统代理
-      await NetworkProxyManager.initialize({ mode: 'system' });
-    }
-  } catch (error) {
-    console.error('初始化网络代理配置失败:', error);
-    // 如果配置失败，使用系统代理作为后备
-    await NetworkProxyManager.initialize({ mode: 'system' });
-  }
-
   // 移除应用菜单栏
   Menu.setApplicationMenu(null);
 
@@ -98,6 +81,19 @@ app.whenReady().then(async () => {
   // 创建主窗口
   const mainWindow = windowManager.createMainWindow();
   attachSystemSessionEndHandler(mainWindow);
+
+  // 配置网络代理：在窗口创建之后再执行，且不阻塞启动。
+  // resolveProxy 在某些环境（本地 Clash + Electron 32）会永久挂起，
+  // 放在窗口前 await 会导致主进程卡死、窗口永远出不来；这里已有超时保护。
+  void (async () => {
+    try {
+      const userPrefs = preferencesManager.getPreferences();
+      const proxyConfig = userPrefs.networkProxy;
+      await NetworkProxyManager.initialize(proxyConfig || { mode: 'system' });
+    } catch (error) {
+      console.error('初始化网络代理配置失败:', error);
+    }
+  })();
 
   // 本地 CLI 桥接：若用户已在设置中开启，则随应用启动
   cliBridgeManager.setMainWindow(mainWindow);

@@ -536,6 +536,24 @@ async function handleBatchInstall() {
 const skillsRoot = ref('')
 /** 本地库实际扫描路径（主进程返回的 workbuddy 子目录，仅用于展示） */
 const localResolvedRoot = ref('')
+
+/**
+ * 盘符被改名后（如 H: → Z:），主进程会自愈出真实路径。
+ * 这里把自愈结果写回设置，避免每次扫描都靠探测，也避免设置页显示失效路径。
+ * 仅在「原本已配置、且解析结果不同」时写回。
+ */
+async function syncSkillsRootIfHealed(unifiedRoot?: string) {
+  const next = String(unifiedRoot || '').trim()
+  const current = skillsRoot.value.trim()
+  if (!next || !current) return
+  if (next.toLowerCase() === current.toLowerCase()) return
+  skillsRoot.value = next
+  try {
+    await api.settingValues.string.set.mutate({ key: 'skillsRoot', value: next })
+  } catch {
+    /* 写回失败不影响本次扫描结果 */
+  }
+}
 /** 一键下载运行态 */
 const installingAll = ref(false)
 const installAllNote = ref('')
@@ -675,7 +693,7 @@ const localPageCount = computed(() => Math.max(1, Math.ceil(localTotal.value / l
 
 async function scanLocalLibrary(force = false) {
   localScanning.value = true
-  const hint = force ? message.loading('正在重建索引（4 万目录约 20-40 秒）...', { duration: 0 }) : null
+  const hint = force ? message.loading('正在重建索引（技能多或网络盘可能需要 1-3 分钟）...', { duration: 0 }) : null
   try {
     const api = window.electronAPI?.workbuddy
     if (!api) throw new Error('electronAPI 不可用')
@@ -684,9 +702,19 @@ async function scanLocalLibrary(force = false) {
     localTotal.value = res.total
     localInitialized.value = res.total > 0
     localBuiltAt.value = res.builtAt
-    message.success(
-      `本地库索引完成：${res.total} 个技能（耗时 ${(res.elapsedMs / 1000).toFixed(1)}s）`
-    )
+    if (typeof res.rootExists === 'boolean') localRootExists.value = res.rootExists
+    await syncSkillsRootIfHealed(res.unifiedRoot)
+    if (res.total === 0) {
+      message.warning(
+        res.rootExists === false
+          ? `目录不存在：${res.root || skillsRoot.value}，请在设置里重新选择技能根目录`
+          : `未在 ${res.root} 下找到技能（技能目录需包含 _meta.json 或 SKILL.md）`
+      )
+    } else {
+      message.success(
+        `本地库索引完成：${res.total} 个技能（耗时 ${(res.elapsedMs / 1000).toFixed(1)}s）`
+      )
+    }
     await Promise.all([loadLocalCategories(), loadLocalPage(1)])
   } catch (e) {
     message.error(e instanceof Error ? e.message : '扫描本地库失败')
@@ -706,6 +734,7 @@ async function checkLocalStatus() {
     localInitialized.value = st.initialized
     localTotal.value = st.total
     localBuiltAt.value = st.builtAt
+    await syncSkillsRootIfHealed(st.unifiedRoot)
   } catch {
     /* 静默 */
   }
@@ -1184,7 +1213,7 @@ onMounted(async () => {
               !localRootExists
                 ? `目录不存在：${localResolvedRoot}`
                 : !localInitialized
-                  ? '尚未建立索引（首次需扫描本地技能库，约 10-40 秒）'
+                  ? '尚未建立索引（首次扫描需 10 秒~3 分钟，取决于技能数量与磁盘速度）'
                   : '没有匹配的技能'
             "
           >

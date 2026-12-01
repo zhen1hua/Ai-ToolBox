@@ -343,8 +343,22 @@ export class LocalBackupService {
 class ElectronLocalBackupRepository implements LocalBackupRepository {
   async list(): Promise<LocalBackupInfo[]> {
     const directory = await this.getDirectory();
-    await window.electronAPI.fs.ensureDir(directory);
-    const files = (await window.electronAPI.fs.readdir(directory)).filter(file => file.endsWith('.json'));
+    // 目录不可访问（盘符变更 / 未挂载 / 权限不足）时降级为空列表，不抛错。
+    // 启动阶段会调用 list() 读取上次备份时间，若在这里抛错会冒泡到渲染层
+    // 初始化流程，进而触发重复挂载、卡在加载屏。写入类操作仍照常抛错。
+    try {
+      await window.electronAPI.fs.ensureDir(directory);
+    } catch (error) {
+      console.warn(`[本地备份] 备份目录不可用，按空列表处理: ${directory}`, error);
+      return [];
+    }
+    let files: string[];
+    try {
+      files = (await window.electronAPI.fs.readdir(directory)).filter(file => file.endsWith('.json'));
+    } catch (error) {
+      console.warn(`[本地备份] 读取备份目录失败，按空列表处理: ${directory}`, error);
+      return [];
+    }
     const backups: LocalBackupInfo[] = [];
     for (const file of files) {
       const filePath = `${directory}/${file}`;

@@ -458,30 +458,23 @@ async function scanRootFingerprints(
   index: Map<string, { version: string; pkgHash: string; dir: string }>
 ): Promise<void> {
   if (!(await pathExists(root))) return;
-  let dirs: string[] = [];
-  try {
-    const entries = await fsp.readdir(root, { withFileTypes: true });
-    dirs = entries.filter((d) => d.isDirectory()).map((d) => path.join(root, d.name));
-    // 根目录本身也可能直接放技能（未分类平铺）
-    dirs.push(root);
-  } catch {
-    return;
+  // 复用本地库索引：它兼容 {root}/{分类}/{技能}、平铺、以及额外嵌套层级
+  // （旧实现只看 root 的一层子目录，分类目录下没有 _meta.json，导致已下载技能全都识别不到，
+  //  「一键下载」会重复下载整库）。
+  let entries = await buildLocalIndex(root);
+  if (entries.length === 0) {
+    const wbRoot = path.join(root, 'workbuddy');
+    if (await pathExists(wbRoot)) entries = await buildLocalIndex(wbRoot);
   }
-  dirs = Array.from(new Set(dirs));
-  for (const dir of dirs) {
-    const meta = await readJsonFile<{
-      skillId?: unknown;
-      version?: unknown;
-      pkgHash?: unknown;
-    }>(path.join(dir, '_meta.json'));
-    const id = txt(meta?.skillId);
+  for (const entry of entries) {
+    const id = txt(entry.skillId);
     if (!id) continue;
     const key = fpKey(id);
     if (index.has(key)) continue; // 保留首个命中
     index.set(key, {
-      version: txt(meta?.version) || '1.0.0',
-      pkgHash: txt(meta?.pkgHash),
-      dir,
+      version: entry.version || '1.0.0',
+      pkgHash: entry.pkgHash,
+      dir: entry.dir,
     });
   }
 }
@@ -612,11 +605,57 @@ let localIndexCache: {
   entries: LocalSkillIndexEntry[];
 } | null = null;
 
+/**
+ * 盘符自愈：配置里的盘符被改名/卸载时（例如 H: 改成 Z:），
+ * 在其它盘符下寻找同名相对路径。仅当原路径不存在时才探测，开销可忽略。
+ */
+export function healDrivePath(input: string): string {
+  if (!input) return input;
+  try {
+    if (fs.existsSync(input)) return input;
+  } catch {
+    return input;
+  }
+  const m = /^([A-Za-z]):[\\/](.*)$/.exec(input);
+  if (!m) return input;
+  const rest = m[2];
+  const origin = m[1].toUpperCase();
+  // 从 C: 开始：A:/B: 是软驱盘符，探测可能卡顿
+  for (let i = 67; i <= 90; i += 1) {
+    const letter = String.fromCharCode(i);
+    if (letter === origin) continue;
+    const candidate = `${letter}:\\${rest}`;
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      /* 该盘符不可访问，继续 */
+    }
+  }
+  return input;
+}
+
+/** 统一根目录（未拼接 workbuddy 子目录），已做盘符自愈 */
+function resolveUnifiedRoot(raw?: string): string {
+  const configured = raw && raw.trim() ? raw.trim() : path.join(app.getPath('userData'), 'skills');
+  return healDrivePath(configured);
+}
+
 function normalizeRoot(raw?: string): string {
   // raw = 统一根目录（所有 Agent 共用）；WorkBuddy 技能放在其下的 workbuddy 子目录。
   // 默认落在应用数据目录（相对路径，不写死盘符）。
-  const unified = raw && raw.trim() ? raw.trim() : path.join(app.getPath('userData'), 'skills');
-  return path.join(unified, 'workbuddy');
+  const unified = resolveUnifiedRoot(raw);
+  const wbRoot = path.join(unified, 'workbuddy');
+  try {
+    if (fs.existsSync(wbRoot)) return wbRoot;
+    // 用户可能直接把「workbuddy 目录」本身填了进来：此时直接扫描该目录，
+    // 由 buildLocalIndex 的多层遍历兼容 {root}/skill/{分类}/{技能} 结构。
+    if (path.basename(unified).toLowerCase() === 'workbuddy' && fs.existsSync(unified)) {
+      return unified;
+    }
+  } catch {
+    /* 忽略，按下行返回 */
+  }
+  return healDrivePath(wbRoot);
 }
 
 async function pathExists(p: string): Promise<boolean> {
@@ -767,23 +806,38 @@ async function enumerateSkillDirsViaEverything(root: string): Promise<string[] |
 /** 扫描本地技能库根目录，构建索引（并发） */
 async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
   const entries: LocalSkillIndexEntry[] = [];
+  const seenDir = new Set<string>();
+  const push = (e: LocalSkillIndexEntry | null) => {
+    if (!e) return;
+    const key = e.dir.toLowerCase();
+    if (seenDir.has(key)) return;
+    seenDir.add(key);
+    entries.push(e);
+  };
   if (!(await pathExists(root))) return entries;
 
+  const rootLow = root.toLowerCase();
+  /** 由技能目录路径推断分类：取父目录名；父目录就是 root 则为空（平铺技能） */
+  const catOf = (dir: string): string => {
+    const parent = path.dirname(dir);
+    if (parent.toLowerCase() === rootLow) return '';
+    const name = path.basename(parent);
+    return name.toLowerCase() === rootLow ? '' : name;
+  };
+
   // 优先走 Everything(es.exe)：秒级枚举所有含 _meta.json 的技能目录，跳过全盘 readdir。
-  // Everything 不可用（未装/未运行/查询失败）时回退下面的 readdir 两层遍历。
+  // Everything 不可用（未装/未运行/查询失败）时回退下面的目录遍历。
   const esDirs = await enumerateSkillDirsViaEverything(root);
   // 只有 Everything 真的返回了候选目录(length>0)才走快路径；
-  // 返回 null(不可用) 或空数组(服务没运行/索引空) 都必须回退 readdir，否则扫不到任何技能。
+  // 返回 null(不可用) 或空数组(服务没运行/索引空) 都必须回退，否则扫不到任何技能。
   if (esDirs && esDirs.length > 0) {
-    const rootLow = root.toLowerCase();
-    const dirs = esDirs.map((dir) => {
-      // 从路径推断分类目录名：{root}/{分类}/{skillId} 取父目录名；平铺 {root}/{skillId} 则为空
-      const parent = path.basename(path.dirname(dir));
-      const cat = parent.toLowerCase() === rootLow || parent === '' ? '' : parent;
-      return { folder: path.basename(dir), dir, cat };
-    });
+    const dirs = esDirs.map((dir) => ({
+      folder: path.basename(dir),
+      dir,
+      cat: catOf(dir),
+    }));
     const part = await runPool(dirs, 48, (d) => readSkillEntry(d.dir, d.folder, d.cat));
-    for (const p of part) if (p) entries.push(p);
+    for (const p of part) push(p);
     return entries;
   }
 
@@ -796,6 +850,7 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
     return entries;
   }
 
+  // 标准两层结构：{root}/{分类}/{技能}
   for (const cat of categoryDirs) {
     const catPath = path.join(root, cat);
     let skillDirs: string[] = [];
@@ -810,17 +865,129 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
 
     const dirs = skillDirs.map((folder) => ({ folder, dir: path.join(catPath, folder) }));
     const part = await runPool(dirs, 48, (d) => readSkillEntry(d.dir, d.folder, cat));
-    for (const p of part) if (p) entries.push(p);
+    for (const p of part) push(p);
   }
 
-  // 平铺技能：单技能安装无分类时 downloadSkill 落盘到 root/{skillId}（categoryDir=null），
-  // 不在任何分类子目录下。上面的两层扫描会把 skillId 当成分类、进去找子目录而漏扫。
-  // 这里补扫根目录下的平铺技能目录：直接含 _meta.json / plugin.json 即视为技能。
+  // 平铺技能：{root}/{技能}（单技能安装无分类）
   const flatDirs = categoryDirs
     .filter((name) => name !== '.downloads')
     .map((folder) => ({ folder, dir: path.join(root, folder) }));
   const flatPart = await runPool(flatDirs, 48, (d) => readSkillEntry(d.dir, d.folder, ''));
-  for (const p of flatPart) if (p) entries.push(p);
+  for (const p of flatPart) push(p);
+
+  // 兜底：上面固定层级全部落空时，可能存在额外嵌套（如 {root}/skill/{分类}/{技能}，
+  // 或用户手工整理过的目录）。此时按层遍历（限深 5 层）定位真正的技能目录。
+  if (entries.length > 0) return entries;
+
+  const SKIP_DIRS = new Set([
+    'node_modules',
+    '.git',
+    '.downloads',
+    '.codebuddy-plugin',
+    'assets',
+    'references',
+    'scripts',
+    'examples',
+    'templates',
+    'licenses',
+    'bin',
+    'dist',
+    'build',
+  ]);
+
+  let frontier: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+  const visited = new Set<string>([rootLow]);
+  const candidates: Array<{ dir: string; cat: string }> = [];
+
+  type Scanned = {
+    node: { dir: string; depth: number };
+    dirs: string[];
+    isSkill: boolean;
+  };
+
+  // 网络盘 / 共享盘上 readdir 单目录开销很大（几万次会跑几分钟），
+  // 因此只在浅层做 readdir 定位「分类目录」，分类层以下的子目录直接作为技能候选，
+  // 由 readSkillEntry 读取 _meta.json / plugin.json 判定，避免逐目录枚举。
+  while (frontier.length > 0) {
+    const level = frontier;
+    frontier = [];
+    const scanned = await runPool<{ dir: string; depth: number }, Scanned>(level, 24, async (node) => {
+      let list: import('node:fs').Dirent[] = [];
+      try {
+        list = await fsp.readdir(node.dir, { withFileTypes: true });
+      } catch {
+        return { node, dirs: [], isSkill: false };
+      }
+      const isSkill = list.some(
+        (d) =>
+          !d.isDirectory() &&
+          (d.name === '_meta.json' || d.name === 'SKILL.md' || d.name === 'skill.md')
+      );
+      const dirs = list
+        .filter((d) => d.isDirectory() && !SKIP_DIRS.has(d.name.toLowerCase()))
+        .map((d) => path.join(node.dir, d.name));
+      return { node, dirs, isSkill };
+    });
+
+    for (const r of scanned) {
+      if (r.isSkill) {
+        candidates.push({ dir: r.node.dir, cat: catOf(r.node.dir) });
+        continue;
+      }
+      if (r.node.depth >= 2) {
+        // 已到分类层：子目录视为技能候选（不再往下 readdir）
+        for (const d of r.dirs) {
+          const key = d.toLowerCase();
+          if (visited.has(key)) continue;
+          visited.add(key);
+          candidates.push({ dir: d, cat: catOf(d) });
+        }
+        continue;
+      }
+      for (const d of r.dirs) {
+        const key = d.toLowerCase();
+        if (visited.has(key)) continue;
+        visited.add(key);
+        frontier.push({ dir: d, depth: r.node.depth + 1 });
+      }
+    }
+  }
+
+  // 统一并发读取候选（几万个目录时串行 await 会直接卡死）
+  // 网络盘单文件读延迟约 150-200ms，串行/低并发会让 4 万目录扫上十几分钟，
+  // 这里用较高并发摊平延迟（首轮完成后会落盘缓存，后续秒开）。
+  const firstPass = await runPool(candidates, 96, (c) =>
+    readSkillEntry(c.dir, path.basename(c.dir), c.cat)
+  );
+  const misses: Array<{ dir: string; cat: string; depth: number }> = [];
+  firstPass.forEach((entry, i) => {
+    if (entry) {
+      push(entry);
+      return;
+    }
+    misses.push({ ...candidates[i], depth: 3 });
+  });
+
+  // 少量「候选但不是技能」的目录可能是更深一层的容器（如 分类/子分类/技能）：
+  // 仅对这些失败项再下探一层，数量通常很少，不会拖慢整体扫描。
+  if (misses.length > 0 && misses.length <= 3000) {
+    const deeper = await runPool(misses, 24, async (m) => {
+      let list: import('node:fs').Dirent[] = [];
+      try {
+        list = await fsp.readdir(m.dir, { withFileTypes: true });
+      } catch {
+        return [] as Array<{ dir: string; cat: string }>;
+      }
+      return list
+        .filter((d) => d.isDirectory() && !SKIP_DIRS.has(d.name.toLowerCase()))
+        .map((d) => ({ dir: path.join(m.dir, d.name), cat: path.basename(m.dir) }));
+    });
+    const flat = deeper.flat();
+    const secondPass = await runPool(flat, 48, (c) =>
+      readSkillEntry(c.dir, path.basename(c.dir), c.cat)
+    );
+    for (const p3 of secondPass) push(p3);
+  }
 
   return entries;
 }
@@ -1299,12 +1466,16 @@ export function registerWorkbuddyStoreIpcHandlers(): void {
   ipcMain.handle(
     'workbuddy:localScan',
     async (_e, payload?: { root?: string; force?: boolean }) => {
+      const configured = payload?.root?.trim() || '';
       const root = normalizeRoot(payload?.root);
       const force = payload?.force === true;
       const t0 = Date.now();
       const entries = await getLocalIndex(root, force);
       return {
         root,
+        unifiedRoot: resolveUnifiedRoot(payload?.root),
+        configuredRoot: configured,
+        rootExists: await pathExists(root),
         total: entries.length,
         builtAt: localIndexCache?.builtAt ?? Date.now(),
         elapsedMs: Date.now() - t0,
@@ -1347,11 +1518,14 @@ export function registerWorkbuddyStoreIpcHandlers(): void {
 
   /** 索引状态：是否存在可用的落盘索引（不触发扫描） */
   ipcMain.handle('workbuddy:localStatus', async (_e, payload?: { root?: string }) => {
+    const configured = payload?.root?.trim() || '';
     const root = normalizeRoot(payload?.root);
     const exists = await pathExists(root);
     const entries = await peekLocalIndex(root);
     return {
       root,
+      unifiedRoot: resolveUnifiedRoot(payload?.root),
+      configuredRoot: configured,
       rootExists: exists,
       initialized: Boolean(entries),
       total: entries?.length ?? 0,
