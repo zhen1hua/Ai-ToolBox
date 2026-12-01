@@ -162,4 +162,18 @@ describe('backup-crypto', () => {
       expect((error as BackupDecryptError).code).toBe('wrong-password')
     }
   })
+
+  // 回归：导入时备份数据先被塞进 Vue 的 ref，取出来是个响应式代理；
+  // structuredClone 不能克隆代理，原先会让解密整体抛错并被上层误报成「备份口令不正确」。
+  it('数据被响应式代理包裹时，正确口令仍能解密', async () => {
+    const encrypted = await encryptBackupData(sampleData(), PASSWORD, { iterations: 2000 })
+    const proxied = new Proxy(encrypted.data as Record<string, unknown>, {
+      get: (target, key, receiver) => Reflect.get(target, key, receiver),
+      ownKeys: (target) => Reflect.ownKeys(target),
+      getOwnPropertyDescriptor: (target, key) => Reflect.getOwnPropertyDescriptor(target, key)
+    })
+
+    const plain = await decryptBackupData(proxied, PASSWORD, encrypted.encryption)
+    expect(plain).toEqual(sampleData())
+  })
 })

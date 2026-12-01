@@ -224,7 +224,15 @@ export async function encryptBackupData<T>(
 }
 
 function cloneForEncryption<T>(value: T): T {
-  if (typeof structuredClone === 'function') return structuredClone(value);
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value);
+    } catch {
+      // Vue 的响应式代理（ref/reactive 包过的对象）无法被 structuredClone 克隆，
+      // 会抛 DataCloneError。备份数据本身来自 JSON，退回 JSON 深拷贝即可，
+      // 同时也顺带把代理剥成普通对象。
+    }
+  }
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
@@ -250,7 +258,14 @@ export async function decryptBackupData<T>(
     throw new BackupDecryptError('corrupted', '备份的加密参数无效');
   }
 
-  const cloned = cloneForEncryption(data);
+  // 克隆失败与口令无关（例如传进来的是无法克隆的代理对象），必须报成数据问题，
+  // 否则界面会把「拷贝失败」显示成「备份口令不正确」，让人一直换口令重试。
+  let cloned: T;
+  try {
+    cloned = cloneForEncryption(data);
+  } catch (error) {
+    throw new BackupDecryptError('corrupted', error instanceof Error ? error.message : String(error));
+  }
   const encryptedFields: { holder: Record<string, any>; key: string }[] = [];
   const visited = new WeakSet<object>();
 
