@@ -19,16 +19,25 @@ const sampleData = {
   quickOptimizationConfigs: [{ id: 1 }],
   aiHistory: [{ id: 1 }],
   settings: [{ id: 1, key: 'theme' }],
+  githubProjects: [{ id: 1, ownerRepo: 'a/b' }],
+  githubCategories: [{ id: 1, name: '前端' }],
+  installedSkills: [{ id: 1, slug: 'skill-a' }],
+  skillStoreSources: [{ id: 1, type: 'official' }],
+  agentProjects: [{ id: 1, path: 'D:/projects/a' }],
+  specOrigins: [{ id: 1, diskPath: 'D:/specs/a' }],
+  specLinks: [{ id: 1, originFileId: 1 }],
   syncTombstones: [{ id: 1 }]
 }
 
 describe('backup-scope 分组定义', () => {
-  it('暴露 4 个业务组，且不暴露 syncTombstones', () => {
+  it('暴露 8 个业务组，且不暴露同步标记与缓存表', () => {
     expect(BACKUP_GROUP_DEFINITIONS.map(g => g.id)).toEqual([
-      'prompts', 'categories', 'aiConfigs', 'settings'
+      'prompts', 'categories', 'aiConfigs', 'settings',
+      'github', 'skills', 'agentProjects', 'specs'
     ])
     const allFields = BACKUP_GROUP_DEFINITIONS.flatMap(g => g.fields)
     expect(allFields).not.toContain('syncTombstones')
+    expect(allFields).not.toContain('remoteStoreCache')
   })
 
   it('组内字段强绑定：提示词组含变量和历史，模型配置组含优化与生成历史', () => {
@@ -36,11 +45,21 @@ describe('backup-scope 分组定义', () => {
     expect(getFieldsForScope(['aiConfigs'])).toEqual(['aiConfigs', 'quickOptimizationConfigs', 'aiHistory'])
   })
 
-  it('fullBackupScope 返回全部 4 组且不共享可变引用', () => {
+  it('fullBackupScope 返回全部 8 组且不共享可变引用', () => {
     const first = fullBackupScope()
-    expect(first).toEqual(['prompts', 'categories', 'aiConfigs', 'settings'])
+    expect(first).toEqual([
+      'prompts', 'categories', 'aiConfigs', 'settings',
+      'github', 'skills', 'agentProjects', 'specs'
+    ])
     first.push('settings')
-    expect(fullBackupScope()).toHaveLength(4)
+    expect(fullBackupScope()).toHaveLength(8)
+  })
+
+  it('新增业务组各自绑定字段', () => {
+    expect(getFieldsForScope(['github'])).toEqual(['githubProjects', 'githubCategories'])
+    expect(getFieldsForScope(['skills'])).toEqual(['installedSkills', 'skillStoreSources'])
+    expect(getFieldsForScope(['agentProjects'])).toEqual(['agentProjects'])
+    expect(getFieldsForScope(['specs'])).toEqual(['specOrigins', 'specLinks'])
   })
 
   it('aiConfigs 组标记为含明文密钥', () => {
@@ -51,8 +70,11 @@ describe('backup-scope 分组定义', () => {
 })
 
 describe('backup-scope 推断与校验', () => {
-  it('从完整数据推断出全部 4 组', () => {
-    expect(inferScopeFromData(sampleData)).toEqual(['prompts', 'categories', 'aiConfigs', 'settings'])
+  it('从完整数据推断出全部 8 组', () => {
+    expect(inferScopeFromData(sampleData)).toEqual([
+      'prompts', 'categories', 'aiConfigs', 'settings',
+      'github', 'skills', 'agentProjects', 'specs'
+    ])
   })
 
   it('从部分数据推断出对应组，忽略未出现的组', () => {

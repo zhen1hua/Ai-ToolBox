@@ -320,7 +320,15 @@
       "aiConfigs": "AI モデル設定",
       "aiConfigsDesc": "モデル設定、クイック最適化、生成履歴（API キーを含む）",
       "settings": "アプリ設定",
-      "settingsDesc": "環境設定とアプリ設定項目"
+      "settingsDesc": "環境設定とアプリ設定項目",
+      "github": "GitHub プロジェクト",
+      "githubDesc": "保存した GitHub リポジトリとカスタム分類",
+      "skills": "スキルライブラリ",
+      "skillsDesc": "インストール済みスキルとスキルストアのソース",
+      "agentProjects": "Agent プロジェクト",
+      "agentProjectsDesc": "スキャン済みプロジェクトの記録（別端末ではパスの再指定が必要）",
+      "specs": "仕様ファイルの関連付け",
+      "specsDesc": "仕様ファイルの來源とプロジェクトの関連記録（別端末ではパスの再指定が必要）"
     },
     "automaticBackupDescription": "自動バックアップはこの端末内にのみ保存され、データが実際に変更された場合だけ作成されます。保持ポリシーはローカル自動バックアップだけを削除し、手動バックアップは自動削除されません。",
     "automaticBackupDisabled": "自動バックアップを無効にしました",
@@ -815,6 +823,9 @@
       "navigation": "メインナビゲーション",
       "prompts": "プロンプト",
       "settings": "設定",
+      "github": "GitHub",
+      "skillstore": "スキルストア",
+      "agentprojects": "プロジェクト管理",
       "specsync": "仕様同期",
       "launcher": "ランチャー",
       "launcherWithShortcut": "ランチャー（{shortcut}）"
@@ -1244,6 +1255,7 @@
     "sections": {
       "about": "アプリについて",
       "cliBridge": "ローカル CLI",
+      "github": "GitHub アクセス",
       "close": "終了時の動作",
       "cloudBackup": "データ同期",
       "dataManagement": "データバックアップ",

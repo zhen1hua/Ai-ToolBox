@@ -320,7 +320,15 @@
       "aiConfigs": "AI 模型配置",
       "aiConfigsDesc": "模型配置、快速优化配置与生成历史（含 API 密钥）",
       "settings": "应用设置",
-      "settingsDesc": "应用偏好与设置项"
+      "settingsDesc": "应用偏好与设置项",
+      "github": "GitHub 项目",
+      "githubDesc": "收藏的 GitHub 项目与自定义分类",
+      "skills": "技能库",
+      "skillsDesc": "已安装技能与技能商店来源",
+      "agentProjects": "Agent 项目",
+      "agentProjectsDesc": "扫描过的项目记录（路径跨机后需重新绑定）",
+      "specs": "规范文件关联",
+      "specsDesc": "规范文件来源与项目关联记录（路径跨机后需重新绑定）"
     },
     "automaticBackupDescription": "自动备份仅保存在本机，并且只在数据实际变化时创建；保留策略只清理本机自动备份，手动备份不会被自动删除。",
     "automaticBackupDisabled": "自动备份已关闭",

@@ -136,7 +136,14 @@ const RESTORABLE_BACKUP_FIELDS = [
   'quickOptimizationConfigs',
   'aiHistory',
   'settings',
-  'syncTombstones'
+  'syncTombstones',
+  'githubProjects',
+  'githubCategories',
+  'installedSkills',
+  'skillStoreSources',
+  'agentProjects',
+  'specOrigins',
+  'specLinks'
 ];
 
 /** 至少有一张可恢复的数据表，并且出现的数据表都是数组：随便一个 JSON 不能当成备份导入 */
@@ -611,8 +618,20 @@ export class DataManagementAPI {
   static async importFullBackup(options: FullBackupImportOptions = {}): Promise<any> {
     // 每种失败都说清楚原因，并告诉用户本机数据有没有被动过 (#442)。
     // 底层的错误原文（哪张表写不进去、哪个字段不对）用户处理不了，只写日志，不拼进提示
+    let lastImportFilePath: string | undefined;
     const fail = (errorCode: FullBackupImportErrorCode, params: Record<string, unknown> = {}, error?: unknown) => {
       if (error !== undefined) console.warn(`导入完整备份没有完成（${errorCode}）:`, error);
+      // 底层原因只写日志，不进用户提示；落盘是为了跨机导入失败时能事后定位
+      try {
+        void window.electronAPI?.app?.logImportError?.({
+          phase: errorCode,
+          message: error instanceof Error ? error.message : error === undefined ? '' : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+          file: lastImportFilePath
+        });
+      } catch {
+        // 日志失败不影响导入流程
+      }
       return {
         success: false,
         errorCode,
@@ -636,6 +655,7 @@ export class DataManagementAPI {
         if (!filePath) {
           return { success: false, cancelled: true, errorCode: 'cancelled', message: tr('dataBackup.importErrors.cancelled') };
         }
+        lastImportFilePath = filePath;
 
         // 2. 读取并解析数据：读不出来、不是 JSON、不是备份、版本太新、校验不通过分开说
         let content: string | null;

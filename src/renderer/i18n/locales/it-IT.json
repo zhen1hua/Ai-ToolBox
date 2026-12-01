@@ -320,7 +320,15 @@
       "aiConfigs": "Configurazioni modelli AI",
       "aiConfigsDesc": "Configurazioni modello, ottimizzazione rapida e cronologia generazione (include chiavi API)",
       "settings": "Impostazioni app",
-      "settingsDesc": "Preferenze e impostazioni dell’applicazione"
+      "settingsDesc": "Preferenze e impostazioni dell’applicazione",
+      "github": "Progetti GitHub",
+      "githubDesc": "Repository GitHub salvati e categorie personalizzate",
+      "skills": "Libreria skill",
+      "skillsDesc": "Skill installate e sorgenti del marketplace",
+      "agentProjects": "Progetti Agent",
+      "agentProjectsDesc": "Record dei progetti scansionati (i percorsi vanno riassociati su un altro PC)",
+      "specs": "Collegamenti file specifica",
+      "specsDesc": "Origini e collegamenti dei file specifica (i percorsi vanno riassociati su un altro PC)"
     },
     "automaticBackupDescription": "I backup automatici rimangono su questo dispositivo e vengono creati solo quando i dati cambiano. La conservazione rimuove solo i backup automatici locali; i backup manuali non vengono mai rimossi automaticamente.",
     "automaticBackupDisabled": "Backup automatici disabilitati",
@@ -815,6 +823,9 @@
       "navigation": "Navigazione principale",
       "prompts": "Prompt",
       "settings": "Impostazioni",
+      "github": "GitHub",
+      "skillstore": "Marketplace skill",
+      "agentprojects": "Gestione progetti",
       "specsync": "Sincronizza specifiche",
       "launcher": "Launcher",
       "launcherWithShortcut": "Launcher ({shortcut})"
@@ -1244,6 +1255,7 @@
     "sections": {
       "about": "Informazioni",
       "cliBridge": "CLI locale",
+      "github": "GitHub",
       "close": "Chiusura",
       "cloudBackup": "Sincronizzazione dati",
       "dataManagement": "Backup dei dati",

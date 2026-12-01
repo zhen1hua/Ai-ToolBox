@@ -24,7 +24,32 @@ import { filterDataByScope, getFieldsForScope, type BackupScope } from '@shared/
 import { reconcileCloudSyncDataContract } from '@shared/cloud-sync-contract';
 import { dataOperationLock } from './data-operation-lock';
 
-const SYNCABLE_DATA_STORES = [
+/**
+ * 备份新增的业务表：collection 名 → IndexedDB store 名。
+ * remoteStoreCache（可再生缓存）、syncMetadata（本机同步状态）不跨机搬运。
+ * 路径类字段（agentProjects.path / specOrigins.diskPath）原样保留：跨机后需用户重新绑定，
+ * 但先保证记录不丢；剔除会让唯一索引冲突且记录无法恢复。
+ */
+const EXTRA_BACKUP_COLLECTIONS: Record<string, string> = {
+  githubProjects: 'githubProjects',
+  githubCategories: 'githubCategories',
+  installedSkills: 'installedSkills',
+  skillStoreSources: 'skillStoreSources',
+  agentProjects: 'agentProjects',
+  specOrigins: 'specOrigins',
+  specLinks: 'specLinks'
+};
+
+const EXTRA_RESTORABLE_DATA_FIELDS = Object.keys(EXTRA_BACKUP_COLLECTIONS);
+
+/** 新增表里 IndexedDB 唯一索引对应的字段，导入前先查重，避免事务中途 ConstraintError。 */
+const EXTRA_UNIQUE_FIELDS: Record<string, string[]> = {
+  githubProjects: ['ownerRepo'],
+  githubCategories: ['name'],
+  agentProjects: ['path']
+};
+
+const BASE_DATA_STORES = [
   'categories',
   'prompts',
   'promptVariables',
@@ -36,6 +61,11 @@ const SYNCABLE_DATA_STORES = [
   'syncTombstones'
 ];
 
+const SYNCABLE_DATA_STORES = [
+  ...BASE_DATA_STORES,
+  ...Object.values(EXTRA_BACKUP_COLLECTIONS)
+];
+
 const RESTORABLE_DATA_FIELDS = [
   'categories',
   'prompts',
@@ -45,7 +75,8 @@ const RESTORABLE_DATA_FIELDS = [
   'quickOptimizationConfigs',
   'aiHistory',
   'settings',
-  'syncTombstones'
+  'syncTombstones',
+  ...EXTRA_RESTORABLE_DATA_FIELDS
 ];
 
 const DATABASE_DEBUG_STORAGE_KEY = 'ai-gist.debug.database';
@@ -59,7 +90,8 @@ const RESTORE_STORE_BY_COLLECTION: Record<string, string> = {
   quickOptimizationConfigs: 'quick_optimization_configs',
   aiHistory: 'ai_generation_history',
   settings: 'settings',
-  syncTombstones: 'syncTombstones'
+  syncTombstones: 'syncTombstones',
+  ...EXTRA_BACKUP_COLLECTIONS
 };
 
 interface PreparedRestoreRecord {
@@ -389,6 +421,18 @@ export class DatabaseServiceManager {
     return { ...recordData, imageBlobs: blobs }
   }
 
+  /** 读取单张备份表；旧库没有该 store 时按空表处理。 */
+  private async readBackupStore(storeName: string): Promise<any[]> {
+    const db = await this.getDatabase();
+    if (!db || !db.objectStoreNames.contains(storeName)) return [];
+    return new Promise<any[]>((resolve, reject) => {
+      const transaction = db.transaction([storeName], 'readonly');
+      const request = transaction.objectStore(storeName).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error || new Error(`读取数据表失败: ${storeName}`));
+    });
+  }
+
   /**
    * 导出所有数据
    */
@@ -423,6 +467,7 @@ export class DatabaseServiceManager {
       let quickOptimizationConfigs: any[];
       let aiHistory: any[];
       let settings: any[];
+      const extraData: Record<string, any[]> = {};
 
       if (consistentSnapshot) {
         ({
@@ -435,6 +480,9 @@ export class DatabaseServiceManager {
           aiHistory,
           settings
         } = consistentSnapshot);
+        for (const collection of EXTRA_RESTORABLE_DATA_FIELDS) {
+          extraData[collection] = consistentSnapshot[collection] || [];
+        }
       } else {
         // Compatibility path for tests and legacy/incomplete databases. A
         // healthy production database always uses the single transaction path.
@@ -469,9 +517,24 @@ export class DatabaseServiceManager {
           aiHistory,
           settings
         ] = results.map(result => result.status === 'fulfilled' ? (result.value || []) : []);
+
+        // 旧库可能没有新增的 store：读不到按空表处理，不让整份备份失败。
+        const extraResults = await Promise.allSettled(
+          EXTRA_RESTORABLE_DATA_FIELDS.map(collection =>
+            this.readBackupStore(EXTRA_BACKUP_COLLECTIONS[collection])
+          )
+        );
+        extraResults.forEach((result, index) => {
+          const collection = EXTRA_RESTORABLE_DATA_FIELDS[index];
+          extraData[collection] = result.status === 'fulfilled' ? (result.value || []) : [];
+          if (result.status === 'rejected') {
+            this.debugWarn(`读取 ${collection} 失败，本次备份不含该表数据:`, result.reason);
+          }
+        });
       }
       
       const exportData = this.attachRelationUUIDsToExportData({
+        ...extraData,
         categories: categories as any[],
         prompts: prompts as any[],
         promptVariables: promptVariables as any[],
@@ -1554,6 +1617,19 @@ export class DatabaseServiceManager {
       }));
     }
 
+    // 新增业务表没有跨表关系：按 uuid 去重、重排自增 id 后原样写回。
+    // 路径字段（agentProjects.path / specOrigins.diskPath）保留原值，跨机后由用户重新绑定。
+    for (const collection of EXTRA_RESTORABLE_DATA_FIELDS) {
+      const extraRecords = this.sortRestoreRecords(data[collection] || [], collection);
+      this.assertUniqueRestoreValues(extraRecords, collection, 'uuid', `${collection}.uuid`);
+      for (const field of EXTRA_UNIQUE_FIELDS[collection] || []) {
+        this.assertUniqueRestoreValues(extraRecords, collection, field, `${collection}.${field}`);
+      }
+      extraRecords.forEach((record: any, index: number) =>
+        records.push(this.createPreparedRecord(collection, { ...record, id: index + 1 }))
+      );
+    }
+
     const details: Record<string, number> = {};
     for (const collection of RESTORABLE_DATA_FIELDS) {
       details[collection] = records.filter(record => record.collection === collection).length;
@@ -1573,7 +1649,8 @@ export class DatabaseServiceManager {
       });
     }
 
-    const missingStores = SYNCABLE_DATA_STORES.filter(storeName => !db.objectStoreNames.contains(storeName));
+    // 新增业务表在旧库里可能不存在：只强制校验基础表，缺失的新表由 targetedStores 过滤掉。
+    const missingStores = BASE_DATA_STORES.filter(storeName => !db.objectStoreNames.contains(storeName));
     if (missingStores.length > 0) {
       throw this.createStructuredFailure({
         phase: 'prepare',
@@ -1923,7 +2000,7 @@ export class DatabaseServiceManager {
     }
   }
 
-  private async tryReadConsistentExportSnapshot(): Promise<{
+  private async tryReadConsistentExportSnapshot(): Promise<({
     categories: any[];
     prompts: any[];
     promptVariables: any[];
@@ -1932,7 +2009,7 @@ export class DatabaseServiceManager {
     quickOptimizationConfigs: any[];
     aiHistory: any[];
     settings: any[];
-  } | null> {
+  } & Record<string, any[]>) | null> {
     const db = await this.getDatabase();
     const stores = [
       'categories',
@@ -1942,7 +2019,8 @@ export class DatabaseServiceManager {
       'ai_configs',
       'quick_optimization_configs',
       'ai_generation_history',
-      'settings'
+      'settings',
+      ...Object.values(EXTRA_BACKUP_COLLECTIONS)
     ];
     if (!db || stores.some(storeName => !db.objectStoreNames.contains(storeName))) return null;
 
@@ -1976,6 +2054,10 @@ export class DatabaseServiceManager {
           category: categories.find(category => category.id === prompt.categoryId),
           variables: promptVariables.filter(variable => variable.promptId === prompt.id)
         }));
+        const extra: Record<string, any[]> = {};
+        for (const [collection, storeName] of Object.entries(EXTRA_BACKUP_COLLECTIONS)) {
+          extra[collection] = values.get(storeName) || [];
+        }
         resolve({
           categories,
           prompts,
@@ -1984,7 +2066,8 @@ export class DatabaseServiceManager {
           aiConfigs: values.get('ai_configs') || [],
           quickOptimizationConfigs: values.get('quick_optimization_configs') || [],
           aiHistory: values.get('ai_generation_history') || [],
-          settings: values.get('settings') || []
+          settings: values.get('settings') || [],
+          ...extra
         });
       };
     });
@@ -2333,7 +2416,11 @@ export class DatabaseServiceManager {
     }
 
     // 需要UUID的数据类型
-    const syncableTypes = ['categories', 'prompts', 'promptVariables', 'promptHistories', 'aiConfigs', 'quickOptimizationConfigs', 'aiHistory', 'aiGenerationHistory'];
+    const syncableTypes = [
+      'categories', 'prompts', 'promptVariables', 'promptHistories', 'aiConfigs',
+      'quickOptimizationConfigs', 'aiHistory', 'aiGenerationHistory',
+      ...EXTRA_RESTORABLE_DATA_FIELDS
+    ];
     
     for (const type of syncableTypes) {
       if (data[type] && Array.isArray(data[type])) {

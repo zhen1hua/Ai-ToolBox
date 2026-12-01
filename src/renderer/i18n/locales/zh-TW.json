@@ -320,7 +320,15 @@
       "aiConfigs": "AI 模型設定",
       "aiConfigsDesc": "模型設定、快速最佳化設定與生成歷史（含 API 金鑰）",
       "settings": "應用程式設定",
-      "settingsDesc": "應用程式偏好與設定項"
+      "settingsDesc": "應用程式偏好與設定項",
+      "github": "GitHub 專案",
+      "githubDesc": "收藏的 GitHub 專案與自訂分類",
+      "skills": "技能庫",
+      "skillsDesc": "已安裝技能與技能商店來源",
+      "agentProjects": "Agent 專案",
+      "agentProjectsDesc": "掃描過的專案記錄（路徑跨機後需重新綁定）",
+      "specs": "規範檔案關聯",
+      "specsDesc": "規範檔案來源與專案關聯記錄（路徑跨機後需重新綁定）"
     },
     "automaticBackupDescription": "自動備份只儲存在本機，並且僅在資料實際變更時建立；保留策略只清理本機自動備份，手動備份不會被自動刪除。",
     "automaticBackupDisabled": "自動備份已關閉",
@@ -815,6 +823,9 @@
       "navigation": "主導覽",
       "prompts": "提示詞",
       "settings": "設定",
+      "github": "GitHub",
+      "skillstore": "技能商店",
+      "agentprojects": "專案管理",
       "specsync": "規範同步",
       "launcher": "啟動器",
       "launcherWithShortcut": "啟動器（{shortcut}）"

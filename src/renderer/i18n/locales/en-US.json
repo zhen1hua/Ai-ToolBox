@@ -320,7 +320,15 @@
       "aiConfigs": "AI model configs",
       "aiConfigsDesc": "Model configs, quick optimization and generation history (includes API keys)",
       "settings": "App settings",
-      "settingsDesc": "Preferences and application settings"
+      "settingsDesc": "Preferences and application settings",
+      "github": "GitHub projects",
+      "githubDesc": "Saved GitHub repositories and custom categories",
+      "skills": "Skill library",
+      "skillsDesc": "Installed skills and skill marketplace sources",
+      "agentProjects": "Agent projects",
+      "agentProjectsDesc": "Scanned project records (paths need rebinding on another machine)",
+      "specs": "Spec file links",
+      "specsDesc": "Spec origins and project links (paths need rebinding on another machine)"
     },
     "automaticBackupDescription": "Automatic backups stay on this device and are created only when data changes. Retention removes only local automatic backups; manual backups are never removed automatically.",
     "automaticBackupDisabled": "Automatic backups disabled",

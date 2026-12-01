@@ -21,7 +21,14 @@ const STORE_DEFINITIONS: Record<string, StoreDefinition> = {
   quick_optimization_configs: { indexes: { uuid: { keyPath: 'uuid', unique: true } } },
   ai_generation_history: { indexes: { historyId: { keyPath: 'historyId', unique: true }, uuid: { keyPath: 'uuid', unique: true } } },
   settings: { indexes: { key: { keyPath: 'key', unique: true } } },
-  syncTombstones: { indexes: {} }
+  syncTombstones: { indexes: {} },
+  githubProjects: { indexes: { uuid: { keyPath: 'uuid', unique: true }, ownerRepo: { keyPath: 'ownerRepo', unique: true } } },
+  githubCategories: { indexes: { uuid: { keyPath: 'uuid', unique: true }, name: { keyPath: 'name', unique: true } } },
+  installedSkills: { indexes: { uuid: { keyPath: 'uuid', unique: true } } },
+  skillStoreSources: { indexes: { uuid: { keyPath: 'uuid', unique: true } } },
+  agentProjects: { indexes: { uuid: { keyPath: 'uuid', unique: true }, path: { keyPath: 'path', unique: true } } },
+  specOrigins: { indexes: { uuid: { keyPath: 'uuid', unique: true } } },
+  specLinks: { indexes: { uuid: { keyPath: 'uuid', unique: true } } }
 }
 
 const T0 = '2026-07-11T00:00:00.000Z'
@@ -165,5 +172,67 @@ describe('DatabaseServiceManager 按组部分导入', () => {
     expect(indexedDb.snapshot('prompts')).toHaveLength(0)
     expect(indexedDb.snapshot('categories')).toHaveLength(1)
     expect(indexedDb.snapshot('syncTombstones')).toHaveLength(0)
+  })
+
+  it('github 组：项目和分类被替换，未选中的提示词原样保留', async () => {
+    indexedDb.seed('prompts', [record('prompts', { uuid: 'local-prompt' })])
+    indexedDb.seed('githubProjects', [
+      { id: 1, uuid: 'old-project', ownerRepo: 'old/repo', name: 'Old' }
+    ])
+    indexedDb.seed('githubCategories', [
+      { id: 1, uuid: 'old-category', name: 'OldCat' }
+    ])
+
+    const backup = {
+      ...emptyData(),
+      githubProjects: [
+        { id: 1, uuid: 'new-project', ownerRepo: 'new/repo', name: 'New' }
+      ],
+      githubCategories: [
+        { id: 1, uuid: 'new-category', name: 'NewCat' }
+      ]
+    }
+
+    const result = await manager.replaceAllData(backup, { scope: ['github'] })
+    expect(result.success).toBe(true)
+
+    const projects = indexedDb.snapshot('githubProjects')
+    expect(projects).toHaveLength(1)
+    expect(projects[0].ownerRepo).toBe('new/repo')
+    expect(indexedDb.snapshot('githubCategories')[0].name).toBe('NewCat')
+    expect(indexedDb.snapshot('prompts')[0].uuid).toBe('local-prompt')
+  })
+
+  it('全量导入会恢复新增业务表并保留路径字段', async () => {
+    indexedDb.seed('agentProjects', [
+      { id: 1, uuid: 'old-agent', path: 'D:/old', name: 'Old' }
+    ])
+
+    const backup = {
+      ...emptyData(),
+      agentProjects: [
+        { id: 1, uuid: 'new-agent', path: 'D:/new', name: 'New' }
+      ],
+      specOrigins: [
+        { id: 1, uuid: 'origin-1', diskPath: 'D:/specs/a' }
+      ],
+      specLinks: [
+        { id: 1, uuid: 'link-1', originFileId: 1, projectId: 1 }
+      ],
+      installedSkills: [
+        { id: 1, uuid: 'skill-1', slug: 'a' }
+      ],
+      skillStoreSources: [
+        { id: 1, uuid: 'source-1', type: 'official' }
+      ]
+    }
+
+    const result = await manager.replaceAllData(backup)
+    expect(result.success).toBe(true)
+    expect(indexedDb.snapshot('agentProjects')[0].path).toBe('D:/new')
+    expect(indexedDb.snapshot('specOrigins')).toHaveLength(1)
+    expect(indexedDb.snapshot('specLinks')).toHaveLength(1)
+    expect(indexedDb.snapshot('installedSkills')).toHaveLength(1)
+    expect(indexedDb.snapshot('skillStoreSources')).toHaveLength(1)
   })
 })

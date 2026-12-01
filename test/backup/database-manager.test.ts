@@ -291,6 +291,24 @@ describe('DatabaseServiceManager', () => {
       expect(result.data!.settings).toHaveLength(1)
     })
 
+    it('导出包含新增业务表（GitHub / 技能 / Agent / 规范）', async () => {
+      const spy = vi.spyOn(manager as any, 'readBackupStore').mockImplementation(
+        async (storeName: string) => storeName === 'githubProjects'
+          ? [{ id: 1, uuid: 'project-1', ownerRepo: 'owner/repo' }]
+          : storeName === 'agentProjects'
+            ? [{ id: 1, uuid: 'agent-1', path: 'D:/projects/a' }]
+            : []
+      )
+
+      const result = await manager.exportAllData()
+      expect(result.success).toBe(true)
+      expect(result.data!.githubProjects).toHaveLength(1)
+      expect(result.data!.githubProjects[0].ownerRepo).toBe('owner/repo')
+      expect(result.data!.agentProjects).toHaveLength(1)
+      expect(result.data!.specLinks).toEqual([])
+      spy.mockRestore()
+    })
+
     it('任一子服务失败时不生成部分数据导出', async () => {
       mockAIConfigService.getAllAIConfigs.mockRejectedValue(new Error('DB error'))
 

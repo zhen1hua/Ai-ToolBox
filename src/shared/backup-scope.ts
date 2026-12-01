@@ -8,7 +8,15 @@
  * - 本文件位于 shared 层，不依赖 renderer / main，避免层级倒置。
  */
 
-export type BackupScopeGroup = 'prompts' | 'categories' | 'aiConfigs' | 'settings';
+export type BackupScopeGroup =
+  | 'prompts'
+  | 'categories'
+  | 'aiConfigs'
+  | 'settings'
+  | 'github'
+  | 'skills'
+  | 'agentProjects'
+  | 'specs';
 
 export interface BackupGroupDefinition {
   id: BackupScopeGroup;
@@ -46,6 +54,30 @@ export const BACKUP_GROUP_DEFINITIONS: readonly BackupGroupDefinition[] = [
     fields: ['settings'],
     labelKey: 'dataBackup.scope.settings',
     descriptionKey: 'dataBackup.scope.settingsDesc'
+  },
+  {
+    id: 'github',
+    fields: ['githubProjects', 'githubCategories'],
+    labelKey: 'dataBackup.scope.github',
+    descriptionKey: 'dataBackup.scope.githubDesc'
+  },
+  {
+    id: 'skills',
+    fields: ['installedSkills', 'skillStoreSources'],
+    labelKey: 'dataBackup.scope.skills',
+    descriptionKey: 'dataBackup.scope.skillsDesc'
+  },
+  {
+    id: 'agentProjects',
+    fields: ['agentProjects'],
+    labelKey: 'dataBackup.scope.agentProjects',
+    descriptionKey: 'dataBackup.scope.agentProjectsDesc'
+  },
+  {
+    id: 'specs',
+    fields: ['specOrigins', 'specLinks'],
+    labelKey: 'dataBackup.scope.specs',
+    descriptionKey: 'dataBackup.scope.specsDesc'
   }
 ];
 
