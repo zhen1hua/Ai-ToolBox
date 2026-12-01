@@ -28,6 +28,22 @@ import type {
 import type {
   CloudSyncRemoteSnapshotInfo
 } from '../cloud-sync-snapshots';
+
+/**
+ * 共享下载进度（存放于技能根目录 .wb-sync，随 Z 盘共享，多台电脑共用）
+ */
+export interface WbSyncStats {
+  /** 共享流水里已完成的技能数 */
+  done: number
+  /** 其中本机完成的 */
+  mine: number
+  /** 当前正被某台机下载的条数 */
+  claimed: number
+  /** 参与过下载的机器标识 */
+  machines: string[]
+  /** 共享状态目录绝对路径 */
+  dir: string
+}
 import type {
   CloudSyncSnapshot
 } from '../cloud-sync-engine';
@@ -244,6 +260,13 @@ export default interface ElectronApi {
     checkUpdates: () => Promise<{ success: boolean; data?: any; error?: string }>
     openDownloadPage: (url: string) => Promise<{ success: boolean; error?: string }>
     onUpdateAvailable: (callback: (updateInfo: any) => void) => () => void
+    /** 把导入失败的底层原因追加到 userData/logs/import-error.log，便于离线排查 */
+    logImportError: (payload: {
+      phase: string
+      message: string
+      stack?: string
+      file?: string
+    }) => Promise<{ ok: boolean; path?: string; error?: string }>
   }
   
   // Shell 功能
@@ -290,7 +313,7 @@ export default interface ElectronApi {
     /** 读取随包分发的旧版（PromptHub）GitHub 数据 */
     readLegacyData: () => Promise<{
       file: string
-      categories: Array<{ name?: string; sort?: number }>
+      categories: { name?: string; sort?: number }[]
       projects: unknown[]
     }>
   }
@@ -340,26 +363,53 @@ export default interface ElectronApi {
       warning?: string
     }>
     /** 批量下载（并发 2，逐条返回结果，含指纹去重跳过数） */
-    batchInstall: (skillIds: string[], rootDir?: string, concurrency?: number) => Promise<{
+    batchInstall: (
+      skillIds: string[],
+      rootDir?: string,
+      concurrency?: number,
+      rate?: 'safe' | 'balanced' | 'fast'
+    ) => Promise<{
       total: number
       ok: number
       skipped: number
-      failed: Array<{ skillId: string; error: string }>
-      done: Array<{ skillId: string; dir: string; files: number; resumedFrom: number }>
+      failed: { skillId: string; error: string }[]
+      done: { skillId: string; dir: string; files: number; resumedFrom: number }[]
     }>
-    /** 枚举商城全量清单（可选按分类），一键下载前展示数量/确认 */
-    enumerateAll: (categories?: string[]) => Promise<{
+    /** 枚举商城全量清单（可选按分类），rootDir 决定清单缓存落在哪个盘（共享盘可多机复用） */
+    enumerateAll: (categories?: string[], force?: boolean, rootDir?: string) => Promise<{
       total: number
       skills: import('./database').WbSkillItem[]
+      /** 撞到接口 10000 上限的分类（可能仍有未纳入的技能） */
+      saturated: string[]
+      /** 是否命中当日目录缓存 */
+      cached: boolean
+      elapsedMs: number
     }>
     /** 一键下载整个商店（或指定分类）到自定义目录，按官方分类分目录落盘 + 指纹去重 */
-    installAll: (rootDir: string, category?: string, concurrency?: number) => Promise<{
+    installAll: (
+      rootDir: string,
+      category?: string,
+      concurrency?: number,
+      rate?: 'safe' | 'balanced' | 'fast'
+    ) => Promise<{
       total: number
       ok: number
       skipped: number
-      failed: Array<{ skillId: string; error: string }>
-      done: Array<{ skillId: string; dir: string; files: number }>
+      failed: { skillId: string; error: string }[]
+      done: { skillId: string; dir: string; files: number }[]
+      /** 撞到接口上限、可能仍未取全的分类 */
+      saturated: string[]
+      /** 是否复用了目录缓存 */
+      cachedCatalog: boolean
+      /** 因别的电脑正在下载而跳过的条数 */
+      busy: number
+      /** 本次因触发限流自动降速的次数（>0 说明服务端在限流） */
+      throttled: number
+      /** 下载结束时的共享进度概览（Z 盘 .wb-sync） */
+      sync: WbSyncStats
     }>
+    /** 共享下载进度：已完成 / 本机完成 / 正被占用 / 参与机器 */
+    syncStats: (rootDir?: string) => Promise<WbSyncStats>
     /** 指纹索引（已下载技能数） */
     fingerprintIndex: (roots?: string[]) => Promise<{ count: number }>
     /** 清理未完成的分片缓存 */
@@ -371,8 +421,33 @@ export default interface ElectronApi {
       skillId: string
       ok: boolean
       error?: string
-      /** 该条是否因指纹去重被跳过（一键下载时用） */
+      /** 该条是否被跳过（已下载 / 别的电脑正在下载） */
       skipped?: boolean
+      /** 该条是否因别的电脑正在下载而跳过 */
+      busy?: boolean
+    }) => void) => () => void
+    /** 订阅单文件字节级下载进度（断点续传/百分比/速度），返回取消订阅函数 */
+    onDownloadProgress: (callback: (progress: {
+      skillId: string
+      /** 展示名（主进程已带清单，避免前端回退成 skill_xxx） */
+      name?: string
+      /** 已写入字节（含续传起点） */
+      received: number
+      /** 文件总字节；0 表示远端未告知 */
+      total: number
+      /** 0-100；total 未知时为 -1 */
+      percent: number
+      /** 瞬时速度（字节/秒） */
+      speed: number
+      /** 本次续传起点，>0 表示确实续传了 */
+      resumedFrom: number
+      phase: 'downloading' | 'extracting'
+    }) => void) => () => void
+    /** 订阅全量目录枚举进度（按分类分片枚举时用），返回取消订阅函数 */
+    onCatalogProgress: (callback: (progress: {
+      done: number
+      total: number
+      label: string
     }) => void) => () => void
     /** 检查 WorkBuddy 登录态 */
     authStatus: () => Promise<{
@@ -381,14 +456,47 @@ export default interface ElectronApi {
       nickname: string
       domain: string
       expiresAt: number | null
+      /** 当前使用的账号 id */
+      accountId?: string
+      /** 本机账号总数 / 可用账号数 */
+      totalAccounts?: number
+      usableAccounts?: number
+      /** 有账号被自动跳过时的提示 */
+      warning?: string
       error?: string
     }>
+    /** 本机 WorkBuddy 账号清单（含健康状态），供商城切换账号 */
+    accounts: () => Promise<{
+      accounts: {
+        id: string
+        uid: string
+        nickname: string
+        email: string
+        domain: string
+        enterpriseName: string
+        expiresAt: number | null
+        expired: boolean
+        needsRelogin: boolean
+        reason: string
+        rejected: boolean
+        healthy: boolean
+        active: boolean
+      }[]
+      error?: string
+    }>
+    /** 切换商城使用的账号（写本机偏好） */
+    setAccount: (id: string) => Promise<{ ok: boolean; total?: number; error?: string }>
     /** 默认技能安装根目录 */
     defaultRoot: () => Promise<string>
     // ── 本地已下载技能库（索引式对接 H:\workbuddy）─────────────────────────
     /** 扫描/重建本地技能索引 */
     localScan: (root?: string, force?: boolean) => Promise<{
       root: string
+      /** 统一技能根（self-heal 后的真实路径） */
+      unifiedRoot: string
+      /** 设置里配置的原始路径（可能已失效） */
+      configuredRoot: string
+      rootExists: boolean
       total: number
       builtAt: number
       elapsedMs: number
@@ -410,6 +518,7 @@ export default interface ElectronApi {
     /** 索引状态（不触发扫描） */
     localStatus: (root?: string) => Promise<{
       root: string
+      unifiedRoot: string
       rootExists: boolean
       initialized: boolean
       total: number
@@ -419,7 +528,7 @@ export default interface ElectronApi {
     localCategories: (root?: string) => Promise<{
       root: string
       initialized: boolean
-      categories: Array<{ category: string; count: number }>
+      categories: { category: string; count: number }[]
     }>
     /** 读取本地技能详情（SKILL.md + 元数据） */
     localDetail: (

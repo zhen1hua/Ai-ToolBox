@@ -209,6 +209,15 @@ async function startElectron() {
         args.push(`--remote-debugging-port=${remoteDebuggingPort}`);
     }
 
+    // Windows 上部分机器（安全软件 / 组策略 / 提权运行）会拦下 Chromium 的渲染子进程，
+    // 表现为 render-process-gone exitCode=5（ERROR_ACCESS_DENIED），窗口一片空白。
+    // 开发模式直接放行沙箱：否则首次启动必崩，而主进程又不能自己 relaunch
+    // （dev-server 会随 electron 退出而关闭 Vite，重启出的进程连不上渲染服务器）。
+    // 需要保留沙箱：设 AI_GIST_KEEP_SANDBOX=1。
+    if (process.platform === 'win32' && process.env.AI_GIST_KEEP_SANDBOX !== '1') {
+        args.push('--no-sandbox');
+    }
+
     // 关键修复：宿主终端（如 WorkBuddy）会注入 ELECTRON_RUN_AS_NODE=1，
     // 导致 electron.exe 以纯 Node 模式运行，主进程里 app 为 undefined 而崩溃。
     // 显式清除该变量，确保 electron 以应用模式启动。

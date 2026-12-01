@@ -253,7 +253,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('update-available', listener);
       // 返回移除监听器的函数
       return () => ipcRenderer.removeListener('update-available', listener);
-    }
+    },
+    logImportError: (payload: { phase: string; message: string; stack?: string; file?: string }) =>
+      ipcRenderer.invoke('app:log-import-error', payload),
   },
   // 技能商店 & GitHub & Agent 项目
   skillStore: {
@@ -291,14 +293,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('workbuddy:adaptInstall', {
         skillId, agentId, rootDir, categoryDir, version, categories, ai,
       }),
-    batchInstall: (skillIds: string[], rootDir?: string, concurrency?: number) =>
-      ipcRenderer.invoke('workbuddy:batchInstall', { skillIds, rootDir, concurrency }),
-    /** 枚举商城全量清单（可选按分类），一键下载前展示数量/确认 */
-    enumerateAll: (categories?: string[]) =>
-      ipcRenderer.invoke('workbuddy:enumerateAll', { categories }),
+    batchInstall: (skillIds: string[], rootDir?: string, concurrency?: number, rate?: string) =>
+      ipcRenderer.invoke('workbuddy:batchInstall', { skillIds, rootDir, concurrency, rate }),
+    /** 枚举商城全量清单（可选按分类），rootDir 用于把清单缓存放到共享盘 */
+    enumerateAll: (categories?: string[], force?: boolean, rootDir?: string) =>
+      ipcRenderer.invoke('workbuddy:enumerateAll', { categories, force, rootDir }),
     /** 一键下载整个商店（或指定分类）到自定义目录，按官方分类分目录落盘 + 指纹去重 */
-    installAll: (rootDir: string, category?: string, concurrency?: number) =>
-      ipcRenderer.invoke('workbuddy:installAll', { rootDir, category, concurrency }),
+    installAll: (rootDir: string, category?: string, concurrency?: number, rate?: string) =>
+      ipcRenderer.invoke('workbuddy:installAll', { rootDir, category, concurrency, rate }),
+    /** 共享下载进度（Z 盘 .wb-sync）：已完成/本机完成/被占用 */
+    syncStats: (rootDir?: string) => ipcRenderer.invoke('workbuddy:syncStats', { rootDir }),
     /** 指纹索引（已下载技能数） */
     fingerprintIndex: (roots?: string[]) =>
       ipcRenderer.invoke('workbuddy:fingerprintIndex', { roots }),
@@ -310,6 +314,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       skillId: string;
       ok: boolean;
       error?: string;
+      skipped?: boolean;
+      busy?: boolean;
     }) => void) => {
       const listener = (_e: unknown, progress: {
         completed: number;
@@ -317,11 +323,52 @@ contextBridge.exposeInMainWorld('electronAPI', {
         skillId: string;
         ok: boolean;
         error?: string;
+        skipped?: boolean;
+        busy?: boolean;
       }) => callback(progress);
       ipcRenderer.on('workbuddy:batchProgress', listener);
       return () => ipcRenderer.removeListener('workbuddy:batchProgress', listener);
     },
+    /** 订阅单文件字节级下载进度（断点续传/百分比/速度），返回取消订阅函数 */
+    onDownloadProgress: (callback: (progress: {
+      skillId: string;
+      name?: string;
+      received: number;
+      total: number;
+      percent: number;
+      speed: number;
+      resumedFrom: number;
+      phase: 'downloading' | 'extracting';
+    }) => void) => {
+      const listener = (_e: unknown, progress: {
+        skillId: string;
+        name?: string;
+        received: number;
+        total: number;
+        percent: number;
+        speed: number;
+        resumedFrom: number;
+        phase: 'downloading' | 'extracting';
+      }) => callback(progress);
+      ipcRenderer.on('workbuddy:downloadProgress', listener);
+      return () => ipcRenderer.removeListener('workbuddy:downloadProgress', listener);
+    },
+    /** 订阅全量目录枚举进度（分片枚举 15 个分类时用），返回取消订阅函数 */
+    onCatalogProgress: (callback: (progress: {
+      done: number;
+      total: number;
+      label: string;
+    }) => void) => {
+      const listener = (_e: unknown, progress: { done: number; total: number; label: string }) =>
+        callback(progress);
+      ipcRenderer.on('workbuddy:catalogProgress', listener);
+      return () => ipcRenderer.removeListener('workbuddy:catalogProgress', listener);
+    },
     authStatus: () => ipcRenderer.invoke('workbuddy:authStatus'),
+    /** 本机 WorkBuddy 账号清单（含健康状态），供商城切换账号 */
+    accounts: () => ipcRenderer.invoke('workbuddy:accounts'),
+    /** 切换商城使用的账号 */
+    setAccount: (id: string) => ipcRenderer.invoke('workbuddy:setAccount', { id }),
     defaultRoot: () => ipcRenderer.invoke('workbuddy:defaultRoot'),
     // 本地已下载技能库（索引式对接 H:\workbuddy）
     localScan: (root?: string, force?: boolean) =>

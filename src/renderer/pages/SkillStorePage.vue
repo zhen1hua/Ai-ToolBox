@@ -5,10 +5,10 @@ import { ref, onMounted, computed, type Component } from 'vue'
 import {
   NButton, NInput, NTag, NEmpty, NSpin, useMessage,
   NTabs, NTabPane, NAlert, NPagination, NPopconfirm,
-  NModal, NCard, NScrollbar, NCheckbox, NSelect, NSpace, NProgress,
+  NModal, NCard, NScrollbar, NCheckbox, NSelect, NSpace, NProgress, NPopselect,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
-import { Search, Download, Trash, Refresh, AlertTriangle, Check, Folder, Eye, Book, BuildingStore, Plug, Puzzle, Code, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Plus, GitBranch, Pencil } from '@vicons/tabler'
+import { Search, Download, Trash, Refresh, AlertTriangle, Check, Folder, Eye, Book, BuildingStore, Plug, Puzzle, Code, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Plus, GitBranch, Pencil, User, Gauge } from '@vicons/tabler'
 import { useSkillStore } from '~/composables/useSkillStore'
 import { api } from '~/lib/api'
 import { streamGeneration } from '~/lib/utils/ai-request'
@@ -20,6 +20,7 @@ import {
   wbCategoryToSkillCategory,
 } from '@shared/wb-categories'
 import { AGENT_TARGETS, getAgentTarget, type AgentTargetDef } from '@shared/agent-targets'
+import SkillDownloadMonitor from '~/components/skills/SkillDownloadMonitor.vue'
 
 const message = useMessage()
 const {
@@ -252,6 +253,108 @@ const wbLoading = ref(false)
 const wbKeyword = ref('')
 const wbAuthed = ref<boolean | null>(null)
 const wbAuthMessage = ref('')
+/** 有账号被自动跳过时的提示（例如登录态失效的那个） */
+const wbAuthWarning = ref('')
+
+/**
+ * 商城账号：复用本机 wb-switch（~/.wb-switch/accounts.json）里的登录态。
+ * 主进程会跳过 needs_relogin / 已过期的账号，这里把结果列出来，可直接在本页切换。
+ */
+interface WbAccountRow {
+  id: string
+  nickname: string
+  email: string
+  domain: string
+  enterpriseName: string
+  expiresAt: number | null
+  expired: boolean
+  needsRelogin: boolean
+  reason: string
+  rejected: boolean
+  healthy: boolean
+  active: boolean
+}
+const wbAccounts = ref<WbAccountRow[]>([])
+const wbActiveAccount = ref<WbAccountRow | null>(null)
+const switchingAccount = ref(false)
+
+const wbAccountLabel = (a: WbAccountRow): string => {
+  if (a.healthy) return a.enterpriseName ? `${a.nickname} · ${a.enterpriseName}` : a.nickname
+  if (a.needsRelogin) return `${a.nickname}（登录已失效，需重登）`
+  if (a.expired) return `${a.nickname}（已过期）`
+  if (a.rejected) return `${a.nickname}（本次被服务端拒绝）`
+  return a.nickname
+}
+const wbAccountOptions = computed(() =>
+  wbAccounts.value.map((a) => ({ label: wbAccountLabel(a), value: a.id, disabled: !a.healthy }))
+)
+
+/** 读取本机账号清单 */
+async function loadWbAccounts() {
+  try {
+    const r = await window.electronAPI?.workbuddy?.accounts?.()
+    wbAccounts.value = (r?.accounts ?? []) as WbAccountRow[]
+    wbActiveAccount.value =
+      wbAccounts.value.find((a) => a.active && a.healthy) ??
+      wbAccounts.value.find((a) => a.healthy) ??
+      null
+  } catch {
+    /* 读不到账号清单时不影响商城主体功能 */
+  }
+}
+
+/** 切换账号：写入本机偏好后立刻用新账号拉一次列表验证 */
+async function switchWbAccount(id: string) {
+  const api = window.electronAPI?.workbuddy
+  if (!api?.setAccount || !id || id === wbActiveAccount.value?.id) return
+  switchingAccount.value = true
+  try {
+    const r = await api.setAccount(id)
+    if (!r?.ok) {
+      message.error(r?.error || '切换账号失败')
+      return
+    }
+    await loadWbAccounts()
+    wbAuthed.value = true
+    wbAuthMessage.value = ''
+    wbAuthWarning.value = ''
+    await loadWbPage(1)
+    message.success(`已切换到 ${wbActiveAccount.value?.nickname || '新账号'}`)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '切换账号失败')
+  } finally {
+    switchingAccount.value = false
+  }
+}
+
+/** 下载速率档位：越低越不容易触发服务端风控 */
+type RatePreset = 'safe' | 'balanced' | 'fast'
+const RATE_OPTIONS: Array<{ label: string; value: RatePreset }> = [
+  { label: '保守（约 2.5 次/秒）', value: 'safe' },
+  { label: '均衡（约 5 次/秒）', value: 'balanced' },
+  { label: '极速（约 10 次/秒）', value: 'fast' },
+]
+const RATE_STORAGE_KEY = 'aiGist.skillDownloadRate'
+function readRatePreset(): RatePreset {
+  try {
+    const saved = localStorage.getItem(RATE_STORAGE_KEY)
+    if (saved === 'safe' || saved === 'balanced' || saved === 'fast') return saved
+  } catch {
+    /* 隐私模式读不到 localStorage 时用默认档 */
+  }
+  return 'balanced'
+}
+const ratePreset = ref<RatePreset>(readRatePreset())
+function setRatePreset(v: RatePreset) {
+  ratePreset.value = v
+  try {
+    localStorage.setItem(RATE_STORAGE_KEY, v)
+  } catch {
+    /* 存不了也不影响本次使用 */
+  }
+}
+/** 本次下载被限流的次数（主进程统计） */
+const throttleHits = ref(0)
 const installingId = ref<string | null>(null)
 /**
  * 商店「已安装」判定集合：直接由 useSkillStore 的已安装列表派生（安装时 slug = skill_id）。
@@ -290,6 +393,15 @@ const wbDisplayTotal = computed(() => {
   const sum = Object.values(wbCategoryCounts.value).reduce((a, b) => a + (Number(b) || 0), 0)
   return sum > 0 ? sum : wbTotal.value
 })
+/**
+ * 展示的总数是否只是下限：
+ * 接口对单次查询封顶 1 万条，任何分类计数顶到 10000 就说明该分类被截断，
+ * 此时「各分类之和」以及服务端 total_count 都只是下限。
+ */
+const wbTotalIsLowerBound = computed(() => {
+  if (wbCategory.value) return wbTotal.value >= 10000
+  return Object.values(wbCategoryCounts.value).some((n) => Number(n) >= 10000)
+})
 /** 选项带数量：有计数时才在 label 后显示 (n) */
 const wbCategoryOptions = computed(() =>
   WB_CATEGORIES.map((c) => {
@@ -320,6 +432,54 @@ const batchSummary = ref('')
 /** 批量下载进度：主进程逐条推送 */
 const batchProgress = ref<{ completed: number; total: number; current: string; failed: number } | null>(null)
 
+// ─── 下载明细（字节级进度 / 速度 / 断点续传）─────────────────────────────────
+interface DownloadTick {
+  skillId: string
+  name?: string
+  received: number
+  total: number
+  percent: number
+  speed: number
+  resumedFrom: number
+  phase: 'downloading' | 'extracting'
+}
+
+/** 当前活跃下载：skillId -> 进度（并发 2，最多 4 条同时存在） */
+const downloadTicks = ref(new Map<string, DownloadTick>())
+/** 目录枚举进度（全店按 15 个分类分片枚举时才有） */
+const catalogProgress = ref<{ done: number; total: number; label: string } | null>(null)
+
+/** 活跃下载列表（按速度降序，便于用户看到正在跑的任务） */
+const activeDownloads = computed(() => {
+  const list = [...downloadTicks.value.values()]
+  return list.sort((a, b) => {
+    if (a.phase !== b.phase) return a.phase === 'extracting' ? 1 : -1
+    return b.speed - a.speed
+  })
+})
+
+/** 合计速度 */
+const totalSpeed = computed(() =>
+  activeDownloads.value.reduce((sum, t) => sum + (t.phase === 'downloading' ? t.speed : 0), 0)
+)
+
+/**
+ * 真实总进度：已完成条数 + 正在下载的若干条的部分进度。
+ * 只看 completed/total 时，最后几条大包会让进度条长时间不动。
+ */
+function overallPercent(
+  completed: number,
+  total: number,
+  ticks: DownloadTick[]
+): number {
+  if (total <= 0) return 0
+  const partial = ticks.reduce((sum, t) => {
+    const p = t.percent > 0 ? t.percent / 100 : 0
+    return sum + Math.min(1, p)
+  }, 0)
+  return Math.min(100, Math.round(((completed + partial) / total) * 100))
+}
+
 function toggleSkillSelect(id: string, checked: boolean) {
   const next = new Set(selectedSkillIds.value)
   if (checked) next.add(id)
@@ -349,9 +509,12 @@ async function checkWbAuth() {
     const status = await window.electronAPI?.workbuddy?.authStatus()
     wbAuthed.value = Boolean(status?.ok)
     wbAuthMessage.value = status?.ok ? '' : status?.error || 'WorkBuddy 登录态不可用'
+    wbAuthWarning.value = status?.ok ? status?.warning || '' : ''
+    void loadWbAccounts()
   } catch (e) {
     wbAuthed.value = false
     wbAuthMessage.value = e instanceof Error ? e.message : String(e)
+    wbAuthWarning.value = ''
   }
 }
 
@@ -494,11 +657,13 @@ async function handleBatchInstall() {
   batchInstalling.value = true
   batchSummary.value = ''
   batchProgress.value = { completed: 0, total: ids.length, current: '', failed: 0 }
+  downloadTicks.value.clear()
   // 主进程每完成一条推一次，这里只累加，不参与下载流程
   let failedCount = 0
   const off = api.onBatchProgress?.((p) => {
     const name = wbSkillName(p.skillId)
     if (!p.ok) failedCount += 1
+    downloadTicks.value.delete(p.skillId)
     batchProgress.value = {
       completed: p.completed,
       total: p.total,
@@ -506,8 +671,22 @@ async function handleBatchInstall() {
       failed: failedCount,
     }
   })
+  // 单文件字节进度：百分比 + 速度 + 是否续传
+  const offDl = api.onDownloadProgress?.((p) => {
+    downloadTicks.value.set(p.skillId, {
+      skillId: p.skillId,
+      name: p.name,
+      received: p.received,
+      total: p.total,
+      percent: p.percent,
+      speed: p.speed,
+      resumedFrom: p.resumedFrom,
+      phase: p.phase,
+    })
+  })
   try {
-    const res = await api.batchInstall(ids, undefined, 2)
+    throttleHits.value = 0
+    const res = await api.batchInstall(ids, undefined, 2, ratePreset.value)
     // 为成功的技能写入 AI Gist 技能表（含真实分类与正文）
     const byId = new Map(visibleWbSkills.value.map((s) => [s.skill_id, s]))
     for (const item of res.done) {
@@ -526,8 +705,10 @@ async function handleBatchInstall() {
     message.error(e instanceof Error ? e.message : '批量下载失败')
   } finally {
     off?.()
+    offDl?.()
     batchInstalling.value = false
     batchProgress.value = null
+    downloadTicks.value.clear()
   }
 }
 
@@ -581,11 +762,43 @@ const installAllProgress = ref<{
   current: string
   failed: number
   skipped: number
+  /** 因别的电脑正在下载而跳过 */
+  busy: number
 } | null>(null)
+
+/** Z 盘共享进度（.wb-sync 流水）：已完成 / 本机完成 / 参与机器 */
+const syncStats = ref<{
+  done: number
+  mine: number
+  claimed: number
+  machines: string[]
+  dir: string
+} | null>(null)
+
+/** 下载阶段开始时间（枚举阶段不计入），用于估算剩余时间 */
+const downloadStartedAt = ref(0)
+
+/** 剩余时间估算：按「已完成条数 / 已用时长」推算 */
+const etaText = computed(() => {
+  const p = installAllProgress.value
+  if (!p || !downloadStartedAt.value || p.completed <= 0 || p.total <= 0) return ''
+  const elapsedSec = (Date.now() - downloadStartedAt.value) / 1000
+  if (elapsedSec < 5) return ''
+  const remaining = Math.max(0, p.total - p.completed)
+  const perItem = elapsedSec / p.completed
+  const sec = Math.round(remaining * perItem)
+  if (sec <= 0) return ''
+  if (sec < 60) return `剩余约 ${sec} 秒`
+  if (sec < 3600) return `剩余约 ${Math.round(sec / 60)} 分钟`
+  const h = Math.floor(sec / 3600)
+  const m = Math.round((sec % 3600) / 60)
+  return `剩余约 ${h} 小时${m > 0 ? ` ${m} 分` : ''}`
+})
 
 /**
  * 一键下载整个商店（或当前分类）到配置目录。
- * 主进程枚举全量 -> 指纹去重 -> 按官方分类分目录落盘，逐条推送进度。
+ * 主进程按 15 个官方分类分片枚举（突破单次 10000 上限）-> 指纹去重 -> 按分类分目录落盘，
+ * 枚举与下载都逐条推送进度。
  * 目录未配置时禁用（提示去配置）。
  */
 async function handleInstallAll(category?: string) {
@@ -599,52 +812,81 @@ async function handleInstallAll(category?: string) {
     message.warning('请先在 设置 → 数据备份 → 技能根目录 配置目录')
     return
   }
-  // 全量前先确认规模（枚举清单较慢，仅在全量时做一次）
-  let totalHint = ''
-  if (!category) {
-    try {
-      message.loading('正在统计商店技能总数...', { duration: 0 })
-      const enumRes = await api.enumerateAll()
-      if (enumRes.total > 0) totalHint = `约 ${enumRes.total} 个技能`
-    } catch {
-      /* 枚举失败不阻断，仅少提示 */
-    }
-  }
+  // 规模提示不再额外枚举一遍：首次枚举在下载流程里带进度展示，之后复用当日缓存
   const scope = category ? `「${wbCategoryLabel(category)}」分类` : '整个商店'
   const confirmed = window.confirm(
-    `将一键下载${scope}${totalHint ? '（' + totalHint + '）' : ''}到：\n${root}\n\n` +
-      `· 按官方分类分目录存放\n· 已下载过的（任意目录，同版本）自动跳过\n\n确认开始？`
+    `将一键下载${scope}到：\n${root}\n\n` +
+      `· 按 15 个官方分类分片 + 换序枚举，突破接口单次 1 万条上限\n` +
+      `· 首次枚举约 10 分钟，之后当天复用同一份清单（多台电脑共用）\n` +
+      `· 断点续传分片、下载进度、占用声明全部存在该目录的 .wb-sync / .downloads 下\n` +
+      `· 多台电脑可同时下：已完成的跳过、正在被别的电脑下载的自动让开\n` +
+      `· 中断后关掉再点，会从没下完的继续\n\n确认开始？`
   )
   if (!confirmed) return
 
   installingAll.value = true
   installAllNote.value = ''
-  installAllProgress.value = { completed: 0, total: 0, current: '', failed: 0, skipped: 0 }
+  installAllProgress.value = { completed: 0, total: 0, current: '', failed: 0, skipped: 0, busy: 0 }
+  catalogProgress.value = null
+  downloadTicks.value.clear()
+  downloadStartedAt.value = 0
+  syncStats.value = null
   let failedCount = 0
   let skippedCount = 0
+  let busyCount = 0
   const off = api.onBatchProgress?.((p) => {
     const name = wbSkillName(p.skillId)
-    if (p.skipped) skippedCount += 1
+    if (p.busy) busyCount += 1
+    else if (p.skipped) skippedCount += 1
     else if (!p.ok) failedCount += 1
+    downloadTicks.value.delete(p.skillId)
+    // 第一条完成时开始计时，用于估算剩余时间（枚举阶段不计入）
+    if (!downloadStartedAt.value && p.total > 0) downloadStartedAt.value = Date.now()
     installAllProgress.value = {
       completed: p.completed,
       total: p.total,
       current: name,
       failed: failedCount,
       skipped: skippedCount,
+      busy: busyCount,
     }
   })
+  const offDl = api.onDownloadProgress?.((p) => {
+    downloadTicks.value.set(p.skillId, {
+      skillId: p.skillId,
+      name: p.name,
+      received: p.received,
+      total: p.total,
+      percent: p.percent,
+      speed: p.speed,
+      resumedFrom: p.resumedFrom,
+      phase: p.phase,
+    })
+  })
+  const offCatalog = api.onCatalogProgress?.((p) => {
+    catalogProgress.value = p
+  })
   try {
-    const res = await api.installAll(root, category, 2)
+    const res = await api.installAll(root, category, 4, ratePreset.value)
+    syncStats.value = res.sync ?? null
+    throttleHits.value = res.throttled ?? 0
+    const saturatedNote = res.saturated?.length
+      ? `；${res.saturated.length} 个分类已超接口上限（单分类单次最多 1 万条），可换天再跑补齐`
+      : ''
+    const busyNote = res.busy ? `，${res.busy} 个正被其它电脑下载已跳过` : ''
+    // 服务端限流过就提示一次：说明速率档位可以再降一档
+    const throttleNote = res.throttled
+      ? `；期间被限流 ${res.throttled} 次已自动降速，可把速率调成「保守」`
+      : ''
     installAllNote.value =
-      `一键下载完成：新增 ${res.ok}，跳过已下载 ${res.skipped}` +
-      `${res.failed.length ? `，失败 ${res.failed.length}` : ''}`
+      `一键下载完成：本次清单 ${res.total} 个，新增 ${res.ok}，跳过已下载 ${res.skipped}` +
+      `${busyNote}${res.failed.length ? `，失败 ${res.failed.length}` : ''}${saturatedNote}${throttleNote}`
     if (res.ok > 0) {
-      message.success(installAllNote.value)
+      message.success(`新增 ${res.ok} 个${busyNote}`)
       // 重建本地索引以纳入新下载（若下载目录就是本地库则同步刷新）
       void scanLocalLibrary(false).catch(() => undefined)
     } else if (res.skipped > 0) {
-      message.info(`全部已下载，跳过 ${res.skipped} 个`)
+      message.info(`清单 ${res.total} 个已全部下载，跳过 ${res.skipped} 个`)
     }
     if (res.failed.length) {
       message.warning(`部分失败：${res.failed.slice(0, 2).map((f) => f.error).join('；')}`)
@@ -653,8 +895,12 @@ async function handleInstallAll(category?: string) {
     message.error(e instanceof Error ? e.message : '一键下载失败')
   } finally {
     off?.()
+    offDl?.()
+    offCatalog?.()
     installingAll.value = false
     installAllProgress.value = null
+    catalogProgress.value = null
+    downloadTicks.value.clear()
   }
 }
 
@@ -890,8 +1136,21 @@ function isLocalImported(entry: WbLocalSkillEntry): boolean {
   return installedSkills.value.some((s) => s.slug === slug)
 }
 
+/** 读取 Z 盘共享进度（.wb-sync 流水），打开页面就能看到别的电脑下了多少 */
+async function loadSyncStats() {
+  const root = skillsRoot.value.trim()
+  if (!root) return
+  try {
+    const r = await window.electronAPI?.workbuddy?.syncStats?.(root)
+    if (r) syncStats.value = r
+  } catch {
+    /* 共享盘不可读时静默降级 */
+  }
+}
+
 onMounted(async () => {
   await Promise.all([loadInstalledSkills(), checkWbAuth(), loadDownloadRoot()])
+  void loadSyncStats()
   if (wbAuthed.value) {
     await loadWbPage(1)
     // 分类数量走当日缓存，与列表并行加载，不阻塞首屏
@@ -966,7 +1225,29 @@ onMounted(async () => {
           style="margin-bottom: 12px"
         >
           <template #icon><NIcon :component="AlertTriangle" /></template>
-          {{ wbAuthMessage }}（商城复用本机 WorkBuddy 登录态，请先登录 WorkBuddy）
+          <div class="wb-auth-alert">
+            <span>{{ wbAuthMessage }}</span>
+            <div v-if="wbAccounts.length" class="wb-auth-alert__actions">
+              <span class="wb-auth-alert__hint">换个账号试试：</span>
+              <NSelect
+                :value="wbActiveAccount?.id ?? null"
+                :options="wbAccountOptions"
+                :loading="switchingAccount"
+                size="small"
+                style="width: 240px"
+                @update:value="switchWbAccount"
+              />
+            </div>
+          </div>
+        </NAlert>
+        <NAlert
+          v-else-if="wbAuthWarning"
+          type="info"
+          :bordered="false"
+          style="margin-bottom: 12px"
+        >
+          <template #icon><NIcon :component="User" /></template>
+          {{ wbAuthWarning }}，已自动改用可用账号。若想固定账号，可在右侧「账号」里选择。
         </NAlert>
 
         <div class="skillstore-page__toolbar">
@@ -1028,32 +1309,106 @@ onMounted(async () => {
           >
             下载「{{ wbCategoryLabel(wbCategory) }}」分类
           </NButton>
-          <span class="skillstore-page__stats">
-            共 {{ wbDisplayTotal }} 个技能 · 第 {{ wbPage }}/{{ pageCount }} 页
+          <NPopselect
+            v-if="wbAccounts.length > 0"
+            :value="wbActiveAccount?.id ?? null"
+            :options="wbAccountOptions"
+            :disabled="switchingAccount || installingAll"
+            size="small"
+            style="width: 176px"
+            @update:value="switchWbAccount"
+          >
+            <NButton size="small" quaternary :loading="switchingAccount" title="商城使用的 WorkBuddy 账号">
+              <template #icon><NIcon :component="User" /></template>
+              {{ wbActiveAccount?.nickname || '选择账号' }}
+            </NButton>
+          </NPopselect>
+          <span
+            class="skillstore-page__rate"
+            title="下载速率：越低越不容易被服务端限流（命中 429 会自动降速重试）"
+          >
+            <NIcon :component="Gauge" />
+            <NSelect
+              :value="ratePreset"
+              :options="RATE_OPTIONS"
+              size="small"
+              style="width: 156px"
+              :disabled="installingAll || batchInstalling"
+              @update:value="setRatePreset"
+            />
+          </span>
+          <span
+            class="skillstore-page__stats"
+            :title="wbTotalIsLowerBound
+              ? '商城接口单次查询最多返回 1 万条，超出部分计数被封顶，这里只能给出下限。一键下载会按分类 + 换序尽量多取。'
+              : ''"
+          >
+            <template v-if="wbTotalIsLowerBound">至少</template> {{ wbDisplayTotal.toLocaleString() }} 个技能 · 第 {{ wbPage }}/{{ pageCount }} 页
+            <template v-if="!installingAll && syncStats && syncStats.done > 0">
+              <span class="skillstore-page__sync">
+                · Z 盘已下载 {{ syncStats.done.toLocaleString() }} 个
+                <template v-if="syncStats.claimed">，{{ syncStats.claimed }} 个正在被其它电脑下载</template>
+              </span>
+            </template>
           </span>
         </div>
 
         <!-- 一键下载进度（工具栏触发后在此显示） -->
-        <div v-if="installingAll && installAllProgress" class="skillstore-page__progress">
-          <div class="skillstore-page__progress-head">
-            <span>
-              正在下载 {{ installAllProgress.completed }}/{{ installAllProgress.total }}
-              <template v-if="installAllProgress.skipped">（跳过已下载 {{ installAllProgress.skipped }}）</template>
-              <template v-if="installAllProgress.failed">（失败 {{ installAllProgress.failed }}）</template>
-            </span>
-            <span class="skillstore-page__progress-current">{{ installAllProgress.current }}</span>
-          </div>
-          <NProgress
-            type="line"
-            :percentage="Math.round((installAllProgress.completed / Math.max(1, installAllProgress.total)) * 100)"
-            :height="6"
-            :show-indicator="false"
-            processing
-          />
+        <div v-if="installingAll" class="skillstore-page__progress">
+          <!-- 阶段一：按分类分片枚举目录（首次 1–3 分钟，当日缓存） -->
+          <template v-if="catalogProgress && (!installAllProgress || installAllProgress.total === 0)">
+            <div class="skillstore-page__progress-head">
+              <span>正在枚举商店目录 {{ catalogProgress.done }}/{{ catalogProgress.total }}</span>
+              <span class="skillstore-page__progress-current">{{ catalogProgress.label }}</span>
+            </div>
+            <NProgress
+              type="line"
+              :percentage="Math.round((catalogProgress.done / Math.max(1, catalogProgress.total)) * 100)"
+              :height="6"
+              :show-indicator="false"
+              processing
+            />
+            <div class="skillstore-page__progress-hint">
+              按 15 个官方分类分片 + 三种排序换序枚举，突破接口单次 1 万条上限；清单存在 Z 盘，其它电脑可直接复用
+            </div>
+          </template>
+          <!-- 阶段二：下载（技能条数 + 单包字节进度） -->
+          <template v-else-if="installAllProgress">
+            <div class="skillstore-page__progress-head">
+              <span>
+                正在下载 {{ installAllProgress.completed }}/{{ installAllProgress.total }}
+                <template v-if="installAllProgress.skipped">（跳过已下载 {{ installAllProgress.skipped }}）</template>
+                <template v-if="installAllProgress.busy">（其它电脑在下 {{ installAllProgress.busy }}）</template>
+                <template v-if="installAllProgress.failed">（失败 {{ installAllProgress.failed }}）</template>
+                <template v-if="etaText"> · {{ etaText }}</template>
+              </span>
+              <span class="skillstore-page__progress-current">{{ installAllProgress.current }}</span>
+            </div>
+            <NProgress
+              type="line"
+              :percentage="overallPercent(installAllProgress.completed, installAllProgress.total, activeDownloads)"
+              :height="6"
+              :show-indicator="false"
+              processing
+            />
+            <SkillDownloadMonitor
+              :ticks="activeDownloads"
+              :speed="totalSpeed"
+              :name-of="wbSkillName"
+            />
+          </template>
         </div>
-        <div v-else-if="installAllNote" class="installall__note">{{ installAllNote }}</div>
+        <div v-else-if="installAllNote" class="installall__note">
+          {{ installAllNote }}
+          <div v-if="syncStats" class="installall__sync">
+            Z 盘共享进度：已完成 {{ syncStats.done.toLocaleString() }} 个（本机 {{ syncStats.mine.toLocaleString() }} 个）
+            <template v-if="syncStats.claimed"> · 其它电脑正在下 {{ syncStats.claimed }} 个</template>
+            <template v-if="syncStats.machines.length > 1"> · 共 {{ syncStats.machines.length }} 台电脑参与</template>
+            <span class="installall__sync-dir">{{ syncStats.dir }}</span>
+          </div>
+        </div>
 
-        <!-- 批量下载进度：主进程每完成一条推一次，这里画真实进度 -->
+        <!-- 批量下载进度：技能条数 + 单包字节进度 -->
         <div v-if="batchInstalling && batchProgress" class="skillstore-page__progress">
           <div class="skillstore-page__progress-head">
             <span>
@@ -1064,10 +1419,15 @@ onMounted(async () => {
           </div>
           <NProgress
             type="line"
-            :percentage="Math.round((batchProgress.completed / Math.max(1, batchProgress.total)) * 100)"
+            :percentage="overallPercent(batchProgress.completed, batchProgress.total, activeDownloads)"
             :height="6"
             :show-indicator="false"
             processing
+          />
+          <SkillDownloadMonitor
+            :ticks="activeDownloads"
+            :speed="totalSpeed"
+            :name-of="wbSkillName"
           />
         </div>
 
@@ -1521,6 +1881,11 @@ onMounted(async () => {
     color: var(--n-text-color-3);
   }
 
+  &__sync {
+    color: var(--n-text-color-3);
+    opacity: 0.9;
+  }
+
   &__empty {
     display: flex;
     justify-content: center;
@@ -1580,6 +1945,12 @@ onMounted(async () => {
     text-align: right;
   }
 
+  &__progress-hint {
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--n-text-color-3);
+  }
+
   &__installall {
     display: flex;
     flex-direction: column;
@@ -1622,6 +1993,48 @@ onMounted(async () => {
 .installall__note {
   font-size: 12px;
   color: var(--n-text-color-2);
+}
+
+.installall__sync {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--n-text-color-3);
+}
+
+.installall__sync-dir {
+  display: block;
+  margin-top: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  opacity: 0.75;
+  word-break: break-all;
+}
+
+/* 下载速率选择（图标 + 下拉） */
+.skillstore-page__rate {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--n-text-color-3);
+}
+
+/* 登录态失效：给一个就地换账号的入口 */
+.wb-auth-alert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+
+.wb-auth-alert__actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.wb-auth-alert__hint {
+  font-size: 12px;
+  opacity: 0.8;
 }
 
 .installall__actions .n-button {

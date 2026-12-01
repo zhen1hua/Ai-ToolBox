@@ -1,5 +1,7 @@
 import os from 'os';
-import { ipcMain } from 'electron';
+import path from 'path';
+import fsp from 'fs/promises';
+import { app, ipcMain } from 'electron';
 import { shell } from 'electron';
 import { preferencesManager } from './preferences-manager';
 import { setUiLocale } from './main-locale';
@@ -221,6 +223,32 @@ class IpcHandlers {
     ipcMain.handle('app:get-version', () => {
       return updateManager.getCurrentVersion();
     });
+
+    // 导入备份失败时把底层原因落盘：界面只告诉用户「没导入」，具体哪张表/哪个字段
+    // 写不进去得能事后查，否则只能靠猜（跨机导入尤其难复现）。
+    ipcMain.handle(
+      'app:log-import-error',
+      async (_e, payload?: { phase?: string; message?: string; stack?: string; file?: string }) => {
+        try {
+          const dir = path.join(app.getPath('userData'), 'logs');
+          await fsp.mkdir(dir, { recursive: true });
+          const file = path.join(dir, 'import-error.log');
+          const record = {
+            at: new Date().toISOString(),
+            version: updateManager.getCurrentVersion(),
+            machine: os.hostname(),
+            phase: payload?.phase,
+            message: payload?.message,
+            stack: payload?.stack ? String(payload.stack).split('\n').slice(0, 8).join('\n') : undefined,
+            file: payload?.file
+          };
+          await fsp.appendFile(file, `${JSON.stringify(record)}\n`, 'utf8');
+          return { ok: true, path: file };
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      }
+    );
 
     // 云同步记在 manifest 里的设备名：用主机名，用户在多台设备之间认得出是哪一台 (#489)
     ipcMain.handle('app:get-device-name', () => {

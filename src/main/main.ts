@@ -1,4 +1,6 @@
 import { app, BrowserWindow, session, Menu, powerMonitor } from 'electron';
+import fs from 'fs';
+import path from 'path';
 import {
   windowManager,
   trayManager,
@@ -21,6 +23,41 @@ import { CloudBackupManager } from './cloud/cloud-backup-manager';
 let isQuitting = false; // 标记应用是否正在退出
 let cloudBackupManager: CloudBackupManager;
 let resourcesCleaned = false;
+
+/**
+ * Windows 上 GPU 进程可能因显卡驱动 / 安全软件 / 远程桌面虚拟显卡拦截而无法初始化
+ * （日志表现为 `GPU process exited unexpectedly: exit_code=5` 连续多次，随后
+ * `FATAL:gpu_data_manager_impl_private.cc(436)] GPU process isn't usable. Goodbye.`）。
+ * 这是 Chromium 主动自杀，进程直接退出、窗口不出现，用户看到的就是"双击没反应"。
+ *
+ * 关掉 GPU 进程沙箱可让 GPU 进程正常拉起（实测 --disable-gpu / swiftshader 都无效，
+ * 只有放行沙箱有效）。本应用只渲染本地页面、不加载外部网页，关闭这项沙箱的风险可控。
+ * 如需恢复默认安全策略，设置环境变量 AI_GIST_KEEP_GPU_SANDBOX=1。
+ */
+if (process.platform === 'win32' && process.env.AI_GIST_KEEP_GPU_SANDBOX !== '1') {
+  app.commandLine.appendSwitch('disable-gpu-sandbox');
+}
+
+/**
+ * 渲染进程沙箱降级（自愈）。
+ *
+ * 部分机器上 Chromium 的渲染子进程会被系统层拦下（`render-process-gone reason=crashed
+ * exitCode=5`，ERROR_ACCESS_DENIED，常见于安全软件 / 组策略 / 提权运行），
+ * 表现是窗口拉起来一片空白、页面根本没加载。
+ *
+ * 策略：默认不动沙箱；只有「上一次启动时渲染进程确实崩过」才写入标记文件，
+ * 之后启动自动加 --no-sandbox。这样正常机器不受影响，出问题的机器第二次启动就好了。
+ * 需要恢复沙箱：删除 userData/no-sandbox.flag 或设 AI_GIST_KEEP_SANDBOX=1。
+ */
+const noSandboxFlagFile = path.join(app.getPath('userData'), 'no-sandbox.flag');
+const sandboxForcedOff =
+  process.env.AI_GIST_NO_SANDBOX === '1' ||
+  (process.env.AI_GIST_KEEP_SANDBOX !== '1' && fs.existsSync(noSandboxFlagFile));
+
+if (process.platform === 'win32' && sandboxForcedOff) {
+  app.commandLine.appendSwitch('no-sandbox');
+  console.warn('[启动] 渲染沙箱已关闭（检测到上次渲染进程崩溃或显式要求）');
+}
 
 function cleanupResources(): void {
   if (resourcesCleaned) return;
@@ -55,6 +92,67 @@ function attachSystemSessionEndHandler(window: BrowserWindow): void {
 
 // 防止多重启动 - 初始化单实例管理器
 singleInstanceManager.initialize();
+
+/**
+ * 渲染进程崩溃/被杀时的诊断日志：白屏最怕"没线索"，这里把原因和退出码打出来。
+ * reason: crashed / oom / killed / launch-failed ...
+ *
+ * 同时承担自愈：启动后 60 秒内渲染进程崩溃（多为沙箱被系统拦下，exitCode=5）时，
+ * 写标记文件并以 --no-sandbox 重启一次，避免用户永远卡在空白窗口。
+ */
+const bootAt = Date.now();
+let relaunchingForSandbox = false;
+
+app.on('render-process-gone', (_event, _webContents, details) => {
+  console.error(
+    `[渲染进程退出] reason=${details.reason} exitCode=${details.exitCode} ` +
+      `reclaim=${(details as { memoryFootprint?: number }).memoryFootprint ?? 'n/a'}`
+  );
+
+  const withinBoot = Date.now() - bootAt < 60_000;
+  const isSandboxDenied = details.reason === 'crashed' && details.exitCode === 5;
+  if (!withinBoot || !isSandboxDenied || sandboxForcedOff || relaunchingForSandbox) return;
+
+  // 开发模式下不能自己重启：dev-server 监听 electron 的 exit 事件后会关闭 Vite 并退出，
+  // 重启出来的进程连不上渲染服务器，只能显示空白窗口（用户看到的就是"启动不了"）。
+  // 开发模式的沙箱由 scripts/dev-server.js 负责（直接带 --no-sandbox 启动），这里只记标记。
+  if (!app.isPackaged) {
+    try {
+      fs.writeFileSync(noSandboxFlagFile, new Date().toISOString(), 'utf8');
+    } catch {
+      /* 标记写不进去也不影响开发模式（dev-server 会无条件降级） */
+    }
+    console.warn(
+      '[启动] 渲染进程被沙箱拦下（开发模式）。已写入降级标记，请重新双击 start-dev.bat；' +
+        '如仍失败，检查 scripts/dev-server.js 是否带上了 --no-sandbox。'
+    );
+    return;
+  }
+
+  relaunchingForSandbox = true;
+  try {
+    fs.writeFileSync(noSandboxFlagFile, new Date().toISOString(), 'utf8');
+    console.warn('[启动] 渲染进程被沙箱拦下，已写入降级标记，正在以 --no-sandbox 重启');
+    isQuitting = true;
+    app.relaunch();
+    app.quit();
+  } catch (error) {
+    console.error('[启动] 写入渲染沙箱降级标记失败:', error);
+  }
+});
+
+app.on('child-process-gone', (_event, details) => {
+  console.error(`[子进程退出] type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`);
+});
+
+// 把渲染层 console 转发到主进程 stdout：打包后白屏时这是唯一的现场
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('console-message', (_e, level, message, line, sourceId) => {
+    if (level >= 2) {
+      console.error(`[渲染层] ${message} (${sourceId}:${line})`);
+    }
+  });
+});
 
 
 
