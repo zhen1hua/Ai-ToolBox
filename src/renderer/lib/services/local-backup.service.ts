@@ -6,11 +6,9 @@ import {
   type BackupType
 } from '@shared/backup-integrity';
 import {
-  createCloudSyncSemanticChecksum,
-  createCloudSyncSemanticSignature,
-  type CloudSyncDataSet
-} from '@shared/cloud-sync-engine';
-import { normalizeForChecksum, stableSerialize } from '@shared/data-checksum';
+  createLocalBackupSemanticChecksum,
+  createLocalBackupSemanticSignature
+} from '@shared/backup-checksum';
 import { PlatformDetector } from '@shared/platform';
 import { BACKUP_DIRECTORY_SETTING_KEY, checkBackupDirectoryPath, isBackupLocationReady } from '@shared/backup-directory';
 import { filterDataByScope, type BackupScope } from '@shared/backup-scope';
@@ -680,26 +678,7 @@ function sortLocalBackups(backups: LocalBackupInfo[]): LocalBackupInfo[] {
   return [...backups].sort(compareLocalBackupsDescending);
 }
 
-export function createLocalBackupSemanticChecksum(data: any): string {
-  try {
-    return `semantic-v1:${createCloudSyncSemanticChecksum({
-      ...(data as CloudSyncDataSet),
-      syncTombstones: Array.isArray(data?.syncTombstones) ? data.syncTombstones : []
-    })}`;
-  } catch {
-    return `raw-v1:${createBackupDataChecksum(data)}`;
-  }
-}
-
-export function createLocalBackupSemanticSignature(data: any): string {
-  try {
-    return `semantic-v1:${createCloudSyncSemanticSignature({
-      ...(data as CloudSyncDataSet),
-      syncTombstones: Array.isArray(data?.syncTombstones) ? data.syncTombstones : []
-    })}`;
-  } catch {
-    return `raw-v1:${stableSerialize(normalizeForChecksum(data))}`;
-  }
-}
+/** 语义签名实现已下沉到 @shared/backup-checksum，这里保留导出以兼容既有引用 */
+export { createLocalBackupSemanticChecksum, createLocalBackupSemanticSignature };
 
 export const localBackupService = new LocalBackupService();
