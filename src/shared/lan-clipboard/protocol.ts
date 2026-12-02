@@ -1,0 +1,309 @@
+/**
+ * 局域网剪贴板共享的线协议（阶段 P1）。
+ *
+ * 这一层只有类型、常量与校验，不碰 Electron、不碰 socket、不用 node:crypto，
+ * 因为渲染进程也要 import 这里的类型来渲染设备列表和历史记录。
+ *
+ * 设计取舍：
+ * - 图片只走 PNG。Electron 的 clipboard.readImage() 吐出来就是位图，toPNG()
+ *   是唯一无损且跨平台的编码；JPEG/WebP 在 Windows 上并不总是走同一条路径。
+ * - 内容用 base64 而不是二进制帧。文本和图片共用一条通道、一套校验，
+ *   代价是体积涨 1/3，但省掉了分片重组和乱序处理。
+ * - hash 由发送方算、接收方重算比对。接收方不信发送方的 hash，防止
+ *   「内容被改但 hash 没变」导致本机跳过写入。
+ */
+
+export const LAN_CLIPBOARD_PROTOCOL_VERSION = 1
+
+/** 主通道（ws）。所有设备都既是服务端也是客户端，因此这个端口要固定。 */
+export const LAN_CLIPBOARD_DEFAULT_PORT = 43118
+
+/** 发现通道（UDP 广播）。只用来交换「我是谁、在哪个端口」，不传内容。 */
+export const LAN_CLIPBOARD_DISCOVERY_PORT = 43119
+
+/** 文本轮询间隔。读文本很便宜，可以勤一点。 */
+export const LAN_CLIPBOARD_POLL_INTERVAL_MS = 300
+
+/** 图片轮询间隔。toPNG() 要整块编码位图，300ms 一次会明显吃 CPU，单独放慢。 */
+export const LAN_CLIPBOARD_IMAGE_POLL_INTERVAL_MS = 1500
+
+/** 单张图片上限。4K 截图约 3~5MB，10MB 足够，同时挡住误传的大图。 */
+export const LAN_CLIPBOARD_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+/** 单条文本上限。剪贴板里的文本极少超过这个量级，超过基本是误操作。 */
+export const LAN_CLIPBOARD_MAX_TEXT_BYTES = 1024 * 1024
+
+/** 内存里保留的收发历史条数。不落库，避免剪贴板内容混进 prompt 数据。 */
+export const LAN_CLIPBOARD_HISTORY_LIMIT = 50
+
+/** 配对码位数。 */
+export const LAN_CLIPBOARD_PAIRING_CODE_LENGTH = 6
+
+/** 配对码有效期：够用户在两台机器之间看一眼，又不会长期有效。 */
+export const LAN_CLIPBOARD_PAIRING_TTL_MS = 2 * 60 * 1000
+
+export type LanClipboardKind = 'text' | 'image'
+
+export type LanClipboardContentType = 'text/plain' | 'image/png'
+
+/**
+ * 一条剪贴板内容。
+ *
+ * byteLength 是解码后的真实字节数：文本按 UTF-8 算，图片按 PNG 原始字节算。
+ * 两份数据都带这个字段，接收方不必为了判断大小先把 base64 解出来。
+ */
+export interface LanClipboardPayload {
+  kind: LanClipboardKind
+  contentType: LanClipboardContentType
+  /** 文本是原文；图片是 PNG 的 base64。 */
+  content: string
+  byteLength: number
+  /** 解码后内容的 sha256，小写十六进制。 */
+  hash: string
+}
+
+export interface LanClipboardDevice {
+  deviceId: string
+  deviceName: string
+  /** 本机 ws 监听端口。对方发现我之后，靠这个端口回连。 */
+  port: number
+}
+
+export type LanClipboardMessage =
+  | { type: 'hello'; protocolVersion: number; device: LanClipboardDevice; paired: boolean }
+  | { type: 'hello-ack'; protocolVersion: number; device: LanClipboardDevice; paired: boolean }
+  | { type: 'pair-request'; device: LanClipboardDevice }
+  | { type: 'pair-challenge'; code: string; expiresAt: number }
+  | { type: 'pair-result'; ok: boolean; secret?: string; reason?: string }
+  | { type: 'clipboard-update'; payload: LanClipboardPayload; sourceDeviceId: string; sentAt: number }
+  | { type: 'clipboard-ack'; hash: string }
+  | { type: 'ping'; sentAt: number }
+  | { type: 'pong'; sentAt: number }
+  | { type: 'error'; code: LanClipboardErrorCode; message: string }
+
+export type LanClipboardErrorCode =
+  | 'protocol-mismatch'
+  | 'not-paired'
+  | 'payload-too-large'
+  | 'payload-invalid'
+  | 'busy'
+
+export class LanClipboardPayloadError extends Error {
+  readonly code: LanClipboardErrorCode
+
+  constructor(message: string, code: LanClipboardErrorCode = 'payload-invalid') {
+    super(message)
+    this.name = 'LanClipboardPayloadError'
+    this.code = code
+  }
+}
+
+const textEncoder = new TextEncoder()
+const SHA256_HEX = /^[a-f0-9]{64}$/
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+const DEVICE_ID = /^[A-Za-z0-9_.:-]{8,64}$/
+
+/** 文本的 UTF-8 字节数。不能直接取 length：中文一个字是 3 字节。 */
+export function utf8ByteLength(text: string): number {
+  return textEncoder.encode(text).byteLength
+}
+
+export function isSha256Hex(value: string): boolean {
+  return SHA256_HEX.test(value)
+}
+
+/**
+ * base64 解码后的字节数。
+ * 不真的解码，按长度反推，避免为了校验大小先分配一块 buffer。
+ */
+export function base64ByteLength(value: string): number {
+  if (value.length === 0) return 0
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
+  return Math.floor((value.length * 3) / 4) - padding
+}
+
+function fail(message: string, code: LanClipboardErrorCode = 'payload-invalid'): never {
+  throw new LanClipboardPayloadError(message, code)
+}
+
+function normalizeDeviceId(value: unknown): string {
+  if (typeof value !== 'string' || !DEVICE_ID.test(value)) {
+    fail('deviceId 格式不合法')
+  }
+  return value
+}
+
+/**
+ * 校验并归一化设备信息。
+ * port 允许 0：还没监听成功时，调用方可以先报 0，由对端跳过。
+ */
+export function normalizeDeviceInfo(input: unknown): LanClipboardDevice {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    fail('设备信息必须是对象')
+  }
+  const record = input as Record<string, unknown>
+  const deviceName = typeof record.deviceName === 'string' ? record.deviceName.trim() : ''
+  if (deviceName.length === 0 || deviceName.length > 64) {
+    fail('设备名长度必须在 1~64 之间')
+  }
+  const port = record.port
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 0 || port > 65535) {
+    fail('端口不合法')
+  }
+  return {
+    deviceId: normalizeDeviceId(record.deviceId),
+    deviceName,
+    port
+  }
+}
+
+/**
+ * 校验一条收到的剪贴板内容。
+ *
+ * 这里刻意做得很严：尺寸、类型、编码、hash 格式逐项检查，任何一项不对就整条丢弃。
+ * 剪贴板通道是本机经常监听、外部可连的入口，宽松校验等于把解析器暴露给同网段。
+ */
+export function normalizeClipboardPayload(input: unknown): LanClipboardPayload {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    fail('内容必须是对象')
+  }
+  const record = input as Record<string, unknown>
+
+  const kind = record.kind
+  const contentType = record.contentType
+  const content = record.content
+  const byteLength = record.byteLength
+  const hash = record.hash
+
+  if (kind !== 'text' && kind !== 'image') {
+    fail('kind 只能是 text 或 image')
+  }
+  if (typeof content !== 'string') {
+    fail('content 必须是字符串')
+  }
+  if (typeof hash !== 'string' || !isSha256Hex(hash)) {
+    fail('hash 必须是 64 位小写十六进制')
+  }
+  if (typeof byteLength !== 'number' || !Number.isInteger(byteLength) || byteLength < 0) {
+    fail('byteLength 不合法')
+  }
+
+  if (kind === 'text') {
+    if (contentType !== 'text/plain') {
+      fail('文本的 contentType 只能是 text/plain')
+    }
+    if (byteLength > LAN_CLIPBOARD_MAX_TEXT_BYTES) {
+      fail(`文本超过 ${LAN_CLIPBOARD_MAX_TEXT_BYTES} 字节上限`, 'payload-too-large')
+    }
+    if (utf8ByteLength(content) !== byteLength) {
+      fail('文本 byteLength 与实际长度不一致')
+    }
+    return { kind, contentType, content, byteLength, hash }
+  }
+
+  if (contentType !== 'image/png') {
+    fail('图片的 contentType 只能是 image/png')
+  }
+  if (content.length === 0 || !BASE64.test(content)) {
+    fail('图片内容不是合法的 base64')
+  }
+  if (content.length % 4 !== 0) {
+    fail('图片 base64 长度必须是 4 的倍数')
+  }
+  if (byteLength > LAN_CLIPBOARD_MAX_IMAGE_BYTES) {
+    fail(`图片超过 ${LAN_CLIPBOARD_MAX_IMAGE_BYTES} 字节上限`, 'payload-too-large')
+  }
+  if (base64ByteLength(content) !== byteLength) {
+    fail('图片 byteLength 与 base64 长度不一致')
+  }
+  return { kind, contentType, content, byteLength, hash }
+}
+
+/**
+ * 解析一条网络消息。只做「外壳」校验，内容校验交给 normalizeClipboardPayload。
+ * 未知 type 直接抛错：宁可断开，也不要静默忽略将来协议不一致造成的错位。
+ */
+export function parseLanClipboardMessage(raw: unknown): LanClipboardMessage {
+  let value = raw
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      fail('消息不是合法 JSON')
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail('消息必须是对象')
+  }
+  const message = value as Record<string, unknown>
+  switch (message.type) {
+    case 'hello':
+    case 'hello-ack':
+      return {
+        type: message.type,
+        protocolVersion: Number(message.protocolVersion),
+        device: normalizeDeviceInfo(message.device),
+        paired: message.paired === true
+      }
+    case 'pair-request':
+      return { type: 'pair-request', device: normalizeDeviceInfo(message.device) }
+    case 'pair-challenge': {
+      const code = message.code
+      if (typeof code !== 'string' || !new RegExp(`^[0-9]{${LAN_CLIPBOARD_PAIRING_CODE_LENGTH}}$`).test(code)) {
+        fail('配对码必须是纯数字')
+      }
+      return { type: 'pair-challenge', code, expiresAt: Number(message.expiresAt) || 0 }
+    }
+    case 'pair-result':
+      return {
+        type: 'pair-result',
+        ok: message.ok === true,
+        secret: typeof message.secret === 'string' ? message.secret : undefined,
+        reason: typeof message.reason === 'string' ? message.reason : undefined
+      }
+    case 'clipboard-update': {
+      const sourceDeviceId = normalizeDeviceId(message.sourceDeviceId)
+      const sentAt = Number(message.sentAt)
+      return {
+        type: 'clipboard-update',
+        payload: normalizeClipboardPayload(message.payload),
+        sourceDeviceId,
+        sentAt: Number.isFinite(sentAt) ? sentAt : 0
+      }
+    }
+    case 'clipboard-ack':
+      if (typeof message.hash !== 'string' || !isSha256Hex(message.hash)) {
+        fail('ack 的 hash 不合法')
+      }
+      return { type: 'clipboard-ack', hash: message.hash }
+    case 'ping':
+    case 'pong':
+      return { type: message.type, sentAt: Number(message.sentAt) || 0 }
+    case 'error': {
+      const code = message.code
+      if (typeof code !== 'string' || !isLanClipboardErrorCode(code)) {
+        fail('error 的 code 不合法')
+      }
+      return {
+        type: 'error',
+        code,
+        message: typeof message.message === 'string' ? message.message.slice(0, 300) : ''
+      }
+    }
+    default:
+      return fail(`未知的消息类型：${String(message.type)}`)
+  }
+}
+
+function isLanClipboardErrorCode(value: string): value is LanClipboardErrorCode {
+  switch (value) {
+    case 'protocol-mismatch':
+    case 'not-paired':
+    case 'payload-too-large':
+    case 'payload-invalid':
+    case 'busy':
+      return true
+    default:
+      return false
+  }
+}
