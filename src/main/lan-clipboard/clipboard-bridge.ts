@@ -116,6 +116,17 @@ export function createImageSnapshot(png: Buffer, pixelHash?: string): ClipboardS
 }
 
 /**
+ * 按协议里的编码规则重算内容哈希（文本按 UTF-8，图片按 base64 解码后的字节）。
+ *
+ * 接收方必须自己算一遍：不能让发送方说「hash 是 X」就直接信，
+ * 否则内容被中间改过、hash 没改，接收端会因为「和上次一样」而跳过写入。
+ */
+export function hashClipboardContent(kind: LanClipboardKind, content: string): string {
+  const buffer = kind === 'text' ? Buffer.from(content, 'utf8') : Buffer.from(content, 'base64');
+  return sha256Hex(buffer);
+}
+
+/**
  * 像素指纹：宽高 + 位图原始字节。
  * 只要画面一样，PNG 重新编码、颜色通道重排都不影响这个值。
  */

@@ -112,10 +112,15 @@ export class ClipboardWatcher {
   /**
    * 立刻读一次并返回快照（不触发监听器）。
    * 供面板上的「发送当前剪贴板」使用：用户主动点的，不该受回声守卫影响。
+   *
+   * 读到之后要把 identity 记成「已见过」：否则下一轮轮询会把同一份内容
+   * 当成新复制的东西，再自动推一遍，等于发两次。
    */
   readOnce(): ClipboardSnapshot | null {
     const result = readClipboardSnapshot(this.adapter);
     if (result.status !== 'ok') return null;
+    this.lastIdentity = result.snapshot.identity;
+    this.lastSnapshot = result.snapshot;
     return result.snapshot;
   }
 

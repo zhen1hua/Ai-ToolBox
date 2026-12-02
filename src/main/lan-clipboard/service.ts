@@ -1,0 +1,1045 @@
+/**
+ * 局域网剪贴板共享的编排层。
+ *
+ * 职责：把「本机剪贴板变了」变成「推给所有已配对设备」，
+ * 把「收到对端内容」变成「写进本机剪贴板且不回声」，中间还管配对与重连。
+ *
+ * 传输层通过工厂注入，好处是整段协议逻辑（握手、配对、去重、防回声）
+ * 可以用内存里的假链路完整测试，不必真的开端口。
+ *
+ * 三个容易出错、这里刻意处理过的地方：
+ * 1. 双向同时拨号会产生两条连接。按「发起方 deviceId 较小者胜」统一裁决，
+ *    两端算出的结果一致，不会各关一条把连接关没。
+ * 2. 收到内容后要「回读剪贴板」拿 identity 再登记防回声。
+ *    图片的 identity 是像素指纹，跟收到的 PNG 字节 hash 不是一回事，
+ *    直接拿 payload.hash 登记，下一轮轮询还是会把它当新内容再推回去。
+ * 3. 未配对的链路发来的 clipboard-update 一律拒绝并回 error，
+ *    不能让「同网段谁都能往我剪贴板里写」。
+ */
+
+import {
+  computeAuthProof,
+  verifyAuthProof,
+  createPairingSecret,
+  PairingManager
+} from './pairing';
+import {
+  LAN_CLIPBOARD_HEARTBEAT_INTERVAL_MS,
+  LAN_CLIPBOARD_HEARTBEAT_TIMEOUT_MS,
+  LAN_CLIPBOARD_HISTORY_LIMIT,
+  LAN_CLIPBOARD_PROTOCOL_VERSION,
+  LAN_CLIPBOARD_RECONNECT_MAX_MS,
+  LanClipboardPayloadError,
+  parseLanClipboardMessage,
+  type LanClipboardDevice,
+  type LanClipboardErrorCode,
+  type LanClipboardKind,
+  type LanClipboardMessage,
+  type LanClipboardPayload
+} from '../../shared/lan-clipboard/protocol';
+import {
+  hashClipboardContent,
+  readClipboardSnapshot,
+  writeSnapshot,
+  type ClipboardAdapter,
+  type ClipboardSnapshot
+} from './clipboard-bridge';
+import type { LanClipboardConfig, LanClipboardPeerRecord } from './config';
+import type {
+  LanClipboardHistoryEntry,
+  LanClipboardNotice,
+  LanClipboardPeerView,
+  LanClipboardPendingPairing,
+  LanClipboardStatus
+} from '../../shared/types/lan-clipboard';
+import type { LanClipboardLink, PeerNetworkHandlers } from './peer-network';
+import { ClipboardWatcher } from './watcher';
+
+export type {
+  LanClipboardHistoryEntry,
+  LanClipboardNotice,
+  LanClipboardPeerView,
+  LanClipboardPendingPairing,
+  LanClipboardStatus
+} from '../../shared/types/lan-clipboard';
+
+/**
+ * 配置来源。只要求能读能写，具体是文件、内存还是别处都无所谓，
+ * 这样测试里不用碰真实路径。
+ */
+export interface LanClipboardConfigSource {
+  load(): Promise<LanClipboardConfig>
+  save(config: LanClipboardConfig): Promise<LanClipboardConfig>
+}
+
+/** 面板上展示的历史条数上限（内存，不落库）。 */
+const MAX_HISTORY = LAN_CLIPBOARD_HISTORY_LIMIT;
+
+/** 文本历史里保留的原文上限，超过只留摘要。 */
+const HISTORY_TEXT_CONTENT_LIMIT = 4096;
+
+/** 图片历史里保留 base64 的上限，超过只留元信息，避免 50 条大图把内存吃光。 */
+const HISTORY_IMAGE_CONTENT_LIMIT = 2 * 1024 * 1024;
+
+/** 心跳与过期检查的节拍。 */
+const TICK_INTERVAL_MS = 3_000;
+
+export interface LanClipboardNetwork {
+  readonly port: number
+  start(): Promise<number>
+  stop(): Promise<void>
+  dial(address: string, port: number): Promise<LanClipboardLink>
+  setPairingAvailable(value: boolean): void
+}
+
+export interface LanClipboardNetworkOptions {
+  /** UDP 广播发现。关掉后只能手动填 IP 连接（公司网常见）。 */
+  discoveryEnabled: boolean
+}
+
+export type LanClipboardNetworkFactory = (
+  device: LanClipboardDevice,
+  port: number,
+  handlers: PeerNetworkHandlers,
+  options: LanClipboardNetworkOptions
+) => LanClipboardNetwork;
+
+export interface LanClipboardServiceOptions {
+  adapter: ClipboardAdapter
+  configStore: LanClipboardConfigSource
+  createNetwork: LanClipboardNetworkFactory
+  watcher?: ClipboardWatcher
+  now?: () => number
+  logger?: (message: string) => void
+}
+
+interface PeerRuntime {
+  device: LanClipboardDevice
+  address: string
+  link: LanClipboardLink | null
+  paired: boolean
+  lastSeenAt: number
+  lastFrameAt: number
+  dialing: boolean
+  reconnectAttempts: number
+  reconnectTimer: ReturnType<typeof setTimeout> | null
+}
+
+export class LanClipboardService {
+  private readonly adapter: ClipboardAdapter;
+  private readonly configStore: LanClipboardConfigSource;
+  private readonly createNetwork: LanClipboardNetworkFactory;
+  private readonly watcher: ClipboardWatcher;
+  private readonly now: () => number;
+  private readonly logger: (message: string) => void;
+  private readonly pairing: PairingManager;
+
+  private readonly peers = new Map<string, PeerRuntime>();
+  private readonly linkDevices = new Map<number, string>();
+  private readonly listeners = new Set<(status: LanClipboardStatus) => void>();
+  private readonly timers = new Set<ReturnType<typeof setInterval>>();
+
+  private config: LanClipboardConfig | null = null;
+  private device: LanClipboardDevice = { deviceId: '', deviceName: '', port: 0 };
+  private network: LanClipboardNetwork | null = null;
+  private unsubscribeWatcher: (() => void) | null = null;
+  private running = false;
+  private history: LanClipboardHistoryEntry[] = [];
+  private historySeq = 1;
+  private notice: LanClipboardNotice | null = null;
+
+  constructor(options: LanClipboardServiceOptions) {
+    this.adapter = options.adapter;
+    this.configStore = options.configStore;
+    this.createNetwork = options.createNetwork;
+    this.now = options.now ?? (() => Date.now());
+    this.logger = options.logger ?? (message => console.warn(`[lan-clipboard] ${message}`));
+    this.pairing = new PairingManager({ now: this.now });
+    this.watcher = options.watcher ?? new ClipboardWatcher({ adapter: options.adapter, now: this.now });
+  }
+
+  get isRunning(): boolean {
+    return this.running;
+  }
+
+  /**
+   * 启动。即便配置里 enabled=false 也会执行一次：只读配置、不启网络，
+   * 这样设置页第一次打开就能拿到本机 deviceId 与设备名。
+   */
+  async start(): Promise<void> {
+    if (this.running) return;
+    const config = await this.configStore.load();
+    this.config = config;
+    this.device = {
+      deviceId: config.deviceId,
+      deviceName: config.deviceName,
+      port: config.port
+    };
+
+    if (!config.enabled) {
+      this.notify();
+      return;
+    }
+
+    const network = this.createNetwork(this.device, config.port, {
+      onInboundLink: link => this.handleInboundLink(link),
+      onFrame: (link, value) => this.handleFrame(link, value),
+      onLinkClosed: (link, reason) => this.handleLinkClosed(link, reason),
+      onPeerDiscovered: (device, address) => this.handlePeerDiscovered(device, address),
+      onError: message => this.logger(message)
+    }, { discoveryEnabled: config.discoveryEnabled });
+    this.network = network;
+
+    try {
+      const actualPort = await network.start();
+      // 端口可能被占用而回退，广播里要带真实端口，别人的 hello 才连得回来
+      this.device.port = actualPort;
+    } catch (error) {
+      this.network = null;
+      this.setNotice('error', `局域网通道启动失败：${error instanceof Error ? error.message : String(error)}`);
+      this.notify();
+      return;
+    }
+
+    this.running = true;
+    this.unsubscribeWatcher = this.watcher.subscribe(event => {
+      if (event.type === 'change') {
+        this.pushSnapshot(event.snapshot);
+        return;
+      }
+      this.setNotice(
+        'info',
+        event.kind === 'image'
+          ? `这张图 ${formatBytes(event.byteLength)}，超过 ${formatBytes(event.limit)} 上限，没有发送`
+          : `这段文本 ${formatBytes(event.byteLength)}，超过 ${formatBytes(event.limit)} 上限，没有发送`
+      );
+    });
+    this.watcher.start();
+    this.startTimers();
+    this.notify();
+  }
+
+  async stop(): Promise<void> {
+    if (!this.running && !this.network) return;
+    this.running = false;
+    for (const timer of this.timers) clearInterval(timer);
+    this.timers.clear();
+
+    this.unsubscribeWatcher?.();
+    this.unsubscribeWatcher = null;
+    this.watcher.stop();
+
+    for (const peer of this.peers.values()) {
+      if (peer.reconnectTimer) {
+        clearTimeout(peer.reconnectTimer);
+        peer.reconnectTimer = null;
+      }
+      peer.link?.close();
+      peer.link = null;
+      peer.paired = false;
+    }
+    this.linkDevices.clear();
+    this.pairing.clear();
+
+    const network = this.network;
+    this.network = null;
+    if (network) {
+      try {
+        await network.stop();
+      } catch (error) {
+        this.logger(`关闭局域网通道失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    this.notify();
+  }
+
+  async updateConfig(patch: {
+    enabled?: boolean
+    deviceName?: string
+    port?: number
+    discoveryEnabled?: boolean
+  }): Promise<LanClipboardStatus> {
+    const previous = this.config ?? (await this.configStore.load());
+    const next: LanClipboardConfig = {
+      ...previous,
+      enabled: patch.enabled === undefined ? previous.enabled : patch.enabled,
+      deviceName: patch.deviceName === undefined ? previous.deviceName : patch.deviceName,
+      port: patch.port === undefined ? previous.port : patch.port,
+      discoveryEnabled: patch.discoveryEnabled === undefined
+        ? previous.discoveryEnabled
+        : patch.discoveryEnabled
+    };
+    const saved = await this.configStore.save(next);
+    this.config = saved;
+
+    // 端口 / 发现开关改了要重建监听；关掉同步直接停
+    const portChanged = patch.port !== undefined && saved.port !== previous.port;
+    const discoveryChanged = patch.discoveryEnabled !== undefined
+      && saved.discoveryEnabled !== previous.discoveryEnabled;
+    if (this.running && (portChanged || discoveryChanged || !saved.enabled)) {
+      await this.stop();
+    }
+
+    if (saved.enabled && !this.running) {
+      await this.start();
+    } else if (this.running) {
+      // 只改设备名之类不影响链路的字段：同步进广播里
+      this.device.deviceName = saved.deviceName;
+      this.notify();
+    } else {
+      this.notify();
+    }
+    return this.getStatus();
+  }
+
+  getStatus(): LanClipboardStatus {
+    const peers: LanClipboardPeerView[] = [...this.peers.values()]
+      .map(peer => ({
+        deviceId: peer.device.deviceId,
+        deviceName: peer.device.deviceName,
+        address: peer.address,
+        connected: !!peer.link?.isOpen(),
+        paired: peer.paired,
+        lastSeenAt: peer.lastSeenAt,
+        pairing: !!this.pairing.get(peer.device.deviceId)
+      }))
+      .sort((left, right) => {
+        if (left.connected !== right.connected) return left.connected ? -1 : 1;
+        return left.deviceName.localeCompare(right.deviceName);
+      });
+
+    return {
+      running: this.running,
+      enabled: this.config?.enabled === true,
+      device: { ...this.device },
+      port: this.network?.port ?? this.device.port,
+      discoveryEnabled: this.config?.discoveryEnabled !== false,
+      peers,
+      pendingPairings: this.pairing.list().map(session => ({
+        deviceId: session.peerDeviceId,
+        deviceName: session.peerDeviceName,
+        role: session.role,
+        code: session.code,
+        expiresAt: session.expiresAt,
+        localConfirmed: session.localConfirmed,
+        remoteConfirmed: session.remoteConfirmed
+      })),
+      history: this.history.map(entry => ({ ...entry })),
+      notice: this.notice ? { ...this.notice } : null
+    };
+  }
+
+  subscribe(listener: (status: LanClipboardStatus) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** 用户主动点「配对」：发 pair-request，等对方给码。 */
+  requestPairing(deviceId: string): boolean {
+    const peer = this.peers.get(deviceId);
+    if (!peer?.link?.isOpen()) {
+      this.setNotice('error', '设备未连接，无法发起配对');
+      this.notify();
+      return false;
+    }
+    const session = this.pairing.beginAsRequester(deviceId, peer.device.deviceName);
+    peer.link.send({ type: 'pair-request', device: { ...this.device } });
+    this.setNotice(
+      'info',
+      `已向 ${peer.device.deviceName} 发起配对，请在两台设备上确认配对码${session.code ? ` ${session.code}` : ''}`
+    );
+    this.notify();
+    return true;
+  }
+
+  /**
+   * 确认配对码。两端各自确认，都确认后才由出码方把共享口令发过去。
+   * 只有在「两边屏幕上显示的码一致」时用户才该点确认，这一点写在提示里。
+   */
+  confirmPairing(deviceId: string): boolean {
+    const session = this.pairing.confirmLocal(deviceId);
+    if (!session) {
+      this.notify();
+      return false;
+    }
+    const peer = this.peers.get(deviceId);
+    if (!peer?.link?.isOpen()) {
+      this.pairing.remove(deviceId);
+      this.setNotice('error', '设备已断开，配对取消');
+      this.notify();
+      return false;
+    }
+
+    if (session.role === 'requester') {
+      peer.link.send({ type: 'pair-result', ok: true });
+      this.setNotice('info', '已确认，等待对方完成配对');
+      this.notify();
+      return true;
+    }
+
+    if (session.remoteConfirmed) {
+      void this.finalizeIssuedPairing(peer);
+    } else {
+      this.setNotice('info', '已确认，等待对方确认配对码');
+      this.notify();
+    }
+    return true;
+  }
+
+  cancelPairing(deviceId: string): void {
+    const session = this.pairing.get(deviceId);
+    const peer = this.peers.get(deviceId);
+    this.pairing.remove(deviceId);
+    if (session && peer?.link?.isOpen()) {
+      peer.link.send({ type: 'pair-result', ok: false, reason: 'user-cancelled' });
+    }
+    this.notify();
+  }
+
+  /** 解除配对：删掉共享口令，之后要重新配对才能互相写剪贴板。 */
+  async unpair(deviceId: string): Promise<void> {
+    const config = this.config;
+    if (!config) return;
+    const next: LanClipboardConfig = {
+      ...config,
+      peers: config.peers.filter(peer => peer.deviceId !== deviceId)
+    };
+    this.config = await this.configStore.save(next);
+    const peer = this.peers.get(deviceId);
+    if (peer) {
+      peer.paired = false;
+      peer.link?.close();
+      peer.link = null;
+    }
+    this.linkDevices.clear();
+    this.notify();
+  }
+
+  /** 手动把当前剪贴板发一次（用于「自动化关了但想临时发一张图」）。 */
+  sendCurrentClipboard(): boolean {
+    const snapshot = this.watcher.readOnce();
+    if (!snapshot) {
+      this.setNotice('info', '剪贴板里没有可发送的内容');
+      this.notify();
+      return false;
+    }
+    const delivered = this.pushSnapshot(snapshot);
+    if (delivered === 0) {
+      this.setNotice('info', '没有已连接且已配对的设备');
+      this.notify();
+    }
+    return delivered > 0;
+  }
+
+  /** 把某条历史重新写回剪贴板，方便在另一台机器上粘贴。 */
+  copyHistoryItem(id: number): boolean {
+    const entry = this.history.find(item => item.id === id);
+    if (!entry?.content) return false;
+    const snapshot: ClipboardSnapshot = {
+      kind: entry.kind,
+      contentType: entry.kind === 'text' ? 'text/plain' : 'image/png',
+      content: entry.content,
+      byteLength: entry.byteLength,
+      hash: hashClipboardContent(entry.kind, entry.content),
+      identity: ''
+    };
+    try {
+      writeSnapshot(this.adapter, snapshot);
+      // 同样要回读拿 identity：图片写回后下一轮轮询算的是像素指纹
+      let identity = snapshot.hash;
+      try {
+        const readBack = readClipboardSnapshot(this.adapter);
+        if (readBack.status === 'ok') identity = readBack.snapshot.identity;
+      } catch {
+        // 回读失败退回内容 hash
+      }
+      this.watcher.noteRemoteWrite(identity);
+      return true;
+    } catch (error) {
+      this.setNotice('error', `写回剪贴板失败：${error instanceof Error ? error.message : String(error)}`);
+      this.notify();
+      return false;
+    }
+  }
+
+  clearHistory(): void {
+    this.history = [];
+    this.notify();
+  }
+
+  /**
+   * 广播被公司网挡住时的手动连接入口。
+   * 此时还不知道对方 deviceId，先不带口令发 hello，握手回包里再认。
+   */
+  connectManual(address: string, port?: number): void {
+    const target = address.trim();
+    const network = this.network;
+    if (!target || !network) return;
+    const targetPort = port ?? this.config?.port ?? this.device.port;
+    void (async () => {
+      try {
+        const link = await network.dial(target, targetPort);
+        this.sendHello(link);
+        this.setNotice('info', `正在连接 ${target}:${targetPort}…`);
+        this.notify();
+      } catch (error) {
+        this.setNotice(
+          'error',
+          `连接 ${target}:${targetPort} 失败：${error instanceof Error ? error.message : String(error)}`
+        );
+        this.notify();
+      }
+    })();
+  }
+
+  dispose(): void {
+    void this.stop();
+    this.listeners.clear();
+  }
+
+  // ── 链路与握手 ────────────────────────────────────────────────
+
+  private handleInboundLink(link: LanClipboardLink): void {
+    // 谁连进来还不知道是谁，等它的 hello
+    this.logger(`收到来自 ${link.remoteAddress} 的连接`);
+  }
+
+  private handleFrame(link: LanClipboardLink, value: unknown): void {
+    let message: LanClipboardMessage;
+    try {
+      message = parseLanClipboardMessage(value);
+    } catch (error) {
+      this.sendError(link, 'payload-invalid', error instanceof Error ? error.message : '消息格式错误');
+      // 内容级错误只丢这一条；连协议外壳都不对，说明对面不是这个协议，断开
+      if (!(error instanceof LanClipboardPayloadError)) link.close();
+      return;
+    }
+
+    if (message.type === 'hello') {
+      this.handleHello(link, message);
+      return;
+    }
+    if (message.type === 'hello-ack') {
+      this.handleHelloAck(link, message);
+      return;
+    }
+
+    const deviceId = this.linkDevices.get(link.id);
+    const peer = deviceId ? this.peers.get(deviceId) : null;
+    if (!peer) {
+      // 没握手就发业务消息，直接断
+      this.sendError(link, 'protocol-mismatch', '未完成握手');
+      link.close();
+      return;
+    }
+    peer.lastFrameAt = this.now();
+    peer.lastSeenAt = this.now();
+
+    switch (message.type) {
+      case 'ping':
+        link.send({ type: 'pong', sentAt: message.sentAt });
+        break;
+      case 'pong':
+        break;
+      case 'clipboard-update':
+        this.applyRemoteUpdate(peer, link, message.payload);
+        break;
+      case 'clipboard-ack':
+        break;
+      case 'pair-request':
+        this.handlePairRequest(peer, link);
+        break;
+      case 'pair-challenge':
+        this.handlePairChallenge(peer, message.code, message.expiresAt);
+        break;
+      case 'pair-result':
+        this.handlePairResult(peer, message);
+        break;
+      case 'error':
+        this.handleRemoteError(peer, message.code, message.message);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private handleHello(link: LanClipboardLink, message: Extract<LanClipboardMessage, { type: 'hello' }>): void {
+    if (message.protocolVersion !== LAN_CLIPBOARD_PROTOCOL_VERSION) {
+      this.sendError(link, 'protocol-mismatch', `协议版本不一致（本机 ${LAN_CLIPBOARD_PROTOCOL_VERSION}）`);
+      link.close();
+      return;
+    }
+    if (message.device.deviceId === this.device.deviceId) {
+      // 自己连到自己（比如手动填了本机 IP）
+      this.sendError(link, 'protocol-mismatch', '不能连接本机');
+      link.close();
+      return;
+    }
+    const peer = this.registerLink(link, message.device, message.paired, message.token);
+    if (!peer) return;
+    this.sendHelloAck(link, peer.device.deviceId);
+    this.notify();
+  }
+
+  private handleHelloAck(link: LanClipboardLink, message: Extract<LanClipboardMessage, { type: 'hello-ack' }>): void {
+    if (message.device.deviceId === this.device.deviceId) {
+      link.close();
+      return;
+    }
+    const peer = this.registerLink(link, message.device, message.paired, message.token);
+    if (!peer) return;
+    this.notify();
+  }
+
+  private sendHello(link: LanClipboardLink, peerDeviceId?: string): void {
+    const record = peerDeviceId ? this.findPeerRecord(peerDeviceId) : undefined;
+    link.send({
+      type: 'hello',
+      protocolVersion: LAN_CLIPBOARD_PROTOCOL_VERSION,
+      device: { ...this.device },
+      paired: !!record,
+      token: record && peerDeviceId
+        ? computeAuthProof(record.secret, this.device.deviceId, peerDeviceId)
+        : undefined
+    });
+  }
+
+  private sendHelloAck(link: LanClipboardLink, peerDeviceId: string): void {
+    const record = this.findPeerRecord(peerDeviceId);
+    link.send({
+      type: 'hello-ack',
+      protocolVersion: LAN_CLIPBOARD_PROTOCOL_VERSION,
+      device: { ...this.device },
+      paired: !!record,
+      token: record ? computeAuthProof(record.secret, this.device.deviceId, peerDeviceId) : undefined
+    });
+  }
+
+  /**
+   * 登记一条已握手的链路。返回 null 表示这条链路被丢弃（重复连接或自连）。
+   */
+  private registerLink(
+    link: LanClipboardLink,
+    device: LanClipboardDevice,
+    peerClaimedPaired: boolean,
+    token: string | undefined
+  ): PeerRuntime | null {
+    const record = this.findPeerRecord(device.deviceId);
+    // 对口令的信任只来自本机保存的 secret：对端自称 paired 不算数
+    const paired = !!record && peerClaimedPaired
+      && verifyAuthProof(record.secret, this.device.deviceId, device.deviceId, token);
+
+    const existing = this.peers.get(device.deviceId);
+    const peer: PeerRuntime = existing ?? {
+      device,
+      address: link.remoteAddress,
+      link: null,
+      paired: false,
+      lastSeenAt: 0,
+      lastFrameAt: 0,
+      dialing: false,
+      reconnectAttempts: 0,
+      reconnectTimer: null
+    };
+    peer.device = device;
+    if (!peer.address) peer.address = link.remoteAddress;
+
+    const current = peer.link;
+    if (current && current.id !== link.id && current.isOpen()) {
+      // 两边同时拨号会产生两条连接，按「发起方 id 较小者胜」统一裁决，
+      // 两端算出同一个结果，不会出现各关一条把连接关没
+      const currentInitiator = current.initiatedByUs ? this.device.deviceId : device.deviceId;
+      const nextInitiator = link.initiatedByUs ? this.device.deviceId : device.deviceId;
+      if (nextInitiator > currentInitiator) {
+        link.close();
+        return null;
+      }
+    }
+
+    // 先登记新链路再关旧链路：旧的关闭回调会比对 link.id，
+    // 如果这时 peer.link 还是旧的，会被当成「掉线」并触发一次没必要的重连
+    peer.link = link;
+    peer.paired = paired;
+    peer.lastSeenAt = this.now();
+    peer.lastFrameAt = this.now();
+    peer.dialing = false;
+    peer.reconnectAttempts = 0;
+    if (peer.reconnectTimer) {
+      clearTimeout(peer.reconnectTimer);
+      peer.reconnectTimer = null;
+    }
+
+    this.peers.set(device.deviceId, peer);
+    this.linkDevices.set(link.id, device.deviceId);
+
+    if (current && current.id !== link.id && current.isOpen()) {
+      current.close();
+    }
+
+    if (record && !paired) {
+      // 有过配对记录但 proof 不对：可能是对方重装后换了身份，提示重新配对
+      this.setNotice('error', `${device.deviceName} 的配对凭据已失效，请重新配对`);
+    }
+    return peer;
+  }
+
+  private handleLinkClosed(link: LanClipboardLink, reason: string): void {
+    const deviceId = this.linkDevices.get(link.id);
+    this.linkDevices.delete(link.id);
+    if (!deviceId) return;
+    const peer = this.peers.get(deviceId);
+    if (!peer) return;
+    if (peer.link && peer.link.id !== link.id) return;
+    peer.link = null;
+    peer.paired = false;
+    this.logger(`${peer.device.deviceName} 断开：${reason}`);
+    this.notify();
+    this.scheduleReconnect(peer);
+  }
+
+  private handlePeerDiscovered(device: LanClipboardDevice, address: string): void {
+    const peer = this.ensurePeer(device.deviceId);
+    peer.device = device;
+    peer.address = address;
+    peer.lastSeenAt = this.now();
+    if (!this.config?.discoveryEnabled) return;
+    if (peer.link?.isOpen() || peer.dialing) return;
+    void this.dialPeer(peer);
+  }
+
+  private ensurePeer(deviceId: string): PeerRuntime {
+    const existing = this.peers.get(deviceId);
+    if (existing) return existing;
+    const peer: PeerRuntime = {
+      device: { deviceId, deviceName: '未知设备', port: 0 },
+      address: '',
+      link: null,
+      paired: false,
+      lastSeenAt: this.now(),
+      lastFrameAt: this.now(),
+      dialing: false,
+      reconnectAttempts: 0,
+      reconnectTimer: null
+    };
+    this.peers.set(deviceId, peer);
+    return peer;
+  }
+
+  private async dialPeer(peer: PeerRuntime): Promise<void> {
+    const network = this.network;
+    if (!this.running || !network || peer.dialing) return;
+    if (peer.link?.isOpen()) return;
+    if (!peer.address || !peer.device.port) return;
+
+    peer.dialing = true;
+    try {
+      const link = await network.dial(peer.address, peer.device.port);
+      peer.dialing = false;
+      if (!this.running) {
+        link.close();
+        return;
+      }
+      this.sendHello(link, peer.device.deviceId);
+    } catch (error) {
+      peer.dialing = false;
+      this.logger(`连接 ${peer.address}:${peer.device.port} 失败：${error instanceof Error ? error.message : String(error)}`);
+      this.scheduleReconnect(peer);
+    }
+  }
+
+  private scheduleReconnect(peer: PeerRuntime): void {
+    if (!this.running || peer.reconnectTimer) return;
+    if (!peer.address || !peer.device.port) return;
+    const attempt = peer.reconnectAttempts;
+    peer.reconnectAttempts = Math.min(attempt + 1, 10);
+    const base = Math.min(1_000 * 2 ** attempt, LAN_CLIPBOARD_RECONNECT_MAX_MS);
+    // 加抖动：两端同时掉线时不至于永远同时重拨、每次都撞在一起
+    const delay = base + Math.floor(Math.random() * 400);
+    peer.reconnectTimer = setTimeout(() => {
+      peer.reconnectTimer = null;
+      void this.dialPeer(peer);
+    }, delay);
+    peer.reconnectTimer.unref?.();
+  }
+
+  // ── 剪贴板收发 ────────────────────────────────────────────────
+
+  private pushSnapshot(snapshot: ClipboardSnapshot): number {
+    const payload: LanClipboardPayload = {
+      kind: snapshot.kind,
+      contentType: snapshot.contentType,
+      content: snapshot.content,
+      byteLength: snapshot.byteLength,
+      hash: snapshot.hash
+    };
+    const message: LanClipboardMessage = {
+      type: 'clipboard-update',
+      payload,
+      sourceDeviceId: this.device.deviceId,
+      sentAt: this.now()
+    };
+
+    let delivered = 0;
+    for (const peer of this.peers.values()) {
+      if (!peer.paired || !peer.link?.isOpen()) continue;
+      peer.link.send(message);
+      delivered += 1;
+    }
+
+    this.addHistory({
+      direction: 'sent',
+      kind: snapshot.kind,
+      byteLength: snapshot.byteLength,
+      content: snapshot.content,
+      preview: buildPreview(snapshot.kind, snapshot.content, snapshot.byteLength),
+      delivered
+    });
+    this.notify();
+    return delivered;
+  }
+
+  private applyRemoteUpdate(peer: PeerRuntime, link: LanClipboardLink, payload: LanClipboardPayload): void {
+    if (!peer.paired) {
+      this.sendError(link, 'not-paired', '设备未配对，拒绝写入剪贴板');
+      return;
+    }
+
+    // 自己算一遍，不信发送方的 hash
+    const actual = hashClipboardContent(payload.kind, payload.content);
+    if (actual !== payload.hash) {
+      this.sendError(link, 'payload-invalid', '内容与校验值不一致');
+      return;
+    }
+
+    const snapshot: ClipboardSnapshot = {
+      kind: payload.kind,
+      contentType: payload.contentType,
+      content: payload.content,
+      byteLength: payload.byteLength,
+      hash: payload.hash,
+      identity: payload.hash
+    };
+
+    try {
+      writeSnapshot(this.adapter, snapshot);
+    } catch (error) {
+      this.sendError(link, 'payload-invalid', '写入本机剪贴板失败');
+      this.logger(`写入剪贴板失败：${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+
+    // 回读一次拿「下一轮轮询会算出的 identity」再登记防回声。
+    // 图片的 identity 是像素指纹，和 PNG 字节 hash 不同，直接登记 payload.hash 挡不住。
+    let identity = payload.hash;
+    try {
+      const readBack = readClipboardSnapshot(this.adapter);
+      if (readBack.status === 'ok') identity = readBack.snapshot.identity;
+    } catch {
+      // 回读失败就退回用内容 hash，最坏情况是多推一轮，由对端去重
+    }
+    this.watcher.noteRemoteWrite(identity);
+
+    link.send({ type: 'clipboard-ack', hash: payload.hash });
+    this.addHistory({
+      direction: 'received',
+      kind: payload.kind,
+      byteLength: payload.byteLength,
+      content: payload.content,
+      preview: buildPreview(payload.kind, payload.content, payload.byteLength),
+      deviceName: peer.device.deviceName,
+      delivered: 1
+    });
+    this.notify();
+  }
+
+  // ── 配对 ─────────────────────────────────────────────────────
+
+  private handlePairRequest(peer: PeerRuntime, link: LanClipboardLink): void {
+    const existing = this.findPeerRecord(peer.device.deviceId);
+    if (existing) {
+      // 已经配对过：把口令再给对方一次，省掉一轮确认
+      link.send({ type: 'pair-result', ok: true, secret: existing.secret });
+      return;
+    }
+    const session = this.pairing.beginAsIssuer(peer.device.deviceId, peer.device.deviceName);
+    link.send({ type: 'pair-challenge', code: session.code ?? '', expiresAt: session.expiresAt });
+    this.setNotice('info', `${peer.device.deviceName} 请求配对，请核对两台设备上的配对码`);
+    this.notify();
+  }
+
+  private handlePairChallenge(peer: PeerRuntime, code: string, expiresAt: number): void {
+    const session = this.pairing.attachChallenge(peer.device.deviceId, code, expiresAt);
+    if (!session) return;
+    this.setNotice('info', `收到 ${peer.device.deviceName} 的配对码，请确认两台设备显示一致`);
+    this.notify();
+  }
+
+  private handlePairResult(
+    peer: PeerRuntime,
+    message: Extract<LanClipboardMessage, { type: 'pair-result' }>
+  ): void {
+    const deviceId = peer.device.deviceId;
+    if (!message.ok) {
+      this.pairing.remove(deviceId);
+      if (message.reason !== 'user-cancelled') {
+        this.setNotice('error', `与 ${peer.device.deviceName} 的配对未完成`);
+      }
+      this.notify();
+      return;
+    }
+
+    if (message.secret) {
+      void this.storePeerSecret(peer, message.secret).then(() => {
+        this.setNotice('info', `已与 ${peer.device.deviceName} 完成配对`);
+      }).catch(error => {
+        this.logger(`保存配对信息失败：${error instanceof Error ? error.message : String(error)}`);
+      });
+      return;
+    }
+
+    // 对方确认了，等我方确认后再发口令
+    const session = this.pairing.confirmRemote(deviceId);
+    if (session && session.role === 'issuer' && session.localConfirmed) {
+      void this.finalizeIssuedPairing(peer);
+    } else {
+      this.notify();
+    }
+  }
+
+  private async finalizeIssuedPairing(peer: PeerRuntime): Promise<void> {
+    const secret = createPairingSecret();
+    await this.storePeerSecret(peer, secret);
+    peer.link?.send({ type: 'pair-result', ok: true, secret });
+    this.setNotice('info', `已与 ${peer.device.deviceName} 完成配对`);
+    this.notify();
+  }
+
+  private async storePeerSecret(peer: PeerRuntime, secret: string): Promise<void> {
+    const config = this.config ?? (await this.configStore.load());
+    const record: LanClipboardPeerRecord = {
+      deviceId: peer.device.deviceId,
+      deviceName: peer.device.deviceName,
+      secret,
+      pairedAt: this.now()
+    };
+    const peers = config.peers.filter(item => item.deviceId !== record.deviceId);
+    peers.push(record);
+    this.config = await this.configStore.save({ ...config, peers });
+    peer.paired = true;
+    this.pairing.remove(record.deviceId);
+    this.notify();
+  }
+
+  private handleRemoteError(peer: PeerRuntime, code: LanClipboardErrorCode, message: string): void {
+    if (code === 'not-paired') {
+      peer.paired = false;
+      this.setNotice('error', `${peer.device.deviceName} 尚未配对，无法同步剪贴板`);
+    } else if (code === 'payload-too-large') {
+      this.setNotice('error', `${peer.device.deviceName}：${message || '内容超过上限'}`);
+    } else {
+      this.logger(`${peer.device.deviceName} 返回错误 ${code}：${message}`);
+    }
+    this.notify();
+  }
+
+  // ── 定时任务 ─────────────────────────────────────────────────
+
+  private startTimers(): void {
+    const heartbeat = setInterval(() => this.heartbeat(), LAN_CLIPBOARD_HEARTBEAT_INTERVAL_MS);
+    heartbeat.unref?.();
+    this.timers.add(heartbeat);
+
+    const tick = setInterval(() => this.tick(), TICK_INTERVAL_MS);
+    tick.unref?.();
+    this.timers.add(tick);
+  }
+
+  private heartbeat(): void {
+    const now = this.now();
+    for (const peer of this.peers.values()) {
+      const link = peer.link;
+      if (!link?.isOpen()) continue;
+      if (now - peer.lastFrameAt > LAN_CLIPBOARD_HEARTBEAT_TIMEOUT_MS) {
+        // 对端休眠或掉线：TCP 不一定立刻知道，靠心跳收尾
+        link.close();
+        continue;
+      }
+      link.send({ type: 'ping', sentAt: now });
+    }
+  }
+
+  private tick(): void {
+    const expired = this.pairing.sweep();
+    if (expired.length === 0) return;
+    for (const deviceId of expired) {
+      const peer = this.peers.get(deviceId);
+      this.setNotice('error', `与 ${peer?.device.deviceName ?? '设备'} 的配对码已过期`);
+    }
+    this.notify();
+  }
+
+  // ── 辅助 ─────────────────────────────────────────────────────
+
+  private findPeerRecord(deviceId: string): LanClipboardPeerRecord | undefined {
+    return this.config?.peers.find(peer => peer.deviceId === deviceId);
+  }
+
+  private addHistory(entry: Omit<LanClipboardHistoryEntry, 'id' | 'at'>): void {
+    const keptContent = entry.content !== undefined
+      ? truncateContent(entry.kind, entry.content)
+      : undefined;
+    this.history.unshift({
+      ...entry,
+      content: keptContent,
+      id: this.historySeq++,
+      at: this.now()
+    });
+    if (this.history.length > MAX_HISTORY) {
+      this.history.length = MAX_HISTORY;
+    }
+  }
+
+  private setNotice(level: LanClipboardNotice['level'], message: string): void {
+    this.notice = { level, message, at: this.now() };
+  }
+
+  private sendError(link: LanClipboardLink, code: LanClipboardErrorCode, message: string): void {
+    link.send({ type: 'error', code, message: message.slice(0, 300) });
+  }
+
+  private notify(): void {
+    if (this.listeners.size === 0) return;
+    const status = this.getStatus();
+    for (const listener of this.listeners) {
+      try {
+        listener(status);
+      } catch (error) {
+        this.logger(`状态订阅者抛错：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+}
+
+function truncateContent(kind: LanClipboardKind, content: string): string | undefined {
+  if (kind === 'text') {
+    return content.length > HISTORY_TEXT_CONTENT_LIMIT
+      ? content.slice(0, HISTORY_TEXT_CONTENT_LIMIT)
+      : content;
+  }
+  return content.length > HISTORY_IMAGE_CONTENT_LIMIT ? undefined : content;
+}
+
+function buildPreview(kind: LanClipboardKind, content: string, byteLength: number): string {
+  if (kind === 'image') return `图片 · ${formatBytes(byteLength)}`;
+  const singleLine = content.replace(/\s+/gu, ' ').trim();
+  if (singleLine.length === 0) return '（空文本）';
+  return singleLine.length > 120 ? `${singleLine.slice(0, 120)}…` : singleLine;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

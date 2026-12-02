@@ -15,7 +15,10 @@
 
 export const LAN_CLIPBOARD_PROTOCOL_VERSION = 1
 
-/** 主通道（ws）。所有设备都既是服务端也是客户端，因此这个端口要固定。 */
+/**
+ * 主通道（TCP）。所有设备都既是服务端也是客户端，因此这个端口尽量固定；
+ * 被占用时实际监听的端口会回退成随机端口，由 UDP 广播把真实端口告诉对端。
+ */
 export const LAN_CLIPBOARD_DEFAULT_PORT = 43118
 
 /** 发现通道（UDP 广播）。只用来交换「我是谁、在哪个端口」，不传内容。 */
@@ -41,6 +44,29 @@ export const LAN_CLIPBOARD_PAIRING_CODE_LENGTH = 6
 
 /** 配对码有效期：够用户在两台机器之间看一眼，又不会长期有效。 */
 export const LAN_CLIPBOARD_PAIRING_TTL_MS = 2 * 60 * 1000
+
+/**
+ * 单帧上限。
+ * 10MB 的图片转成 base64 是 13.3MB，再加 JSON 外壳与转义，留到 24MB。
+ * 这是「读多少」的硬边界：超过就直接断开，不能让对端用一个不换行的
+ * 长连接把本机内存撑爆。
+ */
+export const LAN_CLIPBOARD_MAX_FRAME_BYTES = 24 * 1024 * 1024
+
+/** UDP 广播间隔。3 秒一次，对端关掉后 12 秒内在列表里消失。 */
+export const LAN_CLIPBOARD_ANNOUNCE_INTERVAL_MS = 3_000
+
+/** 发现记录过期时间。 */
+export const LAN_CLIPBOARD_PEER_TTL_MS = 12_000
+
+/** 心跳间隔。TCP 断线不一定立刻可知（比如对端休眠），靠心跳兜住。 */
+export const LAN_CLIPBOARD_HEARTBEAT_INTERVAL_MS = 15_000
+
+/** 多久没收到任何消息判定断线。留三个心跳周期。 */
+export const LAN_CLIPBOARD_HEARTBEAT_TIMEOUT_MS = 45_000
+
+/** 重连退避上限。 */
+export const LAN_CLIPBOARD_RECONNECT_MAX_MS = 30_000
 
 export type LanClipboardKind = 'text' | 'image'
 
@@ -70,8 +96,8 @@ export interface LanClipboardDevice {
 }
 
 export type LanClipboardMessage =
-  | { type: 'hello'; protocolVersion: number; device: LanClipboardDevice; paired: boolean }
-  | { type: 'hello-ack'; protocolVersion: number; device: LanClipboardDevice; paired: boolean }
+  | { type: 'hello'; protocolVersion: number; device: LanClipboardDevice; paired: boolean; token?: string }
+  | { type: 'hello-ack'; protocolVersion: number; device: LanClipboardDevice; paired: boolean; token?: string }
   | { type: 'pair-request'; device: LanClipboardDevice }
   | { type: 'pair-challenge'; code: string; expiresAt: number }
   | { type: 'pair-result'; ok: boolean; secret?: string; reason?: string }
@@ -243,7 +269,8 @@ export function parseLanClipboardMessage(raw: unknown): LanClipboardMessage {
         type: message.type,
         protocolVersion: Number(message.protocolVersion),
         device: normalizeDeviceInfo(message.device),
-        paired: message.paired === true
+        paired: message.paired === true,
+        token: typeof message.token === 'string' && isSha256Hex(message.token) ? message.token : undefined
       }
     case 'pair-request':
       return { type: 'pair-request', device: normalizeDeviceInfo(message.device) }
@@ -305,5 +332,64 @@ function isLanClipboardErrorCode(value: string): value is LanClipboardErrorCode 
       return true
     default:
       return false
+  }
+}
+
+/**
+ * UDP 广播包。只用来回答「我是谁、在哪个端口、要不要配对」，
+ * 不含任何剪贴板内容 —— 广播是明文且同网段任何人都能收到的。
+ */
+export interface LanClipboardAnnounce {
+  type: 'announce'
+  protocolVersion: number
+  device: LanClipboardDevice
+  /** 本机是否还接受新的配对（已关闭同步时为 false，对端就不用白连）。 */
+  pairingAvailable: boolean
+}
+
+export function buildAnnouncePacket(device: LanClipboardDevice, pairingAvailable: boolean): string {
+  const announce: LanClipboardAnnounce = {
+    type: 'announce',
+    protocolVersion: LAN_CLIPBOARD_PROTOCOL_VERSION,
+    device,
+    pairingAvailable
+  }
+  return JSON.stringify(announce)
+}
+
+/**
+ * 解析广播包。
+ *
+ * 与 parseLanClipboardMessage 不同，这里**不抛错**：UDP 端口上什么都能收到
+ * ——别的软件的广播、发错的包、刻意构造的垃圾。解析失败就返回 null 静默丢弃，
+ * 否则一条垃圾包就能让整个发现循环挂掉。
+ */
+export function parseAnnouncePacket(raw: unknown): LanClipboardAnnounce | null {
+  let value = raw;
+  // ArrayBuffer.isView 而不是 instanceof Uint8Array：渲染进程与 Node 端
+  // 可能来自不同的 realm，instanceof 在跨 realm 时会误判成「不是字节数组」，
+  // 于是一条本来合法的广播包被当成未知对象丢掉。
+  if (typeof raw === 'string' || ArrayBuffer.isView(raw)) {
+    try {
+      const text = typeof raw === 'string'
+        ? raw
+        : new TextDecoder().decode(raw as ArrayBufferView);
+      value = JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (record.type !== 'announce') return null
+  try {
+    return {
+      type: 'announce',
+      protocolVersion: Number(record.protocolVersion),
+      device: normalizeDeviceInfo(record.device),
+      pairingAvailable: record.pairingAvailable === true
+    }
+  } catch {
+    return null
   }
 }
