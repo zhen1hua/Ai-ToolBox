@@ -1290,7 +1290,8 @@
       "startup": "起動",
       "models": "モデル管理",
       "mysqlSync": "MySQL 同期",
-      "lanClipboard": "LAN クリップボード"
+      "lanClipboard": "LAN クリップボード",
+      "projectBackup": "プロジェクトバックアップ"
     },
     "selectSection": "設定項目を選択",
     "settingsMenu": "設定ナビゲーション",

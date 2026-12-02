@@ -28,6 +28,16 @@ import type {
   LanClipboardWebAccessView
 } from './lan-clipboard';
 import type {
+  BackupOutcome,
+  BackupVersionEntry,
+  DiffLineRow,
+  DiscoveredProject,
+  ProjectBackupActionResult,
+  ProjectBackupOverview,
+  ProjectBackupSchedule,
+  VersionDiffResult
+} from './project-backup';
+import type {
   CloudSyncManifest,
   CloudSyncManifestSaveOptions,
   CloudSyncManifestSaveResult
@@ -306,6 +316,24 @@ export default interface ElectronApi {
     /** 手机浏览器接入的二维码、访问地址与配对码 */
     getWebInfo: () => Promise<LanClipboardWebAccessView>
     onStatus: (callback: (status: LanClipboardStatus) => void) => () => void
+  }
+
+  /** 项目 git 备份：扫描、配置、备份动作、版本时间线与 diff */
+  projectBackup: {
+    getOverview: () => Promise<ProjectBackupOverview | ProjectBackupActionResult>
+    scan: (watchDirs?: string[]) => Promise<DiscoveredProject[] | ProjectBackupActionResult>
+    setBackupRoot: (root: string) => Promise<ProjectBackupActionResult>
+    setWatchDirs: (dirs: string[]) => Promise<ProjectBackupActionResult>
+    setSchedule: (schedule: ProjectBackupSchedule) => Promise<ProjectBackupActionResult>
+    addProject: (projectPath: string) => Promise<ProjectBackupActionResult>
+    removeProject: (projectPath: string) => Promise<ProjectBackupActionResult>
+    setEnabled: (projectPath: string, enabled: boolean) => Promise<ProjectBackupActionResult>
+    setCustomRules: (projectPath: string, rulesText: string) => Promise<ProjectBackupActionResult>
+    backupNow: (projectPath: string, message?: string) => Promise<BackupOutcome | ProjectBackupActionResult>
+    listVersions: (projectPath: string, depth?: number) => Promise<BackupVersionEntry[] | ProjectBackupActionResult>
+    diffVersions: (projectPath: string, from: string, to: string) => Promise<VersionDiffResult | ProjectBackupActionResult>
+    diffFile: (projectPath: string, from: string, to: string, filepath: string) =>
+      Promise<{ rows: DiffLineRow[]; tooLarge: boolean } | ProjectBackupActionResult>
   }
 
   // 应用信息和更新

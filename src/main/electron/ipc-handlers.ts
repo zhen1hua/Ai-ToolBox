@@ -22,6 +22,7 @@ import { registerGithubFetchIpcHandlers } from "./github-fetch-ipc";
 import { registerWorkbuddyStoreIpcHandlers } from "./workbuddy-store-ipc";
 import { registerMysqlSyncIpcHandlers } from "./mysql-sync-ipc";
 import { registerLanClipboardIpcHandlers } from "./lan-clipboard-ipc";
+import { registerProjectBackupIpcHandlers } from "./project-backup-ipc";
 import { registerSpecSyncIpcHandlers } from "../spec-sync/spec-sync-ipc";
 
 /**
@@ -48,6 +49,7 @@ class IpcHandlers {
     registerWorkbuddyStoreIpcHandlers();
     registerMysqlSyncIpcHandlers();
     registerLanClipboardIpcHandlers();
+    registerProjectBackupIpcHandlers();
     registerSpecSyncIpcHandlers();
   }
 

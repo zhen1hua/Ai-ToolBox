@@ -1290,7 +1290,8 @@
       "startup": "Startup",
       "models": "Model management",
       "mysqlSync": "MySQL Sync",
-      "lanClipboard": "LAN clipboard"
+      "lanClipboard": "LAN clipboard",
+      "projectBackup": "Project backup"
     },
     "selectSection": "Choose a settings section",
     "settingsMenu": "Settings navigation",

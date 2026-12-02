@@ -1290,7 +1290,8 @@
       "startup": "启动",
       "models": "模型管理",
       "mysqlSync": "MySQL 同步",
-      "lanClipboard": "局域网剪贴板"
+      "lanClipboard": "局域网剪贴板",
+      "projectBackup": "项目备份"
     },
     "selectSection": "选择设置项",
     "settingsMenu": "设置导航",

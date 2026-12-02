@@ -44,7 +44,9 @@ function normalizeTarget(raw: unknown): ProjectBackupTarget | null {
     name: typeof target.name === 'string' && target.name !== '' ? target.name : path.basename(target.path),
     enabled: target.enabled === true,
     remoteUrl: typeof target.remoteUrl === 'string' && target.remoteUrl !== '' ? target.remoteUrl : undefined,
-    remoteToken: typeof target.remoteToken === 'string' && target.remoteToken !== '' ? target.remoteToken : undefined
+    remoteToken: typeof target.remoteToken === 'string' && target.remoteToken !== '' ? target.remoteToken : undefined,
+    customRulesText:
+      typeof target.customRulesText === 'string' && target.customRulesText !== '' ? target.customRulesText : undefined
   }
 }
 

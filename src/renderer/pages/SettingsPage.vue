@@ -49,6 +49,7 @@
 
                 <!-- 局域网剪贴板共享（文字与图片） -->
                 <LanClipboardSettings v-if="capabilities.lanClipboard && activeSettingKey === 'lan-clipboard'" />
+                <ProjectBackupSettings v-if="activeSettingKey === 'project-backup'" />
 
                 <!-- 通用设置：外观、语言、技能下载目录 -->
                 <template v-if="activeSettingKey === 'general'">
@@ -91,7 +92,7 @@
 import { ref, reactive, onMounted, onBeforeUnmount, computed, nextTick, watch } from "vue";
 import { useI18n } from '~/composables/useI18n'
 import { NScrollbar, NSelect, useMessage } from "naive-ui";
-import { Clipboard, Cloud, Database, Flask, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Server, Settings, Terminal2, Wifi } from "@vicons/tabler";
+import { Clipboard, Cloud, Database, Flask, GitBranch, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Server, Settings, Terminal2, Wifi } from "@vicons/tabler";
 import LaboratoryPanel from "@/components/example/LaboratoryPanel.vue";
 import ModelsPage from "@/pages/ModelsPage.vue";
 import ModelNavTree from "@/components/models/ModelNavTree.vue";
@@ -105,6 +106,7 @@ import DataManagementSettings from "@/components/settings/DataManagementSettings
 import DataSyncSettings from "@/components/settings/DataSyncSettings.vue";
 import MysqlSyncSettings from "@/components/settings/MysqlSyncSettings.vue";
 import LanClipboardSettings from "@/components/settings/LanClipboardSettings.vue";
+import ProjectBackupSettings from "@/components/settings/ProjectBackupSettings.vue";
 import LanguageSettings from "@/components/settings/LanguageSettings.vue";
 import NetworkProxySettings from "@/components/settings/NetworkProxySettings.vue";
 import SettingsNav from "@/components/settings/SettingsNav.vue";
@@ -240,6 +242,7 @@ const settingItems = computed(() => {
         { label: t('settings.sections.dataManagement'), key: "data-management", icon: Database, visible: true },
         { label: t('settings.sections.mysqlSync'), key: "mysql-sync", icon: Server, visible: capabilities.mysqlSync },
         { label: t('settings.sections.lanClipboard'), key: "lan-clipboard", icon: Clipboard, visible: capabilities.lanClipboard },
+        { label: t('settings.sections.projectBackup'), key: "project-backup", icon: GitBranch, visible: true },
         { label: t('settings.sections.general'), key: "general", icon: Settings, visible: true },
         { label: t('settings.sections.startup'), key: "startup-behavior", icon: Rocket, visible: capabilities.startup },
         { label: t('settings.sections.close'), key: "close-behavior", icon: Power, visible: capabilities.tray },

@@ -1290,7 +1290,8 @@
       "startup": "Avvio",
       "models": "Gestione modelli",
       "mysqlSync": "Sincronizzazione MySQL",
-      "lanClipboard": "Appunti LAN"
+      "lanClipboard": "Appunti LAN",
+      "projectBackup": "Backup progetti"
     },
     "selectSection": "Scegli una sezione delle impostazioni",
     "settingsMenu": "Navigazione impostazioni",

@@ -28,6 +28,8 @@ export interface ProjectBackupTarget {
   remoteUrl?: string
   /** 可选：远端访问令牌（明文存本机，与现有配置文件的安全级别一致）。 */
   remoteToken?: string
+  /** 可选：该项目的自定义排除规则（.gitignore 语法文本，按行）。 */
+  customRulesText?: string
 }
 
 /** 一次备份的结果。 */

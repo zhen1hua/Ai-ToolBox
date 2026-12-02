@@ -88,7 +88,6 @@ export async function scanProjects(rootDirs: string[], options: ScanOptions = {}
     // 标志检测：.git 单独判（是目录），其余按文件判。
     const markers: string[] = []
     let hasGit = false
-    let children: string[] | null = null
 
     for (const marker of [...PROJECT_MARKERS, GIT_DIR]) {
       let hit = false

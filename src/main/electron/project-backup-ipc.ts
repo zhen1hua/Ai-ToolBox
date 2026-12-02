@@ -1,0 +1,130 @@
+/**
+ * 项目备份的 IPC（主进程）。
+ *
+ * 全部是渲染进程主动拉的请求-响应模式：备份动作的进度暂不推送，
+ * 备份完成由前端重新拉 overview（第三批定时备份时再考虑主动推送）。
+ */
+
+import { ipcMain } from 'electron'
+
+import type { ProjectBackupActionResult } from '../../shared/types/project-backup'
+import { projectBackupService } from '../project-backup/service'
+
+function ok(): ProjectBackupActionResult {
+  return { success: true }
+}
+
+function failure(error: unknown): ProjectBackupActionResult {
+  return { success: false, error: error instanceof Error ? error.message : String(error) }
+}
+
+async function handle<T>(fn: () => Promise<T>): Promise<T | ProjectBackupActionResult> {
+  try {
+    return await fn()
+  } catch (error) {
+    return failure(error)
+  }
+}
+
+export function registerProjectBackupIpcHandlers(): void {
+  ipcMain.handle('project-backup:get-overview', async () =>
+    handle(() => projectBackupService.getOverview())
+  )
+
+  ipcMain.handle('project-backup:scan', async (_event, watchDirs?: unknown) =>
+    handle(() => projectBackupService.scan(Array.isArray(watchDirs) ? (watchDirs as string[]) : undefined))
+  )
+
+  ipcMain.handle('project-backup:set-backup-root', async (_event, root: unknown) =>
+    handle(async () => {
+      if (typeof root !== 'string' || root === '') throw new Error('备份位置无效')
+      await projectBackupService.setBackupRoot(root)
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:set-watch-dirs', async (_event, dirs: unknown) =>
+    handle(async () => {
+      if (!Array.isArray(dirs) || dirs.some((d) => typeof d !== 'string')) throw new Error('扫描目录列表无效')
+      await projectBackupService.setWatchDirs(dirs as string[])
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:set-schedule', async (_event, schedule: unknown) =>
+    handle(async () => {
+      const s = (schedule ?? {}) as Record<string, unknown>
+      const mode = s.mode === 'interval' || s.mode === 'daily' ? s.mode : 'manual'
+      const intervalHours = Number.isFinite(Number(s.intervalHours)) ? Math.max(1, Math.floor(Number(s.intervalHours))) : 6
+      const dailyTime = typeof s.dailyTime === 'string' && /^\d{2}:\d{2}$/.test(s.dailyTime) ? s.dailyTime : '12:00'
+      await projectBackupService.setSchedule({ mode, intervalHours, dailyTime })
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:add-project', async (_event, projectPath: unknown) =>
+    handle(async () => {
+      if (typeof projectPath !== 'string' || projectPath === '') throw new Error('项目路径无效')
+      await projectBackupService.addProject(projectPath)
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:remove-project', async (_event, projectPath: unknown) =>
+    handle(async () => {
+      if (typeof projectPath !== 'string' || projectPath === '') throw new Error('项目路径无效')
+      await projectBackupService.removeProject(projectPath)
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:set-enabled', async (_event, projectPath: unknown, enabled: unknown) =>
+    handle(async () => {
+      if (typeof projectPath !== 'string' || typeof enabled !== 'boolean') throw new Error('参数无效')
+      await projectBackupService.setProjectEnabled(projectPath, enabled)
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:set-custom-rules', async (_event, projectPath: unknown, rulesText: unknown) =>
+    handle(async () => {
+      if (typeof projectPath !== 'string' || typeof rulesText !== 'string') throw new Error('参数无效')
+      await projectBackupService.setCustomRules(projectPath, rulesText)
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:backup-now', async (_event, projectPath: unknown, message?: unknown) =>
+    handle(() =>
+      projectBackupService.backupNow(
+        typeof projectPath === 'string' ? projectPath : '',
+        typeof message === 'string' && message !== '' ? message : undefined
+      )
+    )
+  )
+
+  ipcMain.handle('project-backup:list-versions', async (_event, projectPath: unknown, depth?: unknown) =>
+    handle(() =>
+      projectBackupService.listVersions(
+        typeof projectPath === 'string' ? projectPath : '',
+        typeof depth === 'number' ? depth : 100
+      )
+    )
+  )
+
+  ipcMain.handle('project-backup:diff-versions', async (_event, projectPath: unknown, from: unknown, to: unknown) =>
+    handle(() => {
+      if (typeof from !== 'string' || typeof to !== 'string') throw new Error('版本参数无效')
+      return projectBackupService.diffVersions(projectPath as string, from, to)
+    })
+  )
+
+  ipcMain.handle('project-backup:diff-file', async (_event, projectPath: unknown, from: unknown, to: unknown, filepath: unknown) =>
+    handle(() => {
+      if (typeof from !== 'string' || typeof to !== 'string' || typeof filepath !== 'string') {
+        throw new Error('参数无效')
+      }
+      return projectBackupService.diffFile(projectPath as string, from, to, filepath)
+    })
+  )
+}

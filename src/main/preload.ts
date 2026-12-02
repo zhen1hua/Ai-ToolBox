@@ -280,6 +280,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return () => ipcRenderer.removeListener('lan-clipboard:paste-request', listener);
     },
   },
+  // 项目 git 备份（扫描、备份、版本时间线、diff）
+  projectBackup: {
+    getOverview: () => ipcRenderer.invoke('project-backup:get-overview'),
+    scan: (watchDirs?: string[]) => ipcRenderer.invoke('project-backup:scan', watchDirs),
+    setBackupRoot: (root: string) => ipcRenderer.invoke('project-backup:set-backup-root', root),
+    setWatchDirs: (dirs: string[]) => ipcRenderer.invoke('project-backup:set-watch-dirs', dirs),
+    setSchedule: (schedule: any) => ipcRenderer.invoke('project-backup:set-schedule', schedule),
+    addProject: (projectPath: string) => ipcRenderer.invoke('project-backup:add-project', projectPath),
+    removeProject: (projectPath: string) => ipcRenderer.invoke('project-backup:remove-project', projectPath),
+    setEnabled: (projectPath: string, enabled: boolean) =>
+      ipcRenderer.invoke('project-backup:set-enabled', projectPath, enabled),
+    setCustomRules: (projectPath: string, rulesText: string) =>
+      ipcRenderer.invoke('project-backup:set-custom-rules', projectPath, rulesText),
+    backupNow: (projectPath: string, message?: string) =>
+      ipcRenderer.invoke('project-backup:backup-now', projectPath, message),
+    listVersions: (projectPath: string, depth?: number) =>
+      ipcRenderer.invoke('project-backup:list-versions', projectPath, depth),
+    diffVersions: (projectPath: string, from: string, to: string) =>
+      ipcRenderer.invoke('project-backup:diff-versions', projectPath, from, to),
+    diffFile: (projectPath: string, from: string, to: string, filepath: string) =>
+      ipcRenderer.invoke('project-backup:diff-file', projectPath, from, to, filepath),
+  },
   // 应用信息和更新
   app: {
     isMacAppStore: process.mas === true,
