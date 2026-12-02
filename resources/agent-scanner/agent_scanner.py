@@ -1147,7 +1147,7 @@ def _protected_project_roots():
 
     清理临时文件时，位于这些根之下的任何目录都会被跳过，即使名字命中清理目标。
     来源：
-      1. 扫描器脚本所在项目根（HERE 与其父目录）——开发态即 D:////ai-gist。
+      1. 扫描器脚本所在项目根（HERE 与其父目录）——开发态即 D:////xiaoma-guohe。
       2. 宿主 Electron 主进程经环境变量 AGENT_SCANNER_PROTECT_PATHS 注入的路径
          （应用自身 app.getAppPath() 与运行目录），覆盖打包/冷启动等场景。
     """
@@ -1163,7 +1163,7 @@ def _protected_project_roots():
 
     _add(HERE)
     _add(os.path.dirname(HERE))            # resources/
-    _add(os.path.dirname(os.path.dirname(HERE)))  # 项目根 D://ai-gist
+    _add(os.path.dirname(os.path.dirname(HERE)))  # 项目根 D://xiaoma-guohe
     raw = os.environ.get("AGENT_SCANNER_PROTECT_PATHS", "")
     for part in re.split(r"[;:]", raw):
         if part.strip():
