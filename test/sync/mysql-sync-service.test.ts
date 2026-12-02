@@ -13,6 +13,7 @@ import type {
   MysqlSyncPushResult
 } from '@shared/types/mysql-sync'
 import { MysqlSyncService, checkMysqlSyncSafety } from '../../src/renderer/lib/services/mysql-sync.service'
+import { createStableChecksum } from '../../src/shared/data-checksum'
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -159,6 +160,32 @@ describe('MysqlSyncService 远端变更', () => {
     )
     const titles = (getData().prompts || []).map((record: any) => record.title).sort()
     expect(titles).toEqual(['一', '别处写的'])
+  })
+
+  it('刚拉到的远端记录不会被原样推回去（避免回声）', async () => {
+    const server = new FakeServer()
+    const foreign = [prompt('p-9', '别处写的'), prompt('p-8', '别处写的二')]
+    await server.push({
+      deviceId: 'device-other',
+      upserts: foreign.map(record => ({
+        collection: 'prompts',
+        recordKey: `uuid:${record.uuid}`,
+        payload: JSON.stringify(record),
+        contentHash: createStableChecksum(record),
+        deleted: false
+      })),
+      deletes: []
+    })
+
+    const { service } = createService({ prompts: [] }, server)
+    const first = await service.runOnce()
+
+    expect(first.pulled).toBe(2)
+    expect(first.pushed).toBe(0)
+
+    // 下一轮同样不该推：基线已经包含这些远端行
+    const second = await service.runOnce()
+    expect(second.pushed).toBe(0)
   })
 
   it('只改内容、条数不变时也会写回', async () => {

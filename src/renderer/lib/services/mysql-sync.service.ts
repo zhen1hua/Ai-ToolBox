@@ -279,7 +279,14 @@ export class MysqlSyncService {
 
     // 4. 推送：以「合并后的数据」为准，和基线比差量
     const nextBaselineSource = changed ? mergeResult.data : localData
-    const plan = diffDatasetForPush(nextBaselineSource, baseline, { now: this.now() })
+    // 本轮从远端读到的行视作「已经同步过」：它们的 payload 就是远端现状，
+    // 不该因为刚写进本机就被当成本地改动再推回去（否则每台机器都会回声一趟，
+    // 拉到 N 条就又推 N 条，白白翻倍写入量）
+    const pushBaseline: MysqlSyncRecordIndex = {
+      ...baseline,
+      ...createRecordIndex(remoteRecords)
+    }
+    const plan = diffDatasetForPush(nextBaselineSource, pushBaseline, { now: this.now() })
     let pushed = 0
 
     if (plan.upserts.length > 0 || plan.deletes.length > 0) {
