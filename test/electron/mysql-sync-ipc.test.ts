@@ -49,6 +49,7 @@ describe('MySQL 同步 IPC', () => {
   let dir: string
   let store: InstanceType<typeof MysqlSyncConfigStore>
   let client: { testConnection: ReturnType<typeof vi.fn>; ensureSchema: ReturnType<typeof vi.fn> }
+  let repository: { pullRecords: ReturnType<typeof vi.fn>; pushRecords: ReturnType<typeof vi.fn> }
 
   beforeEach(async () => {
     hoisted.handlers.clear()
@@ -66,7 +67,11 @@ describe('MySQL 同步 IPC', () => {
       testConnection: vi.fn(async () => ({ success: true, serverVersion: '8.0.36' })),
       ensureSchema: vi.fn(async () => ({ success: true, tables: ['aigist_sync_meta'] }))
     }
-    registerMysqlSyncIpcHandlers({ store, client: client as any })
+    repository = {
+      pullRecords: vi.fn(async () => ({ success: true, records: [], cursor: 0, hasMore: false })),
+      pushRecords: vi.fn(async () => ({ success: true, pushed: 0, cursor: 0 }))
+    }
+    registerMysqlSyncIpcHandlers({ store, client: client as any, repository: repository as any })
   })
 
   afterEach(async () => {
@@ -79,11 +84,13 @@ describe('MySQL 同步 IPC', () => {
     return handler({}, ...args)
   }
 
-  it('注册了 5 个 handler', () => {
+  it('注册了 7 个 handler', () => {
     expect([...hoisted.handlers.keys()].sort()).toEqual([
       'mysql-sync:clear-config',
       'mysql-sync:ensure-schema',
       'mysql-sync:get-config',
+      'mysql-sync:pull',
+      'mysql-sync:push',
       'mysql-sync:save-config',
       'mysql-sync:test-connection'
     ])
@@ -137,5 +144,51 @@ describe('MySQL 同步 IPC', () => {
     await invoke('mysql-sync:clear-config')
 
     await expect(invoke('mysql-sync:get-config')).resolves.toBeNull()
+  })
+
+  it('没保存配置时拉取直接返回 config 错误', async () => {
+    const result = await invoke('mysql-sync:pull', { sinceVersion: 0 })
+    expect(result.success).toBe(false)
+    expect(result.errorCode).toBe('config')
+    expect(repository.pullRecords).not.toHaveBeenCalled()
+  })
+
+  it('拉取用已保存的 workspace 与密码', async () => {
+    await invoke('mysql-sync:save-config', { ...formConfig, password: 'pw' })
+
+    await invoke('mysql-sync:pull', { sinceVersion: 5, limit: 50 })
+
+    expect(repository.pullRecords).toHaveBeenCalledWith(
+      expect.objectContaining({ password: 'pw', host: 'db.example.com' }),
+      'aigist_',
+      'team-a',
+      5,
+      50
+    )
+  })
+
+  it('推送时 workspace 取自配置，渲染层传的同名字段无效', async () => {
+    await invoke('mysql-sync:save-config', { ...formConfig, password: 'pw' })
+
+    await invoke('mysql-sync:push', {
+      deviceId: 'device-1',
+      workspaceId: 'hijack',
+      upserts: [],
+      deletes: []
+    })
+
+    expect(repository.pushRecords).toHaveBeenCalledWith(
+      expect.anything(),
+      'aigist_',
+      'team-a',
+      expect.objectContaining({ deviceId: 'device-1' })
+    )
+  })
+
+  it('推送参数不是对象时返回 config 错误', async () => {
+    await invoke('mysql-sync:save-config', { ...formConfig, password: 'pw' })
+    const result = await invoke('mysql-sync:push', 'not-an-object')
+    expect(result.success).toBe(false)
+    expect(result.errorCode).toBe('config')
   })
 })

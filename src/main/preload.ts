@@ -247,6 +247,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveConfig: (config: any) => ipcRenderer.invoke('mysql-sync:save-config', config),
     testConnection: (config: any) => ipcRenderer.invoke('mysql-sync:test-connection', config),
     ensureSchema: (config: any) => ipcRenderer.invoke('mysql-sync:ensure-schema', config),
+    pull: (request: any) => ipcRenderer.invoke('mysql-sync:pull', request),
+    push: (request: any) => ipcRenderer.invoke('mysql-sync:push', request),
     clearConfig: () => ipcRenderer.invoke('mysql-sync:clear-config'),
   },
   // 应用信息和更新

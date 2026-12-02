@@ -5,6 +5,8 @@
  * 主进程用 Electron safeStorage 加密后落盘，读取配置时只返回 hasPassword 标记，不回传明文。
  */
 
+import type { MysqlSyncRecordDraft, MysqlSyncRecordRow } from '../mysql-sync-protocol'
+
 /** 连接参数（不含密码） */
 export interface MysqlSyncConnection {
   host: string
@@ -72,4 +74,36 @@ export const DEFAULT_MYSQL_SYNC_CONFIG: Omit<MysqlSyncConfig, 'host' | 'user' | 
   allowSelfSigned: false,
   tablePrefix: 'aigist_',
   enabled: true
+}
+
+/** 一次增量拉取的入参；workspace 由主进程按已保存配置决定，渲染层传不了 */
+export interface MysqlSyncPullRequest {
+  /** 只取 version 大于它的行；首次传 0 */
+  sinceVersion: number
+  /** 单次上限，默认 500，最大 5000 */
+  limit?: number
+}
+
+export interface MysqlSyncPullResult extends MysqlSyncResult {
+  records?: MysqlSyncRecordRow[]
+  /** 本批读完之后该设备应记住的游标（本批最大 version，没有新数据时等于入参） */
+  cursor?: number
+  /** 还有没读完的数据，调用方应继续拉 */
+  hasMore?: boolean
+}
+
+export interface MysqlSyncPushRequest {
+  deviceId: string
+  deviceName?: string
+  /** 新增或修改的存活记录 */
+  upserts: MysqlSyncRecordDraft[]
+  /** 删除标记 */
+  deletes: MysqlSyncRecordDraft[]
+}
+
+export interface MysqlSyncPushResult extends MysqlSyncResult {
+  /** 写入条数（upserts + deletes） */
+  pushed?: number
+  /** 写入后服务端的游标 */
+  cursor?: number
 }

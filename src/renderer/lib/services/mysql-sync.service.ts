@@ -1,0 +1,476 @@
+/**
+ * MySQL 同步编排（阶段 C2，渲染进程）。
+ *
+ * 一轮同步的顺序：
+ *   1. 读出本机数据（含删除标记）与上次游标、基线
+ *   2. 从 MySQL 增量拉取远端行 → 拼成数据集
+ *   3. mergeCloudSyncData 三方合并（基线用空对象：远端每行都是「已合并结果」）
+ *   4. 安全检查通过后写回本机
+ *   5. 与基线比对算差量 → 推送 → 记下新基线与游标
+ *
+ * 这里不碰 SQL：读写全部通过 transport（主进程 IPC）完成。
+ * 也不实现合并规则：直接复用 cloud-sync-engine，避免出现两套口径。
+ */
+
+import {
+  mergeCloudSyncData,
+  type CloudSyncConflict,
+  type CloudSyncDataSet,
+  type CloudSyncMergeSummary
+} from '@shared/cloud-sync-engine'
+import {
+  createRecordIndex,
+  datasetToRecords,
+  diffDatasetForPush,
+  recordsToDataset,
+  type MysqlSyncRecordIndex,
+  type MysqlSyncRecordRow,
+  type MysqlSyncSkippedRecord
+} from '@shared/mysql-sync-protocol'
+import type {
+  MysqlSyncPullRequest,
+  MysqlSyncPullResult,
+  MysqlSyncPushRequest,
+  MysqlSyncPushResult
+} from '@shared/types/mysql-sync'
+import { DatabaseServiceManager } from './database-manager.service'
+import { createAppSettingsBackupIdentity, type BackupDeviceIdentity } from './local-backup.service'
+
+/** 本地状态键：放在 syncMetadata 表里，不参与同步、写回时也保留 */
+export const MYSQL_SYNC_STATE_KEY = 'mysqlSync.state'
+export const MYSQL_SYNC_BASELINE_KEY = 'mysqlSync.baseline'
+
+/** 单轮最多拉多少页，防止远端数据异常时无限循环 */
+const MAX_PULL_PAGES = 50
+const PULL_PAGE_SIZE = 500
+
+export interface MysqlSyncLocalState {
+  workspaceId: string
+  /** 已经读到的远端最大 version */
+  cursor: number
+  lastSyncedAt?: string
+}
+
+export interface MysqlSyncTransport {
+  pull(request: MysqlSyncPullRequest): Promise<MysqlSyncPullResult>
+  push(request: MysqlSyncPushRequest): Promise<MysqlSyncPushResult>
+}
+
+export interface MysqlSyncDatabaseClient {
+  exportAllDataForSync(): Promise<{ success: boolean; data?: CloudSyncDataSet; error?: string; message?: string }>
+  replaceAllData(
+    data: CloudSyncDataSet,
+    options?: { preserveSyncMetadata?: boolean }
+  ): Promise<{ success: boolean; error?: string; message?: string }>
+  getLocalSyncMetadata?<T = any>(key: string): Promise<T | null>
+  setLocalSyncMetadata?<T = any>(key: string, value: T): Promise<void>
+}
+
+export interface MysqlSyncServiceDeps {
+  database?: MysqlSyncDatabaseClient
+  transport?: MysqlSyncTransport
+  identity?: BackupDeviceIdentity
+  /** 设备名，仅用于在远端标记是谁同步过 */
+  getDeviceName?: () => Promise<string | undefined>
+  now?: () => Date
+}
+
+export interface MysqlSyncRunResult {
+  success: boolean
+  error?: string
+  errorCode?: string
+  /** 本轮读到的远端行数 */
+  pulled: number
+  /** 本轮推送的行数 */
+  pushed: number
+  /** 是否把合并结果写回了本机 */
+  appliedLocal: boolean
+  summary?: CloudSyncMergeSummary
+  /** 需要用户在界面上选择保留哪一方的记录 */
+  conflicts?: CloudSyncConflict[]
+  /** 反序列化失败被跳过的远端行 */
+  skipped?: MysqlSyncSkippedRecord[]
+  cursor?: number
+}
+
+export interface MysqlSyncRunOptions {
+  /** 允许单次合并删掉大量记录（默认拒绝，避免一次错误合并清空数据） */
+  allowMassDeletion?: boolean
+}
+
+/** 合并结果对本机数据的破坏性检查：某个集合要删掉的比例过高时中止 */
+export interface MysqlSyncSafetyReport {
+  blocked: boolean
+  collection?: string
+  localCount?: number
+  mergedCount?: number
+}
+
+/**
+ * 合并结果与当前数据对比，判断是否「像是一次错误合并」。
+ *
+ * 只在大批量减少时拦：比例超过 50% 且绝对数量超过 20 条。用户真的批量删除后
+ * 第一次同步会被拦住，这时用 allowMassDeletion 再跑一次即可。
+ */
+export function checkMysqlSyncSafety(
+  local: CloudSyncDataSet,
+  merged: CloudSyncDataSet
+): MysqlSyncSafetyReport {
+  for (const collection of Object.keys(local)) {
+    if (collection === 'syncTombstones') continue
+    const localList = local[collection]
+    if (!Array.isArray(localList) || localList.length <= 20) continue
+
+    const mergedList = merged[collection]
+    const mergedCount = Array.isArray(mergedList) ? mergedList.length : 0
+    const removed = localList.length - mergedCount
+    if (removed > 20 && removed / localList.length > 0.5) {
+      return { blocked: true, collection, localCount: localList.length, mergedCount }
+    }
+  }
+  return { blocked: false }
+}
+
+/** 按集合统计记录数，用于写回后核对 */
+function countRecords(data: CloudSyncDataSet): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const collection of Object.keys(data || {})) {
+    const list = data[collection]
+    if (Array.isArray(list)) counts.set(collection, list.length)
+  }
+  return counts
+}
+
+export class MysqlSyncService {
+  private readonly databaseRef?: MysqlSyncDatabaseClient
+  private readonly transportRef?: MysqlSyncTransport
+  private readonly identity: BackupDeviceIdentity
+  private readonly getDeviceName: () => Promise<string | undefined>
+  private readonly now: () => Date
+  private running = false
+
+  constructor(deps: MysqlSyncServiceDeps = {}) {
+    this.databaseRef = deps.database
+    this.transportRef = deps.transport
+    this.identity = deps.identity || createAppSettingsBackupIdentity()
+    this.getDeviceName = deps.getDeviceName || (async () => {
+      try {
+        return await (globalThis as any)?.electronAPI?.app?.getDeviceName?.()
+      } catch {
+        return undefined
+      }
+    })
+    this.now = deps.now || (() => new Date())
+  }
+
+  private get database(): MysqlSyncDatabaseClient {
+    // 延迟取实例：模块加载期间（单测、Web 初始化前）不应触发数据库初始化
+    return this.databaseRef || (DatabaseServiceManager.getInstance() as unknown as MysqlSyncDatabaseClient)
+  }
+
+  private get transport(): MysqlSyncTransport {
+    if (this.transportRef) return this.transportRef
+    const api = (globalThis as any)?.electronAPI?.mysqlSync
+    if (!api?.pull || !api?.push) {
+      throw new Error('当前环境不支持 MySQL 同步')
+    }
+    return { pull: (request) => api.pull(request), push: (request) => api.push(request) }
+  }
+
+  /** 正在跑的时候再调用直接返回 busy，避免两轮同步互相覆盖本机数据 */
+  isRunning(): boolean {
+    return this.running
+  }
+
+  async runOnce(options: MysqlSyncRunOptions = {}): Promise<MysqlSyncRunResult> {
+    if (this.running) {
+      return { success: false, error: '同步正在进行中', errorCode: 'busy', pulled: 0, pushed: 0, appliedLocal: false }
+    }
+    this.running = true
+    try {
+      return await this.runInternal(options)
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+        errorCode: 'unknown',
+        pulled: 0,
+        pushed: 0,
+        appliedLocal: false
+      }
+    } finally {
+      this.running = false
+    }
+  }
+
+  private async runInternal(options: MysqlSyncRunOptions): Promise<MysqlSyncRunResult> {
+    const exportResult = await this.database.exportAllDataForSync()
+    if (!exportResult.success || !exportResult.data) {
+      return {
+        success: false,
+        error: exportResult.error || exportResult.message || '读取本机同步数据失败',
+        errorCode: 'local-export',
+        pulled: 0,
+        pushed: 0,
+        appliedLocal: false
+      }
+    }
+
+    const localData = exportResult.data
+    const state = await this.readState()
+    const baseline = await this.readBaseline()
+
+    // 1. 拉取：失败时直接返回，本机数据一个字都不动
+    const pullOutcome = await this.pullAll(state.cursor)
+    if (!pullOutcome.success) {
+      return {
+        success: false,
+        error: pullOutcome.error,
+        errorCode: pullOutcome.errorCode,
+        pulled: 0,
+        pushed: 0,
+        appliedLocal: false,
+        cursor: state.cursor
+      }
+    }
+
+    const { data: remoteData, skipped } = recordsToDataset(pullOutcome.rows)
+    const remoteRecords = pullOutcome.rows
+
+    // 2. 合并。远端每行已是合并结果，这里没有「共同的祖先」，基线传空对象，
+    //    冲突按记录时间取新的（prefer: 'newer'），并在结果里把冲突带出去。
+    const mergeResult = mergeCloudSyncData(localData, remoteData, {}, { prefer: 'newer' })
+
+    // 3. 没有差异就不写回，避免无意义的整库重写
+    const changed = hasRecordChanges(localData, mergeResult.data)
+    if (changed) {
+      const safety = checkMysqlSyncSafety(localData, mergeResult.data)
+      if (safety.blocked && !options.allowMassDeletion) {
+        return {
+          success: false,
+          error: `合并结果会让「${safety.collection}」从 ${safety.localCount} 条减少到 ${safety.mergedCount} 条，已中止写回`,
+          errorCode: 'safety-blocked',
+          pulled: remoteRecords.length,
+          pushed: 0,
+          appliedLocal: false,
+          summary: mergeResult.summary,
+          conflicts: mergeResult.conflicts,
+          skipped,
+          cursor: state.cursor
+        }
+      }
+
+      const applied = await this.applyMerged(localData, mergeResult.data)
+      if (!applied.success) {
+        return {
+          success: false,
+          error: applied.error,
+          errorCode: 'local-apply',
+          pulled: remoteRecords.length,
+          pushed: 0,
+          appliedLocal: false,
+          summary: mergeResult.summary,
+          conflicts: mergeResult.conflicts,
+          skipped,
+          cursor: state.cursor
+        }
+      }
+    }
+
+    // 4. 推送：以「合并后的数据」为准，和基线比差量
+    const nextBaselineSource = changed ? mergeResult.data : localData
+    const plan = diffDatasetForPush(nextBaselineSource, baseline, { now: this.now() })
+    let pushed = 0
+
+    if (plan.upserts.length > 0 || plan.deletes.length > 0) {
+      const deviceId = await this.identity.getDeviceId()
+      const pushResult = await this.transport.push({
+        deviceId,
+        deviceName: await this.getDeviceName(),
+        upserts: plan.upserts,
+        deletes: plan.deletes
+      })
+
+      if (!pushResult.success) {
+        // 本机已经合并好，推送失败不影响本机数据；下次同步会重新算差量
+        return {
+          success: false,
+          error: pushResult.error || '推送失败',
+          errorCode: pushResult.errorCode || 'push',
+          pulled: remoteRecords.length,
+          pushed: 0,
+          appliedLocal: changed,
+          summary: mergeResult.summary,
+          conflicts: mergeResult.conflicts,
+          skipped,
+          cursor: state.cursor
+        }
+      }
+      pushed = pushResult.pushed ?? plan.upserts.length + plan.deletes.length
+    }
+
+    // 5. 记状态：基线取本机当前全量（此刻本机与远端一致），游标只前进
+    await this.writeBaseline(createRecordIndex(datasetToRecords(nextBaselineSource)))
+    // 游标只跟「拉取」走。用推送分配的版本前移会跳过其它设备在这期间写入的行
+    // （我们推送拿到的版本号比它们大），下一轮会把这几条永远漏掉。重复读自己的行无害。
+    const nextCursor = Math.max(state.cursor, pullOutcome.cursor)
+    await this.writeState({
+      workspaceId: state.workspaceId,
+      cursor: nextCursor,
+      lastSyncedAt: this.now().toISOString()
+    })
+
+    return {
+      success: true,
+      pulled: remoteRecords.length,
+      pushed,
+      appliedLocal: changed,
+      summary: mergeResult.summary,
+      conflicts: mergeResult.conflicts,
+      skipped,
+      cursor: nextCursor
+    }
+  }
+
+  /**
+ * 逐页拉取，直到没有更多或达到页数上限。
+ * 返回成功时 rows 非空即为有远端数据；失败时调用方不得动本机数据。
+ */
+  private async pullAll(sinceVersion: number): Promise<
+    | { success: true; rows: MysqlSyncRecordRow[]; cursor: number }
+    | { success: false; error: string; errorCode?: string }
+  > {
+    const rows: MysqlSyncRecordRow[] = []
+    let cursor = sinceVersion
+
+    for (let page = 0; page < MAX_PULL_PAGES; page++) {
+      const result = await this.transport.pull({ sinceVersion: cursor, limit: PULL_PAGE_SIZE })
+      if (!result.success) {
+        return { success: false, error: result.error || '拉取远端数据失败', errorCode: result.errorCode }
+      }
+
+      if (result.records?.length) {
+        rows.push(...result.records)
+      }
+      cursor = Math.max(cursor, result.cursor ?? cursor)
+      if (!result.hasMore || !result.records?.length) break
+    }
+
+    return { success: true, rows, cursor }
+  }
+
+  private async applyMerged(
+    previous: CloudSyncDataSet,
+    merged: CloudSyncDataSet
+  ): Promise<{ success: boolean; error?: string }> {
+    let result: { success: boolean; error?: string; message?: string }
+    try {
+      result = await this.database.replaceAllData(merged, { preserveSyncMetadata: true })
+    } catch (error) {
+      result = { success: false, error: error instanceof Error ? error.message : String(error) }
+    }
+
+    if (!result.success) {
+      return { success: false, error: result.error || result.message || '合并结果写入本机失败' }
+    }
+
+    // 写回后核对条数，防止「写入成功但数据缺了一块」
+    const verify = await this.database.exportAllDataForSync()
+    if (!verify.success || !verify.data) {
+      await this.database.replaceAllData(previous, { preserveSyncMetadata: true }).catch(() => undefined)
+      return { success: false, error: '写回后校验读取失败，已尝试恢复同步前的数据' }
+    }
+
+    if (!sameRecordCounts(merged, verify.data)) {
+      await this.database.replaceAllData(previous, { preserveSyncMetadata: true }).catch(() => undefined)
+      return { success: false, error: '写回后数据条数不一致，已尝试恢复同步前的数据' }
+    }
+
+    return { success: true }
+  }
+
+  private async readState(): Promise<MysqlSyncLocalState> {
+    const fallback: MysqlSyncLocalState = { workspaceId: '', cursor: 0 }
+    try {
+      const stored = await this.database.getLocalSyncMetadata?.<MysqlSyncLocalState>(MYSQL_SYNC_STATE_KEY)
+      if (!stored) return fallback
+      const cursor = Number(stored.cursor)
+      return {
+        workspaceId: typeof stored.workspaceId === 'string' ? stored.workspaceId : '',
+        cursor: Number.isFinite(cursor) && cursor > 0 ? cursor : 0,
+        lastSyncedAt: stored.lastSyncedAt
+      }
+    } catch {
+      return fallback
+    }
+  }
+
+  private async writeState(state: MysqlSyncLocalState): Promise<void> {
+    try {
+      await this.database.setLocalSyncMetadata?.(MYSQL_SYNC_STATE_KEY, state)
+    } catch (error) {
+      // 游标写不进去只会导致下次重复合并（合并幂等），不该让本轮同步失败
+      console.warn('[mysql-sync] 保存同步进度失败:', error)
+    }
+  }
+
+  private async readBaseline(): Promise<MysqlSyncRecordIndex> {
+    try {
+      const stored = await this.database.getLocalSyncMetadata?.<MysqlSyncRecordIndex>(MYSQL_SYNC_BASELINE_KEY)
+      return stored && typeof stored === 'object' ? stored : {}
+    } catch {
+      return {}
+    }
+  }
+
+  private async writeBaseline(baseline: MysqlSyncRecordIndex): Promise<void> {
+    try {
+      await this.database.setLocalSyncMetadata?.(MYSQL_SYNC_BASELINE_KEY, baseline)
+    } catch (error) {
+      console.warn('[mysql-sync] 保存推送基线失败:', error)
+    }
+  }
+
+  /** 换 workspace 或想强制重推时清空进度 */
+  async resetLocalState(): Promise<void> {
+    await this.writeState({ workspaceId: '', cursor: 0 })
+    await this.writeBaseline({})
+  }
+}
+
+/** 只比条数，不看内容：写回后核对用 */
+function sameRecordCounts(left: CloudSyncDataSet, right: CloudSyncDataSet): boolean {
+  const leftCounts = countRecords(left)
+  const rightCounts = countRecords(right)
+
+  const collections = new Set([...leftCounts.keys(), ...rightCounts.keys()])
+  for (const collection of collections) {
+    if ((leftCounts.get(collection) || 0) !== (rightCounts.get(collection) || 0)) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * 判断合并有没有真的改变数据。
+ *
+ * 不能只看条数：改一个标题、改一段正文条数都不变。这里按记录内容哈希比，
+ * 和推送差量用的是同一套口径。
+ */
+function hasRecordChanges(before: CloudSyncDataSet, after: CloudSyncDataSet): boolean {
+  const left = createRecordIndex(datasetToRecords(before))
+  const right = createRecordIndex(datasetToRecords(after))
+
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
+  for (const key of keys) {
+    const leftEntry = left[key]
+    const rightEntry = right[key]
+    if (!leftEntry || !rightEntry) return true
+    if (leftEntry.contentHash !== rightEntry.contentHash) return true
+    if (leftEntry.deleted !== rightEntry.deleted) return true
+  }
+  return false
+}
+
+export const mysqlSyncService = new MysqlSyncService()

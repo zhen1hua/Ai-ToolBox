@@ -1,0 +1,259 @@
+// @vitest-environment node
+
+/**
+ * MySQL 同步读写层（阶段 C1）：
+ * - pull 按 version 增量取、游标只前进
+ * - push 在事务里原子分配版本号并推进 sync_meta.cursor
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { MYSQL_SYNC_PULL_DEFAULT_LIMIT, MYSQL_SYNC_PULL_MAX_LIMIT, MysqlSyncRepository } from '../../src/main/mysql/mysql-sync-repository'
+
+const settings = {
+  host: 'db.example.com',
+  port: 3306,
+  user: 'sync',
+  password: 'secret',
+  database: 'aigist',
+  ssl: true,
+  allowSelfSigned: false
+}
+
+type QueryHandler = (sql: string, params: unknown[]) => unknown
+
+function createConnection(handler: QueryHandler) {
+  const calls: { sql: string; params: unknown[] }[] = []
+  const connection = {
+    query: vi.fn(async (sql: string, params: unknown[]) => {
+      calls.push({ sql, params })
+      return handler(sql, params)
+    }),
+    beginTransaction: vi.fn(async () => undefined),
+    commit: vi.fn(async () => undefined),
+    rollback: vi.fn(async () => undefined),
+    end: vi.fn(async () => undefined)
+  }
+  return { connection, calls }
+}
+
+function createRepository(handler: QueryHandler) {
+  const created: ReturnType<typeof createConnection>[] = []
+  const repository = new MysqlSyncRepository({
+    createConnection: async () => {
+      const fake = createConnection(handler)
+      created.push(fake)
+      return fake.connection as any
+    }
+  })
+  return { repository, created }
+}
+
+describe('MysqlSyncRepository.pullRecords', () => {
+  it('按 version 增量读取并映射字段', async () => {
+    const { repository, created } = createRepository(() => [
+      [
+        {
+          collection: 'prompts',
+          record_key: 'uuid:p-1',
+          payload: '{"uuid":"p-1"}',
+          content_hash: 'fnv1a32:00000000',
+          version: 12,
+          updated_at: '2026-05-01 10:00:00.000',
+          deleted_at: null
+        },
+        {
+          collection: 'prompts',
+          record_key: 'uuid:p-2',
+          payload: '{"collectionName":"prompts"}',
+          content_hash: 'fnv1a32:11111111',
+          version: 15,
+          updated_at: '2026-05-01 10:00:01.000',
+          deleted_at: '2026-05-01 10:00:01.000'
+        }
+      ]
+    ])
+
+    const result = await repository.pullRecords(settings, 'aigist_', 'team-a', 10, 100)
+
+    expect(result.success).toBe(true)
+    expect(result.cursor).toBe(15)
+    expect(result.hasMore).toBe(false)
+    expect(result.records).toHaveLength(2)
+    expect(result.records?.[0]).toMatchObject({
+      collection: 'prompts',
+      recordKey: 'uuid:p-1',
+      version: 12,
+      deleted: false
+    })
+    expect(result.records?.[1].deleted).toBe(true)
+    expect(result.records?.[1].updatedAt).toMatch(/^2026-05-01T/)
+
+    const sql = created[0].calls[0].sql
+    expect(sql).toContain('FROM `aigist_sync_records`')
+    expect(sql).toContain('version > ?')
+    expect(created[0].calls[0].params).toEqual(['team-a', 10, 100])
+    expect(created[0].connection.end).toHaveBeenCalled()
+  })
+
+  it('没有新数据时游标保持入参', async () => {
+    const { repository } = createRepository(() => [[]])
+    const result = await repository.pullRecords(settings, 'aigist_', 'w', 42)
+    expect(result).toMatchObject({ success: true, cursor: 42, hasMore: false })
+    expect(result.records).toEqual([])
+  })
+
+  it('limit 非法时用默认值，超过上限时夹到上限', async () => {
+    const { repository, created } = createRepository(() => [[]])
+
+    await repository.pullRecords(settings, 'aigist_', 'w', 0)
+    expect(created[0].calls[0].params[2]).toBe(MYSQL_SYNC_PULL_DEFAULT_LIMIT)
+
+    await repository.pullRecords(settings, 'aigist_', 'w', 0, 999999)
+    expect(created[1].calls[0].params[2]).toBe(MYSQL_SYNC_PULL_MAX_LIMIT)
+  })
+
+  it('整页数据时提示还有下一页', async () => {
+    const { repository } = createRepository(() => [[
+      { collection: 'prompts', record_key: 'uuid:1', payload: '{}', content_hash: 'h', version: 1, updated_at: null, deleted_at: null },
+      { collection: 'prompts', record_key: 'uuid:2', payload: '{}', content_hash: 'h', version: 2, updated_at: null, deleted_at: null }
+    ]])
+    const result = await repository.pullRecords(settings, 'aigist_', 'w', 0, 2)
+    expect(result.hasMore).toBe(true)
+  })
+
+  it('连不上时返回分类后的错误并关闭连接', async () => {
+    const { repository, created } = createRepository(() => {
+      const error: any = new Error('connect ECONNREFUSED')
+      error.code = 'ECONNREFUSED'
+      throw error
+    })
+
+    const result = await repository.pullRecords(settings, 'aigist_', 'w', 0)
+
+    expect(result.success).toBe(false)
+    expect(result.errorCode).toBe('network')
+    expect(created[0].connection.end).toHaveBeenCalled()
+  })
+
+  it('丢弃缺少主键字段的坏行', async () => {
+    const { repository } = createRepository(() => [[
+      { collection: '', record_key: 'uuid:1', payload: '{}', content_hash: 'h', version: 3, updated_at: null, deleted_at: null },
+      { collection: 'prompts', record_key: 'uuid:2', payload: '{}', content_hash: 'h', version: 4, updated_at: null, deleted_at: null }
+    ]])
+    const result = await repository.pullRecords(settings, 'aigist_', 'w', 0)
+    expect(result.records).toHaveLength(1)
+    expect(result.cursor).toBe(4)
+  })
+})
+
+describe('MysqlSyncRepository.pushRecords', () => {
+  function transactionHandler(cursorRows: unknown[] = [{ cursor: 7 }]): QueryHandler {
+    return (sql) => {
+      if (sql.includes('SELECT cursor')) return [cursorRows]
+      return [{}]
+    }
+  }
+
+  it('事务内递增分配版本号并推进游标', async () => {
+    const { repository, created } = createRepository(transactionHandler())
+
+    const result = await repository.pushRecords(settings, 'aigist_', 'team-a', {
+      deviceId: 'device-1',
+      deviceName: '家里的电脑',
+      upserts: [
+        { collection: 'prompts', recordKey: 'uuid:p-1', payload: '{"a":1}', contentHash: 'h1', deleted: false },
+        { collection: 'prompts', recordKey: 'uuid:p-2', payload: '{"a":2}', contentHash: 'h2', deleted: false }
+      ],
+      deletes: [
+        { collection: 'prompts', recordKey: 'uuid:p-3', payload: '{"d":1}', contentHash: 'h3', deleted: true }
+      ]
+    })
+
+    expect(result).toMatchObject({ success: true, pushed: 3, cursor: 10 })
+
+    const { connection, calls } = created[0]
+    expect(connection.beginTransaction).toHaveBeenCalled()
+    expect(connection.commit).toHaveBeenCalled()
+
+    const inserts = calls.filter(call => call.sql.includes('INSERT INTO `aigist_sync_records`'))
+    expect(inserts.map(call => call.params[5])).toEqual([8, 9, 10])
+    // 删除行的 deleted_at 用 CURRENT_TIMESTAMP，存活记录传 NULL
+    expect(inserts[0].sql).toContain('NULL)')
+    expect(inserts[2].sql).toContain('CURRENT_TIMESTAMP(3))')
+
+    const cursorUpdate = calls.find(call => call.sql.includes('UPDATE `aigist_sync_meta`'))
+    expect(cursorUpdate?.params).toEqual([10, 'team-a'])
+
+    const deviceUpsert = calls.find(call => call.sql.includes('INSERT INTO `aigist_sync_devices`'))
+    expect(deviceUpsert?.params).toEqual(['team-a', 'device-1', '家里的电脑', 10])
+  })
+
+  it('sync_meta 还没有行时先插入再取游标', async () => {
+    const { repository, created } = createRepository(() => [[{ cursor: 0 }]])
+    await repository.pushRecords(settings, 'aigist_', 'w', {
+      deviceId: 'd',
+      upserts: [{ collection: 'settings', recordKey: 'key:theme', payload: '{}', contentHash: 'h', deleted: false }],
+      deletes: []
+    })
+
+    const sqls = created[0].calls.map(call => call.sql)
+    expect(sqls[0]).toContain('INSERT INTO `aigist_sync_meta`')
+    expect(sqls[1]).toContain('FOR UPDATE')
+  })
+
+  it('空批次不连数据库', async () => {
+    const { repository, created } = createRepository(transactionHandler())
+    const result = await repository.pushRecords(settings, 'aigist_', 'w', {
+      deviceId: 'd',
+      upserts: [],
+      deletes: []
+    })
+    expect(result).toMatchObject({ success: true, pushed: 0 })
+    expect(created).toHaveLength(0)
+  })
+
+  it('缺设备标识时直接报配置错误', async () => {
+    const { repository, created } = createRepository(transactionHandler())
+    const result = await repository.pushRecords(settings, 'aigist_', 'w', {
+      deviceId: '  ',
+      upserts: [{ collection: 'prompts', recordKey: 'k', payload: '{}', contentHash: 'h', deleted: false }],
+      deletes: []
+    })
+    expect(result.success).toBe(false)
+    expect(result.errorCode).toBe('config')
+    expect(created).toHaveLength(0)
+  })
+
+  it('写库失败时回滚且不提交', async () => {
+    const { repository, created } = createRepository((sql) => {
+      if (sql.includes('SELECT cursor')) return [[{ cursor: 1 }]]
+      if (sql.includes('INSERT INTO `aigist_sync_records`')) {
+        const error: any = new Error('Lock wait timeout exceeded')
+        error.code = 'ER_LOCK_WAIT_TIMEOUT'
+        throw error
+      }
+      return [{}]
+    })
+
+    const result = await repository.pushRecords(settings, 'aigist_', 'w', {
+      deviceId: 'd',
+      upserts: [{ collection: 'prompts', recordKey: 'k', payload: '{}', contentHash: 'h', deleted: false }],
+      deletes: []
+    })
+
+    expect(result.success).toBe(false)
+    expect(created[0].connection.rollback).toHaveBeenCalled()
+    expect(created[0].connection.commit).not.toHaveBeenCalled()
+  })
+
+  it('表前缀里的非法字符被清掉', async () => {
+    const { repository, created } = createRepository(transactionHandler())
+    await repository.pushRecords(settings, 'bad-prefix;', 'w', {
+      deviceId: 'd',
+      upserts: [{ collection: 'prompts', recordKey: 'k', payload: '{}', contentHash: 'h', deleted: false }],
+      deletes: []
+    })
+    const sqls = created[0].calls.map(call => call.sql).join('\n')
+    expect(sqls).toContain('`badprefixsync_meta`')
+    expect(sqls).not.toContain('bad-prefix')
+  })
+})

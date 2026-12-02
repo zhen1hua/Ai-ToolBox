@@ -69,6 +69,10 @@ import type {
   MysqlEnsureSchemaResult,
   MysqlSyncConfigInput,
   MysqlSyncConfigSnapshot,
+  MysqlSyncPullRequest,
+  MysqlSyncPullResult,
+  MysqlSyncPushRequest,
+  MysqlSyncPushResult,
   MysqlSyncResult,
   MysqlTestConnectionResult,
 } from './mysql-sync';
@@ -267,6 +271,10 @@ export default interface ElectronApi {
     }>
     testConnection: (config: MysqlSyncConfigInput) => Promise<MysqlTestConnectionResult>
     ensureSchema: (config: MysqlSyncConfigInput) => Promise<MysqlEnsureSchemaResult>
+    /** 增量拉取；workspace 由主进程按已保存配置决定 */
+    pull: (request: MysqlSyncPullRequest) => Promise<MysqlSyncPullResult>
+    /** 批量推送；返回服务端游标 */
+    push: (request: MysqlSyncPushRequest) => Promise<MysqlSyncPushResult>
     clearConfig: () => Promise<MysqlSyncResult>
   }
 

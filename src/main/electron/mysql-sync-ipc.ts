@@ -10,15 +10,25 @@ import type {
   MysqlEnsureSchemaResult,
   MysqlSyncConfigInput,
   MysqlSyncConfigSnapshot,
+  MysqlSyncPullResult,
+  MysqlSyncPushRequest,
+  MysqlSyncPushResult,
   MysqlSyncResult,
   MysqlTestConnectionResult,
 } from '../../shared/types/mysql-sync';
 import { MysqlSyncConfigStore, mysqlSyncConfigStore } from '../mysql/mysql-config-store';
 import { MysqlSyncClient, mysqlSyncClient, type MysqlConnectionSettings } from '../mysql/mysql-client';
+import { MysqlSyncRepository, mysqlSyncRepository } from '../mysql/mysql-sync-repository';
 
 interface ResolvedSettings {
   settings: MysqlConnectionSettings
   tablePrefix: string
+}
+
+interface ResolvedChannel {
+  settings: MysqlConnectionSettings
+  tablePrefix: string
+  workspaceId: string
 }
 
 function configError(message: string): MysqlSyncResult {
@@ -86,14 +96,48 @@ async function resolveSettings(
   };
 }
 
+/**
+ * 读已保存的配置来构造通道参数：pull / push 不接收表单输入，避免渲染层临时改库地址
+ * 把数据写到别的实例上。没配置或没启用时直接返回可读的原因。
+ */
+async function resolveSavedChannel(
+  store: MysqlSyncConfigStore
+): Promise<{ ok: true; value: ResolvedChannel } | { ok: false; result: MysqlSyncResult }> {
+  const saved = await store.load();
+  const config = saved?.config;
+  if (!config) return { ok: false, result: configError('请先在设置里填写 MySQL 连接信息') };
+  if (!config.enabled) {
+    return { ok: false, result: { success: false, error: 'MySQL 同步通道未启用', errorCode: 'config' } };
+  }
+
+  return {
+    ok: true,
+    value: {
+      settings: {
+        host: config.host,
+        port: config.port,
+        user: config.user,
+        password: saved.password ?? '',
+        database: config.database,
+        ssl: config.ssl,
+        allowSelfSigned: config.allowSelfSigned,
+      },
+      tablePrefix: config.tablePrefix,
+      workspaceId: config.workspaceId || 'default',
+    },
+  };
+}
+
 export interface RegisterMysqlSyncIpcOptions {
   store?: MysqlSyncConfigStore
   client?: MysqlSyncClient
+  repository?: MysqlSyncRepository
 }
 
 export function registerMysqlSyncIpcHandlers(options: RegisterMysqlSyncIpcOptions = {}): void {
   const store = options.store || mysqlSyncConfigStore;
   const client = options.client || mysqlSyncClient;
+  const repository = options.repository || mysqlSyncRepository;
 
   ipcMain.handle('mysql-sync:get-config', async (): Promise<MysqlSyncConfigSnapshot | null> => {
     try {
@@ -133,6 +177,52 @@ export function registerMysqlSyncIpcHandlers(options: RegisterMysqlSyncIpcOption
       const resolved = await resolveSettings(store, raw);
       if (!resolved.ok) return resolved.result;
       return await client.ensureSchema(resolved.value.settings, resolved.value.tablePrefix);
+    }
+  );
+
+  ipcMain.handle(
+    'mysql-sync:pull',
+    async (_event, raw: unknown): Promise<MysqlSyncPullResult> => {
+      const resolved = await resolveSavedChannel(store);
+      if (!resolved.ok) return resolved.result;
+
+      const input = isRecord(raw) ? raw : {};
+      const sinceVersion = Number(input.sinceVersion);
+      const limit = Number(input.limit);
+
+      return await repository.pullRecords(
+        resolved.value.settings,
+        resolved.value.tablePrefix,
+        resolved.value.workspaceId,
+        Number.isFinite(sinceVersion) ? sinceVersion : 0,
+        Number.isFinite(limit) ? limit : undefined
+      );
+    }
+  );
+
+  ipcMain.handle(
+    'mysql-sync:push',
+    async (_event, raw: unknown): Promise<MysqlSyncPushResult> => {
+      const resolved = await resolveSavedChannel(store);
+      if (!resolved.ok) return resolved.result;
+
+      if (!isRecord(raw)) {
+        return { success: false, error: '推送参数无效', errorCode: 'config' };
+      }
+
+      const request: MysqlSyncPushRequest = {
+        deviceId: typeof raw.deviceId === 'string' ? raw.deviceId : '',
+        deviceName: typeof raw.deviceName === 'string' ? raw.deviceName : undefined,
+        upserts: Array.isArray(raw.upserts) ? (raw.upserts as MysqlSyncPushRequest['upserts']) : [],
+        deletes: Array.isArray(raw.deletes) ? (raw.deletes as MysqlSyncPushRequest['deletes']) : [],
+      };
+
+      return await repository.pushRecords(
+        resolved.value.settings,
+        resolved.value.tablePrefix,
+        resolved.value.workspaceId,
+        request
+      );
     }
   );
 
