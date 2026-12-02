@@ -32,6 +32,7 @@ import type {
   BackupVersionEntry,
   DiffLineRow,
   DiscoveredProject,
+  PreviewChangesResult,
   ProjectBackupActionResult,
   ProjectBackupOverview,
   ProjectBackupSchedule,
@@ -334,6 +335,10 @@ export default interface ElectronApi {
     diffVersions: (projectPath: string, from: string, to: string) => Promise<VersionDiffResult | ProjectBackupActionResult>
     diffFile: (projectPath: string, from: string, to: string, filepath: string) =>
       Promise<{ rows: DiffLineRow[]; tooLarge: boolean } | ProjectBackupActionResult>
+    previewChanges: (projectPath: string) => Promise<PreviewChangesResult | ProjectBackupActionResult>
+    setRemote: (projectPath: string, url: string, token?: string) => Promise<ProjectBackupActionResult>
+    setAiEnabled: (enabled: boolean) => Promise<ProjectBackupActionResult>
+    onAutoBackup: (callback: (event: { projectPath: string; projectName: string; ok: boolean; detail: string }) => void) => () => void
   }
 
   // 应用信息和更新

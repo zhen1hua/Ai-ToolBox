@@ -265,7 +265,7 @@ export async function readBlobText(options: {
   const raw = (await git.readBlob({ fs, gitdir, oid })) as unknown as
     | { blob: Uint8Array }
     | Uint8Array
-  const blob = Array.isArray(raw) || raw instanceof Uint8Array ? raw : raw.blob
+  const blob: Uint8Array = raw instanceof Uint8Array ? raw : raw.blob
   if (blob.byteLength > maxBytes) return null
   return Buffer.from(blob).toString('utf8')
 }

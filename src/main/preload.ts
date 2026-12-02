@@ -301,6 +301,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project-backup:diff-versions', projectPath, from, to),
     diffFile: (projectPath: string, from: string, to: string, filepath: string) =>
       ipcRenderer.invoke('project-backup:diff-file', projectPath, from, to, filepath),
+    previewChanges: (projectPath: string) =>
+      ipcRenderer.invoke('project-backup:preview-changes', projectPath),
+    setRemote: (projectPath: string, url: string, token?: string) =>
+      ipcRenderer.invoke('project-backup:set-remote', projectPath, url, token),
+    setAiEnabled: (enabled: boolean) =>
+      ipcRenderer.invoke('project-backup:set-ai-enabled', enabled),
+    onAutoBackup: (callback: (event: { projectPath: string; projectName: string; ok: boolean; detail: string }) => void) => {
+      const listener = (_: any, event: any) => callback(event);
+      ipcRenderer.on('project-backup:auto-backup', listener);
+      return () => ipcRenderer.removeListener('project-backup:auto-backup', listener);
+    },
   },
   // 应用信息和更新
   app: {

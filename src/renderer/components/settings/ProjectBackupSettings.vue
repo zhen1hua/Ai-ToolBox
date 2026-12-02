@@ -59,6 +59,33 @@
                 </div>
             </UiPanel>
 
+            <!-- 定时备份与 AI 提交说明 -->
+            <UiPanel title="定时备份"
+                description="到点自动给启用的项目做备份；没有变更的项目会自动跳过，不会产生空版本。">
+                <div class="project-backup__fields">
+                    <div class="project-backup__row project-backup__row--wrap">
+                        <span class="ui-help project-backup__label">自动备份节奏</span>
+                        <NSelect v-model:value="scheduleDraft.mode" :options="scheduleModeOptions" size="small"
+                            class="project-backup__schedule-mode" />
+                        <NInputNumber v-if="scheduleDraft.mode === 'interval'" v-model:value="scheduleDraft.intervalHours"
+                            size="small" :min="1" :max="720" class="project-backup__schedule-num">
+                            <template #suffix>小时</template>
+                        </NInputNumber>
+                        <NInput v-if="scheduleDraft.mode === 'daily'" v-model:value="scheduleDraft.dailyTime"
+                            size="small" placeholder="12:00" class="project-backup__schedule-num" />
+                        <NButton size="small" :loading="busy === 'schedule'" @click="saveSchedule">
+                            保存
+                        </NButton>
+                    </div>
+                    <div class="project-backup__row">
+                        <NSwitch v-model:value="aiEnabled" size="small" @update:value="toggleAiEnabled" />
+                        <span class="ui-help">
+                            手动备份时用已配置的大模型生成中文提交说明（不可用时自动改为「时间 + 变更统计」）
+                        </span>
+                    </div>
+                </div>
+            </UiPanel>
+
             <!-- 项目列表 -->
             <UiPanel title="备份项目"
                 description="关闭开关只暂停自动备份，备份历史仍然保留。备份是整份快照，可随时对比任意两个版本。">
@@ -79,6 +106,7 @@
                                 </template>
                                 <template v-else-if="proj.enabled">尚未备份</template>
                                 <template v-else>已停用</template>
+                                <template v-if="proj.remoteUrl"> · 远端已配置</template>
                             </span>
                             <span v-if="proj.lastMessage" class="project-backup__project-meta ui-help">
                                 {{ proj.lastMessage }}
@@ -91,6 +119,9 @@
                             </NButton>
                             <NButton size="tiny" :disabled="isBusy" @click="openRules(proj)">
                                 排除规则
+                            </NButton>
+                            <NButton size="tiny" :disabled="isBusy" @click="openRemote(proj)">
+                                远端
                             </NButton>
                             <NButton size="tiny" :disabled="isBusy" @click="toggleEnabled(proj)">
                                 {{ proj.enabled ? '停用' : '启用' }}
@@ -168,6 +199,29 @@
                 </div>
             </UiPanel>
 
+            <!-- 远端推送弹窗 -->
+            <NModal v-model:show="remoteOpen" preset="card" title="远端推送" class="project-backup__rules-modal">
+                <p class="ui-help">
+                    每次本地备份成功后，自动把整个历史强推到这个 HTTPS 仓库（GitHub/Gitee/Gitea 等，
+                    私有仓库填访问令牌）。远端故障不影响本地备份。
+                </p>
+                <div class="project-backup__field">
+                    <span class="ui-help">远端仓库地址（留空即关闭推送）</span>
+                    <NInput v-model:value="remoteUrlDraft" placeholder="https://github.com/user/repo.git" />
+                </div>
+                <div class="project-backup__field">
+                    <span class="ui-help">访问令牌 / 密码（可选）</span>
+                    <NInput v-model:value="remoteTokenDraft" type="password" show-password-on="click"
+                        placeholder="ghp_… / gitee 私人令牌" />
+                </div>
+                <template #footer>
+                    <div class="project-backup__row project-backup__row--end">
+                        <NButton @click="remoteOpen = false">取消</NButton>
+                        <NButton type="primary" :loading="busy === 'remote'" @click="saveRemote">保存</NButton>
+                    </div>
+                </template>
+            </NModal>
+
             <!-- 排除规则弹窗 -->
             <NModal v-model:show="rulesOpen" preset="card" title="排除规则" class="project-backup__rules-modal">
                 <p class="ui-help">
@@ -189,7 +243,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { NButton, NInput, NModal, NPopconfirm, NSelect, NSwitch, NTag, useMessage } from 'naive-ui';
+import { NButton, NInput, NInputNumber, NModal, NPopconfirm, NSelect, NSwitch, NTag, useMessage } from 'naive-ui';
 
 import UiAlert from '@/components/ui/UiAlert.vue';
 import UiPanel from '@/components/ui/UiPanel.vue';
@@ -198,6 +252,7 @@ import type {
     BackupVersionEntry,
     DiffLineRow,
     DiscoveredProject,
+    PreviewChangesResult,
     ProjectBackupActionResult,
     ProjectBackupOverview,
     VersionDiffResult
@@ -227,6 +282,21 @@ const selectedFile = ref('');
 const rulesOpen = ref(false);
 const rulesDraft = ref('');
 const rulesTargetPath = ref('');
+
+// 定时备份草稿
+const scheduleModeOptions = [
+    { label: '手动（不自动备份）', value: 'manual' },
+    { label: '每隔一段时间', value: 'interval' },
+    { label: '每天固定时刻', value: 'daily' }
+];
+const scheduleDraft = ref({ mode: 'manual' as 'manual' | 'interval' | 'daily', intervalHours: 6, dailyTime: '12:00' });
+const aiEnabled = ref(true);
+
+// 远端推送弹窗
+const remoteOpen = ref(false);
+const remoteTargetPath = ref('');
+const remoteUrlDraft = ref('');
+const remoteTokenDraft = ref('');
 
 const hasBackupRoot = computed(() => !!overview.value?.backupRoot);
 const selectedProject = computed(() => overview.value?.projects.find((p) => p.path === selectedPath.value) ?? null);
@@ -280,6 +350,12 @@ async function loadOverview(): Promise<void> {
     overview.value = data;
     backupRootDraft.value = data.backupRoot;
     watchDirsDraft.value = data.watchDirs.join('\n');
+    scheduleDraft.value = {
+        mode: data.schedule.mode,
+        intervalHours: data.schedule.intervalHours,
+        dailyTime: data.schedule.dailyTime
+    };
+    aiEnabled.value = data.aiMessageEnabled;
     // 当前选中的项目被移除时清掉版本面板
     if (selectedPath.value && !data.projects.some((p) => p.path === selectedPath.value)) {
         clearVersionPanel();
@@ -378,11 +454,124 @@ async function toggleEnabled(proj: { path: string; enabled: boolean }): Promise<
     }
 }
 
+async function saveSchedule(): Promise<void> {
+    if (!api) return;
+    const time = scheduleDraft.value.dailyTime.trim();
+    if (scheduleDraft.value.mode === 'daily' && !/^\d{2}:\d{2}$/.test(time)) {
+        showNotice('error', '每天时刻格式应为 HH:mm，例如 12:00');
+        return;
+    }
+    busy.value = 'schedule';
+    try {
+        const result = await api.setSchedule({
+            mode: scheduleDraft.value.mode,
+            intervalHours: scheduleDraft.value.intervalHours,
+            dailyTime: /^\d{2}:\d{2}$/.test(time) ? time : '12:00'
+        });
+        if (isFailure(result)) throw new Error(result.error ?? '保存失败');
+        message.success('定时策略已保存（下一个心跳生效，最长 1 分钟）');
+    } catch (error) {
+        showNotice('error', error instanceof Error ? error.message : String(error));
+    } finally {
+        busy.value = '';
+    }
+}
+
+async function toggleAiEnabled(enabled: boolean): Promise<void> {
+    if (!api) return;
+    try {
+        const result = await api.setAiEnabled(enabled);
+        if (isFailure(result)) throw new Error(result.error ?? '保存失败');
+    } catch (error) {
+        aiEnabled.value = !enabled;
+        showNotice('error', error instanceof Error ? error.message : String(error));
+    }
+}
+
+function openRemote(proj: { path: string; remoteUrl?: string | null }): void {
+    remoteTargetPath.value = proj.path;
+    remoteUrlDraft.value = proj.remoteUrl ?? '';
+    remoteTokenDraft.value = '';
+    remoteOpen.value = true;
+}
+
+async function saveRemote(): Promise<void> {
+    if (!api) return;
+    busy.value = 'remote';
+    try {
+        const result = await api.setRemote(remoteTargetPath.value, remoteUrlDraft.value.trim(), remoteTokenDraft.value.trim());
+        if (isFailure(result)) throw new Error(result.error ?? '保存失败');
+        remoteOpen.value = false;
+        await loadOverview();
+        message.success(remoteUrlDraft.value.trim() ? '远端已保存，下次备份生效' : '远端已清除');
+    } catch (error) {
+        showNotice('error', error instanceof Error ? error.message : String(error));
+    } finally {
+        busy.value = '';
+    }
+}
+
+/**
+ * 用已启用的大模型生成一行中文提交说明。
+ * 拿不到配置或生成失败时返回 undefined（上层自动降级为时间+统计格式）。
+ */
+async function tryGenerateAiMessage(projectName: string, preview: PreviewChangesResult): Promise<string | undefined> {
+    try {
+        const { AIConfigService } = await import('@/lib/services/ai-config.service');
+        const enabledConfigs = await AIConfigService.getInstance().getEnabledAIConfigs();
+        if (!enabledConfigs.length) return undefined;
+        const config = enabledConfigs.find((c) => c.isPreferred) ?? enabledConfigs[0];
+
+        const lines: string[] = [];
+        const summarize = (list: string[], label: string) => {
+            if (!list.length) return;
+            const head = list.slice(0, 8).join('、');
+            const more = list.length > 8 ? ` 等 ${list.length} 个` : '';
+            lines.push(`${label}：${head}${more}`);
+        };
+        summarize(preview.added, '新增');
+        summarize(preview.modified, '修改');
+        summarize(preview.deleted, '删除');
+        if (!lines.length) return undefined;
+
+        const result = await window.electronAPI?.ai?.generatePrompt(
+            {
+                configId: String(config.id ?? ''),
+                topic: `项目「${projectName}」本次备份的变更清单：${lines.join('；')}`,
+                systemPrompt:
+                    '你是 git 提交信息生成器。根据给出的变更清单，输出一行简短的中文提交说明（不超过 40 个字），' +
+                    '概括这次改动在做什么。只输出这一行文字，不要引号、编号、换行或任何多余说明。'
+            },
+            config
+        );
+        const text = typeof result?.generatedPrompt === 'string'
+            ? result.generatedPrompt.trim().split(/\r?\n/)[0]?.slice(0, 60)
+            : '';
+        return text || undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 async function backupNow(proj: { path: string; name: string }): Promise<void> {
     if (!api) return;
     busy.value = `backup:${proj.path}`;
     try {
-        const outcome = await api.backupNow(proj.path);
+        // AI 提交说明：先预览变更，有变更且开了开关才尝试生成；失败静默降级。
+        let aiMessage: string | undefined;
+        if (overview.value?.aiMessageEnabled) {
+            const preview = await api.previewChanges(proj.path);
+            if (!isFailure(preview)) {
+                const changes = preview as PreviewChangesResult;
+                if (changes.added.length + changes.modified.length + changes.deleted.length === 0) {
+                    message.info(`${proj.name}：没有变更，不需要备份`);
+                    return;
+                }
+                aiMessage = await tryGenerateAiMessage(proj.name, changes);
+            }
+        }
+
+        const outcome = await api.backupNow(proj.path, aiMessage);
         if (isFailure(outcome)) throw new Error(outcome.error ?? '备份失败');
         const data = outcome as BackupOutcome;
         if (data.status === 'skipped') {
@@ -391,6 +580,9 @@ async function backupNow(proj: { path: string; name: string }): Promise<void> {
             message.success(
                 `${proj.name}：已备份（新增 ${data.addedCount}，修改 ${data.modifiedCount}，删除 ${data.deletedCount}）`
             );
+            if (data.pushResult && !data.pushResult.ok) {
+                showNotice('error', `远端推送失败：${data.pushResult.error ?? '未知错误'}（本地备份不受影响）`);
+            }
             if (data.skippedFiles.length > 0) {
                 showNotice('info', `有 ${data.skippedFiles.length} 个大文件被跳过：${data.skippedFiles.slice(0, 3).join('、')}`);
             }
@@ -493,6 +685,12 @@ async function saveRules(): Promise<void> {
 
 onMounted(() => {
     void loadOverview();
+    // 定时备份完成事件：刷新列表（设置页开着时）。
+    api?.onAutoBackup?.((event) => {
+        showNotice(event.ok ? 'info' : 'error', `定时备份 · ${event.projectName}：${event.detail}`);
+        void loadOverview();
+        if (selectedPath.value === event.projectPath) void loadVersions();
+    });
 });
 </script>
 
@@ -528,6 +726,22 @@ onMounted(() => {
 .project-backup__row--gap {
     gap: 8px;
     margin-bottom: 8px;
+}
+
+.project-backup__row--wrap {
+    flex-wrap: wrap;
+}
+
+.project-backup__label {
+    flex-shrink: 0;
+}
+
+.project-backup__schedule-mode {
+    width: 170px;
+}
+
+.project-backup__schedule-num {
+    width: 120px;
 }
 
 .project-backup__select {

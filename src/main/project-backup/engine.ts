@@ -12,6 +12,7 @@
 import path from 'node:path'
 
 import git from 'isomorphic-git'
+import nodeHttp from 'isomorphic-git/http/node'
 
 import { loadGitignoreRules, shouldExclude, type IgnoreRule } from './ignore'
 import type { BackupOutcome, BackupVersionEntry } from './types'
@@ -46,6 +47,10 @@ export interface BackupProjectOptions {
   customRules?: IgnoreRule[]
   maxFileBytes?: number
   branch?: string
+  /** 可选：提交成功后推送到远端（HTTPS）。推送失败不影响本地提交。 */
+  remote?: { url: string; username?: string; token?: string }
+  /** 注入 http client（测试用）；默认 isomorphic-git 内置 node http。 */
+  http?: typeof nodeHttp
 }
 
 interface MatrixRow {
@@ -82,6 +87,61 @@ async function ensureBareRepo(fs: typeof import('node:fs'), gitdir: string, bran
       throw new ProjectBackupError('GIT_ERROR', `初始化备份仓库失败：${msg}`)
     }
   }
+}
+
+/** 预览一次备份会产生哪些变更（只读，不写任何 git 数据）。 */
+export interface PreviewChangesResult {
+  added: string[]
+  modified: string[]
+  deleted: string[]
+  skippedFiles: string[]
+}
+
+export async function previewBackupChanges(options: {
+  fs: typeof import('node:fs')
+  dir: string
+  gitdir: string
+  customRules?: IgnoreRule[]
+  maxFileBytes?: number
+  branch?: string
+}): Promise<PreviewChangesResult> {
+  const { fs, dir, gitdir } = options
+  const branch = options.branch ?? 'main'
+  const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES
+
+  const result: PreviewChangesResult = { added: [], modified: [], deleted: [], skippedFiles: [] }
+  try {
+    const stat = await fs.promises.stat(dir)
+    if (!stat.isDirectory()) return result
+  } catch {
+    return result
+  }
+
+  await ensureBareRepo(fs, gitdir, branch)
+  const gitignoreRules = await loadGitignoreRules(fs.promises, dir)
+  const allRules = [...gitignoreRules, ...(options.customRules ?? [])]
+  const filter = (filepath: string) => !shouldExclude(filepath, false, { gitignoreRules: allRules })
+  const matrix = (await git.statusMatrix({ fs, dir, gitdir, filter })) as [string, number, number, number][]
+
+  for (const [filepath, head, workdir] of matrix) {
+    if (head === 1 && workdir === 1) continue
+    if (workdir === 0) {
+      result.deleted.push(filepath)
+      continue
+    }
+    try {
+      const stat = await fs.promises.stat(path.join(dir, filepath))
+      if (stat.size > maxFileBytes) {
+        result.skippedFiles.push(filepath)
+        continue
+      }
+    } catch {
+      // stat 失败按正常新增/修改处理。
+    }
+    if (head === 0) result.added.push(filepath)
+    else result.modified.push(filepath)
+  }
+  return result
 }
 
 /**
@@ -189,7 +249,8 @@ export async function backupProject(options: BackupProjectOptions): Promise<Back
     // 时不会写 refs/heads/<branch>，会让历史变成孤儿。让它走默认 HEAD。
     const commitId = await git.commit({ fs, dir, gitdir, message, author })
 
-    return {
+    // 可选：推送到远端。失败只记结果，不影响本次本地备份。
+    const outcome: BackupOutcome = {
       status: 'committed',
       commitId,
       message,
@@ -198,6 +259,18 @@ export async function backupProject(options: BackupProjectOptions): Promise<Back
       deletedCount: counts.deleted,
       skippedFiles
     }
+    if (options.remote && options.remote.url !== '') {
+      outcome.pushResult = await pushBackupToRemote({
+        fs,
+        gitdir,
+        url: options.remote.url,
+        username: options.remote.username,
+        token: options.remote.token,
+        branch,
+        http: options.http
+      })
+    }
+    return outcome
   } finally {
     inFlight.delete(gitdir)
   }
@@ -223,4 +296,38 @@ export async function listVersions(options: {
 /** 推荐的裸仓库路径：`<备份根>/<项目名>.git`（重名时调用方自行处理）。 */
 export function gitdirForProject(backupRoot: string, projectName: string): string {
   return path.join(backupRoot, `${projectName}.git`)
+}
+
+/**
+ * 把备份裸仓库的分支强推到远端（镜像语义：远端以本地为准）。
+ * 推送失败只报结果，不抛异常——本地备份永远优先。
+ */
+export async function pushBackupToRemote(options: {
+  fs: typeof import('node:fs')
+  gitdir: string
+  url: string
+  username?: string
+  token?: string
+  branch?: string
+  http?: typeof nodeHttp
+}): Promise<{ ok: boolean; error?: string }> {
+  const { fs, gitdir, url } = options
+  const branch = options.branch ?? 'main'
+  try {
+    await git.push({
+      fs,
+      http: options.http ?? nodeHttp,
+      gitdir,
+      url,
+      ref: branch,
+      remoteRef: branch,
+      force: true,
+      // HTTPS 凭据：GitHub/Gitee 等用 token 当密码；username 缺省按平台惯例给任意值。
+      onAuth: () => ({ username: options.username ?? 'backup', password: options.token ?? '' })
+    })
+    return { ok: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    return { ok: false, error: message }
+  }
 }

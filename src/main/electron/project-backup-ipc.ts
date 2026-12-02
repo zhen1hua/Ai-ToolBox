@@ -5,9 +5,10 @@
  * 备份完成由前端重新拉 overview（第三批定时备份时再考虑主动推送）。
  */
 
-import { ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 
 import type { ProjectBackupActionResult } from '../../shared/types/project-backup'
+import { ProjectBackupScheduler } from '../project-backup/scheduler'
 import { projectBackupService } from '../project-backup/service'
 
 function ok(): ProjectBackupActionResult {
@@ -119,6 +120,31 @@ export function registerProjectBackupIpcHandlers(): void {
     })
   )
 
+  ipcMain.handle('project-backup:preview-changes', async (_event, projectPath: unknown) =>
+    handle(() => projectBackupService.previewChanges(typeof projectPath === 'string' ? projectPath : ''))
+  )
+
+  ipcMain.handle('project-backup:set-remote', async (_event, projectPath: unknown, url: unknown, token?: unknown) =>
+    handle(async () => {
+      if (typeof projectPath !== 'string' || projectPath === '') throw new Error('参数无效')
+      if (url !== null && typeof url !== 'string') throw new Error('远端地址无效')
+      await projectBackupService.setRemote(
+        projectPath,
+        typeof url === 'string' ? url.trim() : '',
+        typeof token === 'string' ? token.trim() : undefined
+      )
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:set-ai-enabled', async (_event, enabled: unknown) =>
+    handle(async () => {
+      if (typeof enabled !== 'boolean') throw new Error('参数无效')
+      await projectBackupService.setAiMessageEnabled(enabled)
+      return ok()
+    })
+  )
+
   ipcMain.handle('project-backup:diff-file', async (_event, projectPath: unknown, from: unknown, to: unknown, filepath: unknown) =>
     handle(() => {
       if (typeof from !== 'string' || typeof to !== 'string' || typeof filepath !== 'string') {
@@ -127,4 +153,17 @@ export function registerProjectBackupIpcHandlers(): void {
       return projectBackupService.diffFile(projectPath as string, from, to, filepath)
     })
   )
+
+  // 定时备份调度器：注册 IPC 时启动，每分钟对表。schedule 改动在下一个心跳生效。
+  const scheduler = new ProjectBackupScheduler(projectBackupService, {
+    onAutoBackup: (event) => {
+      // 备份中心窗口若开着，推送一条事件让前端刷新 overview。
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.send('project-backup:auto-backup', event)
+        }
+      }
+    }
+  })
+  scheduler.start()
 }

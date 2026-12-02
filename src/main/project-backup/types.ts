@@ -30,6 +30,8 @@ export interface ProjectBackupTarget {
   remoteToken?: string
   /** 可选：该项目的自定义排除规则（.gitignore 语法文本，按行）。 */
   customRulesText?: string
+  /** 上次自动（定时）备份的尝试时间（毫秒时间戳）；手动备份不更新。 */
+  lastAutoBackupAt?: number
 }
 
 /** 一次备份的结果。 */
@@ -46,6 +48,8 @@ export interface BackupOutcome {
   deletedCount: number
   /** 超过单文件大小上限被跳过的文件（相对路径）。 */
   skippedFiles: string[]
+  /** 可选：提交后推送远端的结果（配置了 remoteUrl 时才存在）。 */
+  pushResult?: { ok: boolean; error?: string }
 }
 
 /** 版本时间线上的一条记录（从备份裸仓库的 git log 读出）。 */
@@ -74,4 +78,6 @@ export interface ProjectBackupConfig {
   watchDirs: string[]
   projects: ProjectBackupTarget[]
   schedule: ProjectBackupSchedule
+  /** 手动备份时是否用已配置的大模型生成中文 commit 信息（失败自动降级）。 */
+  aiMessageEnabled: boolean
 }

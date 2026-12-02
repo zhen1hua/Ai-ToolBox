@@ -4,6 +4,7 @@
  */
 
 import type { DiffLineRow, VersionDiffResult } from '../../main/project-backup/diff'
+import type { PreviewChangesResult } from '../../main/project-backup/engine'
 import type { BackupOutcome, BackupVersionEntry, DiscoveredProject, ProjectBackupSchedule } from '../../main/project-backup/types'
 import type { ProjectBackupOverview } from '../../main/project-backup/service'
 
@@ -13,6 +14,7 @@ export type {
   BackupOutcome,
   BackupVersionEntry,
   DiscoveredProject,
+  PreviewChangesResult,
   ProjectBackupSchedule,
   ProjectBackupOverview
 }

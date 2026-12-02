@@ -1,8 +1,8 @@
 /**
  * 项目备份的配置（~/.xiaoma-guohe/project-backup-config.json）。
  *
- * 存的内容：备份根目录、要扫描的父目录、启用的项目、定时策略。
- * 不存任何运行时状态（上次备份时间等从裸仓库的 git log 读，不重复记）。
+ * 存的内容：备份根目录、要扫描的父目录、启用的项目、定时策略、
+ * 各项目的远端推送地址，以及定时调度用的 lastAutoBackupAt。
  */
 
 import fsp from 'node:fs/promises'
@@ -46,7 +46,11 @@ function normalizeTarget(raw: unknown): ProjectBackupTarget | null {
     remoteUrl: typeof target.remoteUrl === 'string' && target.remoteUrl !== '' ? target.remoteUrl : undefined,
     remoteToken: typeof target.remoteToken === 'string' && target.remoteToken !== '' ? target.remoteToken : undefined,
     customRulesText:
-      typeof target.customRulesText === 'string' && target.customRulesText !== '' ? target.customRulesText : undefined
+      typeof target.customRulesText === 'string' && target.customRulesText !== '' ? target.customRulesText : undefined,
+    lastAutoBackupAt:
+      typeof target.lastAutoBackupAt === 'number' && Number.isFinite(target.lastAutoBackupAt) && target.lastAutoBackupAt > 0
+        ? target.lastAutoBackupAt
+        : undefined
   }
 }
 
@@ -61,7 +65,8 @@ export function normalizeConfig(raw: unknown): ProjectBackupConfig {
     projects: Array.isArray(config.projects)
       ? (config.projects.map(normalizeTarget).filter((t): t is ProjectBackupTarget => t !== null))
       : [],
-    schedule: normalizeSchedule(config.schedule)
+    schedule: normalizeSchedule(config.schedule),
+    aiMessageEnabled: config.aiMessageEnabled !== false
   }
 }
 

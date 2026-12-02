@@ -15,11 +15,13 @@ import {
   diffVersions,
   gitdirForProject,
   listVersions,
+  previewBackupChanges,
   scanProjects,
   type BackupOutcome,
   type BackupVersionEntry,
   type DiscoveredProject,
-  type IgnoreRule
+  type IgnoreRule,
+  type PreviewChangesResult
 } from './index'
 import { parseIgnoreLines } from './ignore'
 import type { DiffLineRow, VersionDiffResult } from './diff'
@@ -37,6 +39,10 @@ export interface ProjectOverviewItem {
   lastMessage: string | null
   /** 自定义排除规则文本（编辑弹窗回显用）。 */
   customRulesText: string | null
+  /** 远端推送地址（未配置为 null）。 */
+  remoteUrl: string | null
+  /** 上次自动（定时）备份尝试时间。 */
+  lastAutoBackupAt: number | null
 }
 
 export interface ProjectBackupOverview {
@@ -44,6 +50,7 @@ export interface ProjectBackupOverview {
   watchDirs: string[]
   projects: ProjectOverviewItem[]
   schedule: ProjectBackupSchedule
+  aiMessageEnabled: boolean
 }
 
 export class ProjectBackupService {
@@ -134,6 +141,44 @@ export class ProjectBackupService {
     })
   }
 
+  /** 设置项目的远端推送地址与令牌（留空即清除）。 */
+  async setRemote(projectPath: string, url: string, token?: string): Promise<ProjectBackupConfig> {
+    return this.configStore.update((config) => {
+      const target = config.projects.find((p) => p.path === projectPath)
+      if (!target) return
+      target.remoteUrl = url === '' ? undefined : url
+      target.remoteToken = !token || token === '' ? undefined : token
+    })
+  }
+
+  async setAiMessageEnabled(enabled: boolean): Promise<ProjectBackupConfig> {
+    return this.configStore.update((config) => {
+      config.aiMessageEnabled = enabled
+    })
+  }
+
+  /** 记录一次自动备份的尝试时间（无论成败，防止每分钟重试打爆）。 */
+  async markAutoBackupAttempt(projectPath: string, at: number): Promise<ProjectBackupConfig> {
+    return this.configStore.update((config) => {
+      const target = config.projects.find((p) => p.path === projectPath)
+      if (target) target.lastAutoBackupAt = at
+    })
+  }
+
+  /** 预览某项目下次备份会产生的变更清单（AI commit 信息的数据源）。 */
+  async previewChanges(projectPath: string): Promise<PreviewChangesResult> {
+    const config = await this.configStore.load()
+    if (config.backupRoot === '') {
+      throw new Error('尚未设置备份位置，请先在设置里选择备份根目录')
+    }
+    const target = config.projects.find((p) => p.path === projectPath)
+    if (!target) throw new Error(`项目未启用备份：${projectPath}`)
+    await fsp.mkdir(config.backupRoot, { recursive: true })
+    const gitdir = await this.gitdirFor(projectPath, config)
+    const customRules = target.customRulesText ? parseIgnoreLines(target.customRulesText) : undefined
+    return previewBackupChanges({ fs, dir: target.path, gitdir, customRules })
+  }
+
   async getOverview(): Promise<ProjectBackupOverview> {
     const config = await this.configStore.load()
     const projects: ProjectOverviewItem[] = []
@@ -145,7 +190,9 @@ export class ProjectBackupService {
         lastBackupAt: null,
         versionCount: 0,
         lastMessage: null,
-        customRulesText: target.customRulesText ?? null
+        customRulesText: target.customRulesText ?? null,
+        remoteUrl: target.remoteUrl ?? null,
+        lastAutoBackupAt: target.lastAutoBackupAt ?? null
       }
       if (config.backupRoot !== '' && target.enabled) {
         try {
@@ -166,7 +213,8 @@ export class ProjectBackupService {
       backupRoot: config.backupRoot,
       watchDirs: config.watchDirs,
       projects,
-      schedule: config.schedule
+      schedule: config.schedule,
+      aiMessageEnabled: config.aiMessageEnabled
     }
   }
 
@@ -184,7 +232,13 @@ export class ProjectBackupService {
     // 自定义排除规则（存配置里的文本）。
     const customRules = target.customRulesText ? parseIgnoreLines(target.customRulesText) : undefined
 
-    return backupProject({ fs, dir: target.path, gitdir, message, customRules })
+    // 远端推送（第三批）：配置了 remoteUrl 就在提交后强推。
+    const remote =
+      target.remoteUrl && target.remoteUrl !== ''
+        ? { url: target.remoteUrl, token: target.remoteToken }
+        : undefined
+
+    return backupProject({ fs, dir: target.path, gitdir, message, customRules, remote })
   }
 
   /** 版本时间线（新在前）。 */
