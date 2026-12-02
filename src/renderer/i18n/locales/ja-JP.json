@@ -1250,6 +1250,10 @@
       },
       "models": {
         "description": "AI サービスを接続・有効化／無効化し、既定のモデルを設定します"
+      },
+      "mysql-sync": {
+        "title": "MySQL 同期",
+        "description": "データを自前の MySQL データベースに同期します。複数の PC を同じデータベースに向けると相互に同期できます。"
       }
     },
     "sections": {
@@ -1264,7 +1268,8 @@
       "networkProxy": "ネットワークプロキシ",
       "shortcuts": "ショートカット",
       "startup": "起動",
-      "models": "モデル管理"
+      "models": "モデル管理",
+      "mysqlSync": "MySQL 同期"
     },
     "selectSection": "設定項目を選択",
     "settingsMenu": "設定ナビゲーション",

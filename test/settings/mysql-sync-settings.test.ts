@@ -1,0 +1,56 @@
+// MySQL 同步设置页（阶段 D1）：只做配置表单，不触发同步。
+// 这里检查三件容易在改版中丢掉的事：
+// - 入口只在桌面端出现，且挂在「数据」分组下
+// - 表单只拿到 hasPassword 标记，密码框不回显明文
+// - 保存 / 测试 / 建表 / 清空都走主进程 IPC，没有在前端自建连接
+
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8')
+
+const LOCALES = ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'it-IT'] as const
+
+const getMessage = (messages: Record<string, unknown>, key: string): unknown => key
+  .split('.')
+  .reduce<unknown>((value, segment) => (value && typeof value === 'object' ? (value as Record<string, unknown>)[segment] : undefined), messages)
+
+describe('MySQL 同步设置页', () => {
+  const settingsPage = read('src/renderer/pages/SettingsPage.vue')
+  const component = read('src/renderer/components/settings/MysqlSyncSettings.vue')
+
+  it('入口按桌面能力显隐，并挂在数据分组', () => {
+    expect(settingsPage).toContain("key: \"mysql-sync\", icon: Server, visible: capabilities.mysqlSync");
+    expect(settingsPage).toContain("items: pick('cloud-backup', 'data-management', 'mysql-sync')");
+    expect(settingsPage).toContain("<MysqlSyncSettings v-if=\"capabilities.mysqlSync && activeSettingKey === 'mysql-sync'\"");
+  })
+
+  it('只在桌面端声明 mysqlSync 能力', () => {
+    const platform = read('src/shared/platform.ts');
+    expect(platform).toContain('mysqlSync: boolean;');
+    expect(platform).toMatch(/desktopShell:\s*true[\s\S]*?mysqlSync:\s*true/);
+    expect(platform.match(/mysqlSync:\s*false/g)?.length).toBe(2);
+  })
+
+  it('密码只显示占位符，读取配置时不回填明文', () => {
+    expect(component).toContain("已保存，留空则不修改");
+    expect(component).toContain('form.password = \'\'');
+    expect(component).toContain('if (form.password) payload.password = form.password');
+    expect(component).not.toContain('form.password = config.password');
+  })
+
+  it('四个动作都走主进程 IPC', () => {
+    for (const call of ['getConfig', 'saveConfig', 'testConnection', 'ensureSchema', 'clearConfig']) {
+      expect(component).toContain(`window.electronAPI.mysqlSync.${call}(`);
+    }
+  })
+
+  it('五种语言都有分组名与说明', () => {
+    for (const locale of LOCALES) {
+      const messages = JSON.parse(read(`src/renderer/i18n/locales/${locale}.json`));
+      expect(getMessage(messages, 'settings.sections.mysqlSync'), `${locale} 缺少分组名`).toBeTruthy();
+      expect(getMessage(messages, 'settings.sectionDescriptions.mysql-sync.description'), `${locale} 缺少说明`).toBeTruthy();
+    }
+  })
+})

@@ -1250,6 +1250,10 @@
       },
       "models": {
         "description": "Connetti, attiva o disattiva i servizi AI e scegli il modello predefinito"
+      },
+      "mysql-sync": {
+        "title": "Sincronizzazione MySQL",
+        "description": "Sincronizza i dati sul tuo database MySQL. Più computer collegati allo stesso database restano sincronizzati."
       }
     },
     "sections": {
@@ -1264,7 +1268,8 @@
       "networkProxy": "Proxy di rete",
       "shortcuts": "Scorciatoie",
       "startup": "Avvio",
-      "models": "Gestione modelli"
+      "models": "Gestione modelli",
+      "mysqlSync": "Sincronizzazione MySQL"
     },
     "selectSection": "Scegli una sezione delle impostazioni",
     "settingsMenu": "Navigazione impostazioni",

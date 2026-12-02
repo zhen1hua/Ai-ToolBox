@@ -21,6 +21,8 @@ export interface PlatformCapabilities {
   startup: boolean;
   systemProxy: boolean;
   cliBridge: boolean;
+  /** 自建 MySQL 同步通道：只在桌面端可用 */
+  mysqlSync: boolean;
   electronUpdates: boolean;
   cloudBackup: boolean;
   webdavSync: boolean;
@@ -206,6 +208,7 @@ export class PlatformDetector {
         startup: true,
         systemProxy: true,
         cliBridge: true,
+        mysqlSync: true,
         electronUpdates: !isMacAppStore,
         cloudBackup: true,
         webdavSync: true,
@@ -232,6 +235,7 @@ export class PlatformDetector {
         startup: false,
         systemProxy: false,
         cliBridge: false,
+        mysqlSync: false,
         electronUpdates: false,
         cloudBackup: true,
         webdavSync: true,
@@ -259,6 +263,7 @@ export class PlatformDetector {
       startup: false,
       systemProxy: false,
       cliBridge: false,
+      mysqlSync: false,
       electronUpdates: false,
       cloudBackup: true,
       webdavSync: true,
