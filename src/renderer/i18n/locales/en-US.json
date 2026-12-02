@@ -575,6 +575,13 @@
     "syncIntervalSaveFailed": "Couldn't save the cloud check interval",
     "syncIntervalSaved": "Cloud check interval set to {minutes} minutes",
     "syncNow": "Sync now",
+    "syncSettings": "Sync settings",
+    "syncSettingsHint": "Sync settings to cloud and paired devices",
+    "syncSettingsNoPassword": "No backup password set; sensitive settings were not synced",
+    "syncSettingsCloudDone": "Cloud settings synced",
+    "syncSettingsLanDone": "Broadcast to paired devices",
+    "syncSettingsNothing": "Nothing to sync",
+    "syncSettingsFailed": "Settings sync failed",
     "syncResult": {
       "downloaded": "Sync complete — local data was updated",
       "merged": "Sync complete — local and cloud data were merged",

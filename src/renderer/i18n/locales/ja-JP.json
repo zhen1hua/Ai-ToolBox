@@ -575,6 +575,13 @@
     "syncIntervalSaveFailed": "クラウド確認間隔の保存に失敗しました",
     "syncIntervalSaved": "クラウド確認間隔を {minutes} 分に設定しました",
     "syncNow": "今すぐ同期",
+    "syncSettings": "設定を同期",
+    "syncSettingsHint": "設定をクラウドとペアリング済みデバイスに同期",
+    "syncSettingsNoPassword": "バックアップ パスワード未設定のため、機密設定は同期されませんでした",
+    "syncSettingsCloudDone": "クラウド設定を同期しました",
+    "syncSettingsLanDone": "ペアリング済みデバイスにブロードキャストしました",
+    "syncSettingsNothing": "同期する設定がありません",
+    "syncSettingsFailed": "設定の同期に失敗しました",
     "syncResult": {
       "downloaded": "ダウンロードしました",
       "merged": "マージしました",

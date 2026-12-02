@@ -128,10 +128,32 @@ export class SettingsSyncService {
     };
   }
 
-  /** 下载：读云端 -> 解密 -> 冲突裁决 -> 应用远端胜出条目 -> 更新元数据 */
-  async download(): Promise<SettingsSyncDownloadResult> {
-    const rawBytes = await this.cloud.read();
-    if (!rawBytes) return { status: 'no-remote', appliedIds: [], added: 0, updated: 0, kept: 0 };
+  /**
+   * 构造本机要发出去的加密快照字节（供局域网通道广播）。
+   * 与 upload 共用采集+加密逻辑，但不写云端、不更新本地元数据。
+   */
+  async buildOutgoingBytes(): Promise<{ bytes: Uint8Array | null; status: 'ok' | 'no-password' | 'no-changes' }> {
+    const deviceId = await this.adapter.getDeviceId();
+    const password = await this.adapter.getPassword();
+    const records = await this.collect();
+    if (records.length === 0) return { bytes: null, status: 'no-changes' };
+    if (!password && records.some(r => this.hasSecretValue(r.value))) {
+      return { bytes: null, status: 'no-password' };
+    }
+    const payload = await buildSettingsSyncPayload({
+      deviceId,
+      password: password ?? undefined,
+      records,
+      now: this.now()
+    });
+    return { bytes: serializeSettingsSyncPayload(payload), status: 'ok' };
+  }
+
+  /**
+   * 应用一份远端快照字节：解密 -> 冲突裁决 -> 应用胜出条目 -> 更新元数据。
+   * 云通道与局域网通道共用这一套逻辑，保证双通道裁决一致。
+   */
+  async applyRemoteBytes(rawBytes: Uint8Array): Promise<SettingsSyncDownloadResult> {
     const raw = deserializeSettingsSyncPayload(rawBytes);
     const validation = validateSettingsSyncPayloadStructure(raw);
     if (!validation.valid) {
@@ -182,6 +204,13 @@ export class SettingsSyncService {
       updated: merged.updated,
       kept: merged.kept
     };
+  }
+
+  /** 云通道下载：从云端读字节，交给 applyRemoteBytes 走同一套裁决逻辑 */
+  async download(): Promise<SettingsSyncDownloadResult> {
+    const rawBytes = await this.cloud.read();
+    if (!rawBytes) return { status: 'no-remote', appliedIds: [], added: 0, updated: 0, kept: 0 };
+    return await this.applyRemoteBytes(rawBytes);
   }
 
   /** 完整同步：先下载应用远端，再上传本机（含裁决后保留的本地值），避免覆盖掉刚合入的远端设置 */

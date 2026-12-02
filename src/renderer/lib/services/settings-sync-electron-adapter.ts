@@ -174,12 +174,9 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
       return await this.api.preferences.get();
     }
     if (fileName === 'cloud-config.json') {
-      const configs = await this.api.cloud.getStorageConfigs();
-      // passwordEncrypted 是 DPAPI 密文，跨机解不开，改成明文 password 让加密器处理
-      return (configs as any[]).map(c => {
-        const { passwordEncrypted, ...rest } = c as any;
-        return rest;
-      });
+      // getStorageConfigs 返回的是主进程解密后的明文 password（磁盘上才是 DPAPI 密文），
+      // 直接交给加密器处理即可；这里不再剔除字段，避免把明文密码字段误删。
+      return await this.api.cloud.getStorageConfigs();
     }
     if (fileName === 'mysql-sync-config.json') {
       return await this.api.mysqlSync.getConfigForSync();
@@ -207,10 +204,16 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
     const localConfigs = await this.api.cloud.getStorageConfigs();
     const localIds = new Set(localConfigs.map(c => c.id));
     for (const config of remoteConfigs) {
-      if (localIds.has(config.id)) {
-        await this.api.cloud.updateStorageConfig(config.id, config);
-      } else {
-        await this.api.cloud.addStorageConfig(config);
+      try {
+        if (localIds.has(config.id)) {
+          await this.api.cloud.updateStorageConfig(config.id, config);
+        } else {
+          await this.api.cloud.addStorageConfig(config);
+        }
+      } catch (error) {
+        // updateStorageConfig 会触发连接测试；目标机网络不通时只记警告，
+        // 不让它中断后续配置条目的应用。
+        console.warn(`[settings-sync] 应用云存储配置 ${config.id} 失败:`, error);
       }
     }
   }

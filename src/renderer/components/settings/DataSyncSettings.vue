@@ -26,6 +26,9 @@
                 <NButton v-if="primaryStorage" :loading="loading.syncNow" @click="syncCloudData(primaryStorage.id)">
                     <template #icon><NIcon><Refresh /></NIcon></template>{{ t('dataSync.syncNow') }}
                 </NButton>
+                <NButton :loading="loading.syncSettings" :title="t('dataSync.syncSettingsHint')" @click="syncSettingsNow">
+                    <template #icon><NIcon><SettingsAdjust /></NIcon></template>{{ t('dataSync.syncSettings') }}
+                </NButton>
             </div>
         </section>
 
@@ -230,13 +233,14 @@ import type { FormInst, FormRules } from 'naive-ui';
 import {
     NButton, NDropdown, NForm, NFormItem, NIcon, NInput, NInputNumber, NSwitch, useDialog, useMessage,
 } from 'naive-ui';
-import { AlertCircle, AlertTriangle, CircleCheck, CloudOff, CloudUpload, Copy, Dots, Plus, Refresh, Trash } from '@vicons/tabler';
+import { AlertCircle, AlertTriangle, CircleCheck, CloudOff, CloudUpload, Copy, Dots, Plus, Refresh, SettingsAdjust, Trash } from '@vicons/tabler';
 import UiAlert from '@/components/ui/UiAlert.vue';
 import UiModal from '@/components/ui/UiModal.vue';
 import UiPanel from '@/components/ui/UiPanel.vue';
 import UiSegmented from '@/components/ui/UiSegmented.vue';
 import UiSettingRow from '@/components/ui/UiSettingRow.vue';
 import { CloudBackupAPI } from '@/lib/api/cloud-backup.api';
+import { syncSettingsToStorage, broadcastSettingsToPeers } from '@/lib/services/settings-sync';
 import {
     cloudSyncService,
     DEFAULT_CLOUD_SYNC_INTERVAL_MINUTES,
@@ -292,7 +296,7 @@ const syncingStorageId = ref('');
 const syncErrorDialogVisible = ref(false);
 const syncErrorStorageId = ref('');
 const syncErrorDiagnosis = ref<ReturnType<typeof getCloudSyncErrorDiagnosis> | null>(null);
-const loading = ref({ saveConfig: false, testDraft: false, syncNow: false, saveSyncInterval: false });
+const loading = ref({ saveConfig: false, testDraft: false, syncNow: false, saveSyncInterval: false, syncSettings: false });
 // 弹窗里「测试连接」的结果；改了连接相关的字段就作废
 const draftTest = ref<{ state: 'idle' | 'testing' | 'success' | 'error'; diagnosis?: CloudStorageConnectionDiagnosis }>({ state: 'idle' });
 let draftTestRun = 0;
@@ -717,6 +721,32 @@ const handleStorageAction = (key: string, config: CloudStorageConfig) => {
 
 // 这里的入口（状态卡片、存储菜单、错误详情里的重新同步）都是用户亲手点的：
 // 他多半刚处理过外部问题，总是真正连接一次，不返回上次记下的失败
+/** 同步设置：云通道（若有主存储）+ 局域网广播，一次点完。 */
+const syncSettingsNow = async () => {
+    loading.value.syncSettings = true;
+    try {
+        const notes: string[] = [];
+        const storageId = primaryStorage.value?.id;
+        if (storageId) {
+            const result = await syncSettingsToStorage(storageId);
+            if (result.upload.status === 'no-password') {
+                notes.push(t('dataSync.syncSettingsNoPassword'));
+            } else if (result.download.status === 'downloaded') {
+                notes.push(t('dataSync.syncSettingsCloudDone'));
+            }
+        }
+        const lan = await broadcastSettingsToPeers();
+        if (lan.ok) notes.push(t('dataSync.syncSettingsLanDone'));
+        if (notes.length > 0) message.success(notes.join('；'));
+        else message.info(t('dataSync.syncSettingsNothing'));
+    } catch (error) {
+        console.error('[settings-sync] 手动同步失败:', error);
+        message.error(t('dataSync.syncSettingsFailed'));
+    } finally {
+        loading.value.syncSettings = false;
+    }
+};
+
 const syncCloudData = async (storageId: string) => {
     loading.value.syncNow = true;
     syncingStorageId.value = storageId;

@@ -1,8 +1,12 @@
 /**
  * 设置同步的运行入口（单例）。
  *
- * 装配 Electron 适配器 + 云对象通道，供设置页 / 自动同步触发调用。
- * 云对象读写直接走 electronAPI.cloud 的 V2 对象接口（与数据同步 manifest 隔离）。
+ * 装配 Electron 适配器 + 两条通道：
+ *   云通道：electronAPI.cloud 的 V2 对象（与数据同步 manifest 隔离）
+ *   局域网通道：已配对设备间广播同一份加密 payload，走 lan-clipboard 的 settings-sync 消息
+ *
+ * 两条通道传的是同一种 payload（都用备份口令加密），裁决逻辑共用
+ * SettingsSyncService.applyRemoteBytes，保证结果一致。
  */
 
 import { SettingsSyncService } from './settings-sync.service';
@@ -26,11 +30,7 @@ function makeCloudAdapter(storageId: string): SettingsSyncCloudAdapter {
   };
 }
 
-/** 对指定云存储做一次设置同步（下载合并 + 上传） */
-export async function syncSettingsToStorage(storageId: string): Promise<{
-  upload: Awaited<ReturnType<SettingsSyncService['upload']>>;
-  download: Awaited<ReturnType<SettingsSyncService['download']>>;
-}> {
+function makeService(storageId?: string): SettingsSyncService {
   const db = DatabaseServiceManager.getInstance();
   const adapter = new ElectronSettingsSyncAdapter({
     electronAPI: window.electronAPI,
@@ -38,11 +38,84 @@ export async function syncSettingsToStorage(storageId: string): Promise<{
     getMeta: <T>(key: string) => db.getLocalSyncMetadata<T>(key),
     setMeta: <T>(key: string, value: T) => db.setLocalSyncMetadata<T>(key, value)
   });
-  const service = new SettingsSyncService({
-    adapter,
-    cloud: makeCloudAdapter(storageId)
+  // 没有云存储时用一个空 cloud adapter：局域网同步不依赖它。
+  const cloud: SettingsSyncCloudAdapter = storageId
+    ? makeCloudAdapter(storageId)
+    : { read: async () => null, write: async () => ({}) };
+  return new SettingsSyncService({ adapter, cloud });
+}
+
+/** base64 -> Uint8Array（渲染进程用 atob，payload 体量小） */
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** 对指定云存储做一次设置同步（下载合并 + 上传），返回完整结果 */
+export async function syncSettingsToStorage(storageId: string): Promise<{
+  upload: Awaited<ReturnType<SettingsSyncService['upload']>>;
+  download: Awaited<ReturnType<SettingsSyncService['download']>>;
+}> {
+  return await makeService(storageId).syncNow();
+}
+
+export interface SettingsSyncBroadcastResult {
+  ok: boolean;
+  /** 投递到的设备数，或失败原因 */
+  detail: string;
+}
+
+/**
+ * 把本机当前设置快照广播给所有已配对设备（局域网通道）。
+ * 与云通道发送同一份加密 payload；没有口令或没有设置项时不发送。
+ */
+export async function broadcastSettingsToPeers(): Promise<SettingsSyncBroadcastResult> {
+  const built = await makeService().buildOutgoingBytes();
+  if (built.status === 'no-password') {
+    return { ok: false, detail: '未设置备份口令，拒绝广播明文设置' };
+  }
+  if (built.status === 'no-changes' || !built.bytes) {
+    return { ok: false, detail: '没有可同步的设置项' };
+  }
+  // byte -> base64（用分块 String.fromCharCode 避免大数组栈溢出）
+  let binary = '';
+  const bytes = built.bytes;
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
+  }
+  const base64 = btoa(binary);
+  const result = await window.electronAPI.lanClipboard.sendSettingsSync(base64);
+  return result.success
+    ? { ok: true, detail: '已发送给所有已配对设备' }
+    : { ok: false, detail: result.error ?? '发送失败' };
+}
+
+/**
+ * 订阅局域网设置快照。收到后解密 + 冲突裁决 + 应用，与云通道完全一致。
+ * 返回取消订阅函数；调用方在组件卸载时清掉。
+ */
+export function subscribeLanSettingsSync(
+  onResult?: (result: Awaited<ReturnType<SettingsSyncService['applyRemoteBytes']>>) => void
+): () => void {
+  const service = makeService();
+  return window.electronAPI.lanClipboard.onSettingsSync(async (payloadBase64, sourceDeviceId) => {
+    void sourceDeviceId; // 裁决已按 payload 内的 deviceId 进行，这里只做日志留位
+    try {
+      const result = await service.applyRemoteBytes(base64ToBytes(payloadBase64));
+      onResult?.(result);
+    } catch (error) {
+      onResult?.({
+        status: 'invalid',
+        appliedIds: [],
+        added: 0,
+        updated: 0,
+        kept: 0,
+        reason: error instanceof Error ? error.message : String(error)
+      });
+    }
   });
-  return await service.syncNow();
 }
 
 export { SettingsSyncService, ElectronSettingsSyncAdapter };

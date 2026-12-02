@@ -85,6 +85,18 @@ onMounted(async () => {
     }
 })
 
+// 局域网设置同步：收到已配对设备广播的加密快照后，解密并做冲突裁决。
+// 放在根组件全局订阅，用户不在设置页时也能同步。
+let stopLanSettingsSync: (() => void) | undefined
+onMounted(async () => {
+    try {
+        const { subscribeLanSettingsSync } = await import('~/lib/services/settings-sync')
+        stopLanSettingsSync = subscribeLanSettingsSync()
+    } catch (error) {
+        console.error('[App] 局域网设置同步订阅失败:', error)
+    }
+})
+
 // iOS 26+ 的底栏交给系统渲染（是否启用由 setup-ionic.ts 在 Ionic 初始化时决定）。
 // Native UI 要求在 ion-app 挂载后、整个应用只启动一次，所以放在根组件而不是 Tab 页里。
 let stopNativeUI: (() => void) | undefined
@@ -97,6 +109,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
     unmounted = true
     stopNativeUI?.()
+    stopLanSettingsSync?.()
 })
 </script>
 

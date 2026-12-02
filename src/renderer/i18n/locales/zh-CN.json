@@ -575,6 +575,13 @@
     "syncIntervalSaveFailed": "保存云端检查间隔失败",
     "syncIntervalSaved": "云端检查间隔已设为 {minutes} 分钟",
     "syncNow": "立即同步",
+    "syncSettings": "同步设置",
+    "syncSettingsHint": "同步设置到云端和已配对设备",
+    "syncSettingsNoPassword": "未设置备份口令，敏感设置未同步",
+    "syncSettingsCloudDone": "云端设置已同步",
+    "syncSettingsLanDone": "已广播到已配对设备",
+    "syncSettingsNothing": "没有可同步的设置",
+    "syncSettingsFailed": "设置同步失败",
     "syncResult": {
       "downloaded": "已下载",
       "merged": "已合并",

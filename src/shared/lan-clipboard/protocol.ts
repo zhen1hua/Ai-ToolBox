@@ -36,6 +36,12 @@ export const LAN_CLIPBOARD_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 /** 单条文本上限。剪贴板里的文本极少超过这个量级，超过基本是误操作。 */
 export const LAN_CLIPBOARD_MAX_TEXT_BYTES = 1024 * 1024
 
+/**
+ * 设置同步快照上限。设置项总数有限（登记表 20 余条），加密后仍远小于文本上限；
+ * 给 2MB 是留足余量的同时挡住误传的大块数据。
+ */
+export const LAN_CLIPBOARD_MAX_SETTINGS_SYNC_BYTES = 2 * 1024 * 1024
+
 /** 内存里保留的收发历史条数。不落库，避免剪贴板内容混进 prompt 数据。 */
 export const LAN_CLIPBOARD_HISTORY_LIMIT = 50
 
@@ -119,6 +125,26 @@ export interface LanClipboardAttestation {
   mac: string
 }
 
+/**
+ * 设置同步快照（已用备份口令加密的 payload 字节）。
+ *
+ * 与剪贴板内容共用一条 TCP 通道，但不是「写进剪贴板」的内容：接收方拿到后
+ * 交给设置同步服务做冲突裁决，不碰系统剪贴板。content 是 base64，
+ * hash 是解码后字节的 sha256，接收方重算比对，防止中途被改。
+ */
+export interface LanSettingsSyncPayload {
+  /** 加密后的设置快照字节，base64。 */
+  content: string
+  /** 解码后的真实字节数。 */
+  byteLength: number
+  /** 解码后字节的 sha256，小写十六进制。 */
+  hash: string
+  /** 消息格式标记，恒为 'xiaoma-settings-sync'；接收方据此拒绝未来不兼容的格式。 */
+  format: string
+}
+
+export const LAN_SETTINGS_SYNC_FORMAT = 'xiaoma-settings-sync'
+
 export type LanClipboardMessage =
   | { type: 'hello'; protocolVersion: number; device: LanClipboardDevice; paired: boolean; token?: string }
   | { type: 'hello-ack'; protocolVersion: number; device: LanClipboardDevice; paired: boolean; token?: string }
@@ -127,6 +153,8 @@ export type LanClipboardMessage =
   | { type: 'pair-result'; ok: boolean; secret?: string; reason?: string }
   | { type: 'clipboard-update'; payload: LanClipboardPayload; sourceDeviceId: string; sentAt: number }
   | { type: 'clipboard-ack'; hash: string }
+  | { type: 'settings-sync'; payload: LanSettingsSyncPayload; sourceDeviceId: string; sentAt: number }
+  | { type: 'settings-sync-ack'; hash: string }
   | { type: 'ping'; sentAt: number }
   | { type: 'pong'; sentAt: number }
   | { type: 'directory-sync'; entries: LanClipboardDirectoryEntry[] }
@@ -273,6 +301,43 @@ export function normalizeClipboardPayload(input: unknown): LanClipboardPayload {
 }
 
 /**
+ * 校验一条设置同步快照。
+ * 这里同样做严格校验：格式标记、base64、尺寸、hash 全部逐项检查。
+ * 设置同步一旦被塞进伪造 payload，后果是覆盖本机配置，比剪贴板更严重。
+ */
+export function normalizeSettingsSyncPayload(input: unknown): LanSettingsSyncPayload {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    fail('设置快照必须是对象')
+  }
+  const record = input as Record<string, unknown>
+  if (record.format !== LAN_SETTINGS_SYNC_FORMAT) {
+    fail('设置快照格式标记不合法')
+  }
+  const content = record.content
+  const hash = record.hash
+  const byteLength = record.byteLength
+  if (typeof content !== 'string' || content.length === 0 || !BASE64.test(content)) {
+    fail('设置快照内容不是合法的 base64')
+  }
+  if (content.length % 4 !== 0) {
+    fail('设置快照 base64 长度必须是 4 的倍数')
+  }
+  if (typeof hash !== 'string' || !isSha256Hex(hash)) {
+    fail('设置快照 hash 必须是 64 位小写十六进制')
+  }
+  if (typeof byteLength !== 'number' || !Number.isInteger(byteLength) || byteLength <= 0) {
+    fail('设置快照 byteLength 不合法')
+  }
+  if (byteLength > LAN_CLIPBOARD_MAX_SETTINGS_SYNC_BYTES) {
+    fail(`设置快照超过 ${LAN_CLIPBOARD_MAX_SETTINGS_SYNC_BYTES} 字节上限`, 'payload-too-large')
+  }
+  if (base64ByteLength(content) !== byteLength) {
+    fail('设置快照 byteLength 与 base64 长度不一致')
+  }
+  return { format: LAN_SETTINGS_SYNC_FORMAT, content, byteLength, hash }
+}
+
+/**
  * 解析一条网络消息。只做「外壳」校验，内容校验交给 normalizeClipboardPayload。
  * 未知 type 直接抛错：宁可断开，也不要静默忽略将来协议不一致造成的错位。
  */
@@ -376,6 +441,21 @@ export function parseLanClipboardMessage(raw: unknown): LanClipboardMessage {
         fail('ack 的 hash 不合法')
       }
       return { type: 'clipboard-ack', hash: message.hash }
+    case 'settings-sync': {
+      const sourceDeviceId = normalizeDeviceId(message.sourceDeviceId)
+      const sentAt = Number(message.sentAt)
+      return {
+        type: 'settings-sync',
+        payload: normalizeSettingsSyncPayload(message.payload),
+        sourceDeviceId,
+        sentAt: Number.isFinite(sentAt) ? sentAt : 0
+      }
+    }
+    case 'settings-sync-ack':
+      if (typeof message.hash !== 'string' || !isSha256Hex(message.hash)) {
+        fail('设置同步 ack 的 hash 不合法')
+      }
+      return { type: 'settings-sync-ack', hash: message.hash }
     case 'ping':
     case 'pong':
       return { type: message.type, sentAt: Number(message.sentAt) || 0 }

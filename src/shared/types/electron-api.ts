@@ -319,6 +319,10 @@ export default interface ElectronApi {
     connectManual: (address: string, port?: number) => Promise<LanClipboardActionResult>
     /** 手机浏览器接入的二维码、访问地址与配对码 */
     getWebInfo: () => Promise<LanClipboardWebAccessView>
+    /** 广播已加密的设置快照给所有已配对设备 */
+    sendSettingsSync: (contentBase64: string) => Promise<LanClipboardActionResult>
+    /** 收到对端设置快照（base64 加密字节 + 来源设备 id） */
+    onSettingsSync: (callback: (payloadBase64: string, sourceDeviceId: string) => void) => () => void
     onStatus: (callback: (status: LanClipboardStatus) => void) => () => void
   }
 

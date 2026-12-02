@@ -17,6 +17,8 @@
  *    不能让「同网段谁都能往我剪贴板里写」。
  */
 
+import { createHash } from 'node:crypto';
+
 import {
   computeAttestationMac,
   computeAuthProof,
@@ -31,13 +33,16 @@ import {
   LAN_CLIPBOARD_HEARTBEAT_TIMEOUT_MS,
   LAN_CLIPBOARD_HISTORY_LIMIT,
   LAN_CLIPBOARD_MAX_IMAGE_BYTES,
+  LAN_CLIPBOARD_MAX_SETTINGS_SYNC_BYTES,
   LAN_CLIPBOARD_MAX_TEXT_BYTES,
   LAN_CLIPBOARD_PROTOCOL_VERSION,
   LAN_CLIPBOARD_RECONNECT_MAX_MS,
+  LAN_SETTINGS_SYNC_FORMAT,
   LanClipboardPayloadError,
   parseLanClipboardMessage,
   utf8ByteLength,
   type LanClipboardAttestation,
+  type LanSettingsSyncPayload,
   type LanClipboardDevice,
   type LanClipboardDirectoryEntry,
   type LanClipboardErrorCode,
@@ -160,6 +165,8 @@ export class LanClipboardService {
   private readonly listeners = new Set<(status: LanClipboardStatus) => void>();
   /** 「剪贴板内容变了」的订阅口，给手机网页的「来」列表用。 */
   private readonly activityListeners = new Set<(snapshot: ClipboardSnapshot) => void>();
+  /** 「收到设置快照」的订阅口：主进程只做校验和转发，解密/裁决在渲染进程。 */
+  private readonly settingsSyncListeners = new Set<(payload: LanSettingsSyncPayload, sourceDeviceId: string) => void>();
   private readonly timers = new Set<ReturnType<typeof setInterval>>();
 
   private config: LanClipboardConfig | null = null;
@@ -550,6 +557,57 @@ export class LanClipboardService {
     };
   }
 
+  /**
+   * 订阅「收到设置快照」。解密与冲突裁决在渲染进程，这里只把校验过的字节转出去。
+   * 没有订阅者时消息照收不误（只是丢弃），避免主进程因为界面没开而漏掉来源。
+   */
+  subscribeSettingsSync(listener: (payload: LanSettingsSyncPayload, sourceDeviceId: string) => void): () => void {
+    this.settingsSyncListeners.add(listener);
+    return () => {
+      this.settingsSyncListeners.delete(listener);
+    };
+  }
+
+  /**
+   * 把已加密的设置快照广播给所有已配对且在线的设备。
+   * content 必须是 base64；这里校验格式、大小，并自己算 hash（不信调用方）。
+   * 返回实际投递的设备数。
+   */
+  sendSettingsSnapshot(contentBase64: string): { delivered: number; error?: string } {
+    if (typeof contentBase64 !== 'string' || contentBase64.length === 0) {
+      return { delivered: 0, error: '快照内容为空' };
+    }
+    const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+    if (!BASE64.test(contentBase64) || contentBase64.length % 4 !== 0) {
+      return { delivered: 0, error: '快照不是合法的 base64' };
+    }
+    const buffer = Buffer.from(contentBase64, 'base64');
+    if (buffer.byteLength === 0) return { delivered: 0, error: '快照内容为空' };
+    if (buffer.byteLength > LAN_CLIPBOARD_MAX_SETTINGS_SYNC_BYTES) {
+      return { delivered: 0, error: '快照超过大小上限' };
+    }
+
+    const payload: LanSettingsSyncPayload = {
+      format: LAN_SETTINGS_SYNC_FORMAT,
+      content: contentBase64,
+      byteLength: buffer.byteLength,
+      hash: createHash('sha256').update(buffer).digest('hex')
+    };
+    const message: LanClipboardMessage = {
+      type: 'settings-sync',
+      payload,
+      sourceDeviceId: this.device.deviceId,
+      sentAt: this.now()
+    };
+    let delivered = 0;
+    for (const peer of this.peers.values()) {
+      if (!peer.paired || !peer.link?.isOpen()) continue;
+      peer.link.send(message);
+      delivered += 1;
+    }
+    return { delivered };
+  }
+
   /** 手机浏览器发来的文本：写进本机剪贴板。 */
   applyExternalText(text: string): { ok: boolean; error?: string } {
     if (text.length === 0) return { ok: false, error: '内容为空' };
@@ -645,6 +703,8 @@ export class LanClipboardService {
   dispose(): void {
     void this.stop();
     this.listeners.clear();
+    this.activityListeners.clear();
+    this.settingsSyncListeners.clear();
   }
 
   // ── 链路与握手 ────────────────────────────────────────────────
@@ -695,6 +755,11 @@ export class LanClipboardService {
         this.applyRemoteUpdate(peer, link, message.payload);
         break;
       case 'clipboard-ack':
+        break;
+      case 'settings-sync':
+        this.applyRemoteSettingsSync(peer, link, message);
+        break;
+      case 'settings-sync-ack':
         break;
       case 'pair-request':
         this.handlePairRequest(peer, link, message.attestation);
@@ -1019,6 +1084,38 @@ export class LanClipboardService {
       delivered: 1
     });
     this.notify();
+  }
+
+  /**
+   * 收到对端的设置快照。
+   * 与剪贴板内容不同：不写系统剪贴板、不进历史，只校验 hash 后转给订阅者。
+   * 未配对设备发来的快照直接拒绝——设置同步会覆盖本机配置，比剪贴板更敏感。
+   */
+  private applyRemoteSettingsSync(
+    peer: PeerRuntime,
+    link: LanClipboardLink,
+    message: Extract<LanClipboardMessage, { type: 'settings-sync' }>
+  ): void {
+    if (!peer.paired) {
+      this.sendError(link, 'not-paired', '设备未配对，拒绝接收设置快照');
+      return;
+    }
+    const { payload } = message;
+    const buffer = Buffer.from(payload.content, 'base64');
+    const actual = createHash('sha256').update(buffer).digest('hex');
+    if (actual !== payload.hash || buffer.byteLength !== payload.byteLength) {
+      this.sendError(link, 'payload-invalid', '设置快照内容与校验值不一致');
+      return;
+    }
+
+    link.send({ type: 'settings-sync-ack', hash: payload.hash });
+    for (const listener of this.settingsSyncListeners) {
+      try {
+        listener(payload, message.sourceDeviceId);
+      } catch (error) {
+        this.logger(`设置快照订阅者抛错：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 
   // ── 配对 ─────────────────────────────────────────────────────

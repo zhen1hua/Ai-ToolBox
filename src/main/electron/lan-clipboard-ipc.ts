@@ -42,6 +42,14 @@ function broadcastStatus(status: LanClipboardStatus): void {
   }
 }
 
+/** 把收到的设置快照推给渲染进程，由设置同步服务解密并裁决。 */
+function broadcastSettingsSync(payloadBase64: string, sourceDeviceId: string): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue;
+    window.webContents.send('lan-clipboard:settings-sync', { payloadBase64, sourceDeviceId });
+  }
+}
+
 function failure(error: unknown): LanClipboardActionResult {
   return { success: false, error: error instanceof Error ? error.message : String(error) };
 }
@@ -148,5 +156,19 @@ export function registerLanClipboardIpcHandlers(service: LanClipboardService = l
     })
   );
 
+  ipcMain.handle(
+    'lan-clipboard:send-settings-sync',
+    (_event, contentBase64: unknown): LanClipboardActionResult => {
+      if (typeof contentBase64 !== 'string') return { success: false, error: '快照内容无效' };
+      const result = service.sendSettingsSnapshot(contentBase64);
+      if (result.error) return { success: false, error: result.error };
+      if (result.delivered === 0) return { success: false, error: '没有已连接且已配对的设备' };
+      return { success: true };
+    }
+  );
+
   service.subscribe(broadcastStatus);
+  service.subscribeSettingsSync((payload, sourceDeviceId) => {
+    broadcastSettingsSync(payload.content, sourceDeviceId);
+  });
 }

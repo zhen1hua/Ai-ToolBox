@@ -575,6 +575,13 @@
     "syncIntervalSaveFailed": "儲存雲端檢查間隔失敗",
     "syncIntervalSaved": "雲端檢查間隔已設為 {minutes} 分鐘",
     "syncNow": "立即同步",
+    "syncSettings": "同步設定",
+    "syncSettingsHint": "同步設定到雲端和已配對裝置",
+    "syncSettingsNoPassword": "未設定備份口令，敏感設定未同步",
+    "syncSettingsCloudDone": "雲端設定已同步",
+    "syncSettingsLanDone": "已廣播到已配對裝置",
+    "syncSettingsNothing": "沒有可同步的設定",
+    "syncSettingsFailed": "設定同步失敗",
     "syncResult": {
       "downloaded": "已下載",
       "merged": "已合併",

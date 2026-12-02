@@ -4,12 +4,23 @@ import { describe, expect, it } from 'vitest';
 import {
   LAN_CLIPBOARD_MAX_TEXT_BYTES,
   LAN_CLIPBOARD_PROTOCOL_VERSION,
+  LAN_SETTINGS_SYNC_FORMAT,
   LanClipboardPayloadError,
   base64ByteLength,
   normalizeClipboardPayload,
+  normalizeSettingsSyncPayload,
   parseLanClipboardMessage,
   utf8ByteLength
 } from '@shared/lan-clipboard/protocol';
+
+function settingsSyncPayload(contentBytes: Buffer) {
+  return {
+    format: LAN_SETTINGS_SYNC_FORMAT,
+    content: contentBytes.toString('base64'),
+    byteLength: contentBytes.byteLength,
+    hash: sha(contentBytes)
+  };
+}
 
 function sha(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
@@ -187,5 +198,47 @@ describe('消息外壳校验', () => {
   it('错误码必须是已知枚举', () => {
     expect(parseLanClipboardMessage({ type: 'error', code: 'busy', message: '忙' }).type).toBe('error');
     expectPayloadError(() => parseLanClipboardMessage({ type: 'error', code: 'something-else', message: 'x' }));
+  });
+});
+
+describe('设置同步消息校验', () => {
+  it('合法加密快照通过，字段原样保留', () => {
+    const payload = settingsSyncPayload(Buffer.from('encrypted-snapshot-bytes'));
+    const normalized = normalizeSettingsSyncPayload(payload);
+    expect(normalized.format).toBe(LAN_SETTINGS_SYNC_FORMAT);
+    expect(normalized.content).toBe(payload.content);
+    expect(normalized.byteLength).toBe(payload.byteLength);
+  });
+
+  it('格式标记不对时拒绝', () => {
+    const payload = settingsSyncPayload(Buffer.from('abc'));
+    expectPayloadError(() => normalizeSettingsSyncPayload({ ...payload, format: 'other-format' }));
+  });
+
+  it('hash 与内容不符在协议层只验格式，尺寸/base64 仍严格', () => {
+    const payload = settingsSyncPayload(Buffer.from('abc'));
+    expectPayloadError(() => normalizeSettingsSyncPayload({ ...payload, content: '!!not-base64' }));
+    expectPayloadError(() => normalizeSettingsSyncPayload({ ...payload, byteLength: 0 }));
+    expectPayloadError(() => normalizeSettingsSyncPayload({ ...payload, hash: 'short' }));
+  });
+
+  it('settings-sync 消息能解析出 payload 与设备', () => {
+    const message = parseLanClipboardMessage({
+      type: 'settings-sync',
+      payload: settingsSyncPayload(Buffer.from('snapshot')),
+      sourceDeviceId: 'dev-12345678',
+      sentAt: 123
+    });
+    expect(message.type).toBe('settings-sync');
+    if (message.type !== 'settings-sync') return;
+    expect(message.sourceDeviceId).toBe('dev-12345678');
+    expect(message.payload.format).toBe(LAN_SETTINGS_SYNC_FORMAT);
+    expect(message.sentAt).toBe(123);
+  });
+
+  it('settings-sync-ack 的 hash 必须是 64 位十六进制', () => {
+    const hash = sha('x');
+    expect(parseLanClipboardMessage({ type: 'settings-sync-ack', hash }).type).toBe('settings-sync-ack');
+    expectPayloadError(() => parseLanClipboardMessage({ type: 'settings-sync-ack', hash: 'bad' }));
   });
 });

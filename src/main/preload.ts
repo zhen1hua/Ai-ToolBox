@@ -271,6 +271,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     connectManual: (address: string, port?: number) =>
       ipcRenderer.invoke('lan-clipboard:connect-manual', address, port),
     getWebInfo: () => ipcRenderer.invoke('lan-clipboard:web-info'),
+    /** 广播已加密的设置快照给所有已配对设备 */
+    sendSettingsSync: (contentBase64: string) => ipcRenderer.invoke('lan-clipboard:send-settings-sync', contentBase64),
+    /** 收到对端设置快照（payload 为 base64 加密字节），交给设置同步服务处理 */
+    onSettingsSync: (callback: (payloadBase64: string, sourceDeviceId: string) => void) => {
+      const listener = (_: Electron.IpcRendererEvent, data: { payloadBase64: string; sourceDeviceId: string }) =>
+        callback(data.payloadBase64, data.sourceDeviceId);
+      ipcRenderer.on('lan-clipboard:settings-sync', listener);
+      return () => ipcRenderer.removeListener('lan-clipboard:settings-sync', listener);
+    },
     onStatus: (callback: (status: any) => void) => {
       const listener = (_: Electron.IpcRendererEvent, status: any) => callback(status);
       ipcRenderer.on('lan-clipboard:status', listener);
