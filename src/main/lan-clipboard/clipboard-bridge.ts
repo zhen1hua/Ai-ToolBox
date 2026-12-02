@@ -57,6 +57,11 @@ export type ClipboardReadResult =
   | { status: 'empty' }
   /** 本轮不允许读图，而剪贴板里确实是一张图 —— 交给下一轮，不要误判成「空了」或「是文本」。 */
   | { status: 'deferred' }
+  /**
+   * 和调用方已知的那条内容一模一样，且已经用便宜的办法（文本 hash / 图片像素指纹）确认过。
+   * 有了它，图片就能在「编码 PNG」之前被挡掉，见 readImageSnapshot 里的说明。
+   */
+  | { status: 'unchanged'; kind: LanClipboardKind; identity: string }
   | { status: 'too-large'; kind: LanClipboardKind; byteLength: number; limit: number }
   | { status: 'ok'; snapshot: ClipboardSnapshot };
 
@@ -160,21 +165,36 @@ function formatsAreOnlyText(formats: string[]): boolean {
   return formats.length > 0 && formats.every((format) => TEXT_ONLY_FORMAT_PATTERNS.some((pattern) => pattern.test(format)));
 }
 
-function readTextSnapshot(adapter: ClipboardAdapter): ClipboardReadResult {
+function readTextSnapshot(adapter: ClipboardAdapter, knownIdentity: string | undefined): ClipboardReadResult {
   const text = adapter.readText();
   if (text.length === 0) return { status: 'empty' };
   const byteLength = utf8ByteLength(text);
   if (byteLength > LAN_CLIPBOARD_MAX_TEXT_BYTES) {
     return { status: 'too-large', kind: 'text', byteLength, limit: LAN_CLIPBOARD_MAX_TEXT_BYTES };
   }
-  return { status: 'ok', snapshot: createTextSnapshot(text) };
+  const snapshot = createTextSnapshot(text);
+  if (knownIdentity && snapshot.identity === knownIdentity) {
+    return { status: 'unchanged', kind: 'text', identity: snapshot.identity };
+  }
+  return { status: 'ok', snapshot };
 }
 
-function readImageSnapshot(adapter: ClipboardAdapter): ClipboardReadResult | null {
+function readImageSnapshot(
+  adapter: ClipboardAdapter,
+  knownIdentity: string | undefined
+): ClipboardReadResult | null {
   const image = adapter.readImage();
   if (!image || image.isEmpty()) return null;
 
+  // 顺序很关键：先算像素指纹（一次位图拷贝，十几毫秒），确认真的变了才 toPNG。
+  // 反过来的话，只要剪贴板里放着一张还没被换掉的截图，每一轮轮询都会在主线程上
+  // 重新编码一次整张 PNG（4K 图上百毫秒），表现为鼠标反复出现漏斗状忙光标，
+  // 而内容其实一个字都没变。
   const pixelHash = imagePixelHash(image);
+  if (pixelHash && knownIdentity && pixelHash === knownIdentity) {
+    return { status: 'unchanged', kind: 'image', identity: pixelHash };
+  }
+
   const png = image.toPNG();
   if (png.byteLength === 0) return null;
   if (png.byteLength > LAN_CLIPBOARD_MAX_IMAGE_BYTES) {
@@ -192,29 +212,66 @@ function readImageSnapshot(adapter: ClipboardAdapter): ClipboardReadResult | nul
  *
  * allowImage=false 时跳过读图，只读文本。轮询里图片是降频读的，
  * 降频期间不能因此把「这是一张图」误判成「剪贴板空了」。
+ *
+ * knownIdentity 传「调用方上次见过的身份」时，内容没变会提前返回 unchanged，
+ * 从而跳过 PNG 编码这一步 —— 这是剪贴板放着截图时不再出现忙光标的关键。
  */
 export function readClipboardSnapshot(
   adapter: ClipboardAdapter,
-  options: { allowImage?: boolean } = {}
+  options: { allowImage?: boolean; knownIdentity?: string; knownKind?: LanClipboardKind } = {}
 ): ClipboardReadResult {
   const allowImage = options.allowImage !== false;
+  const knownIdentity = options.knownIdentity;
+
+  if (!allowImage) {
+    // 不读图的这几轮（每 5 轮里有 4 轮）：只要上一轮确认是文本，就直接读文本，
+    // 完全不去枚举剪贴板格式。枚举格式要打开剪贴板，一秒五次会和别的程序抢，
+    // 抢输的那一方会被系统卡住一下 —— 这就是「另一台电脑鼠标变漏斗」的来源之一。
+    if (options.knownKind === 'image') return { status: 'deferred' };
+    if (options.knownKind === 'text') return readTextSnapshot(adapter, knownIdentity);
+
+    // 还不知道上一轮是什么（首次、或基线读取失败）：保守地探测一下格式，
+    // 否则会把图片附带的说明文字当成正文发出去。
+    const formats = safeFormats(adapter);
+    const mightBeImage = formats.length === 0
+      || formatsContainImage(formats)
+      || !formatsAreOnlyText(formats);
+    return mightBeImage ? { status: 'deferred' } : readTextSnapshot(adapter, knownIdentity);
+  }
+
+  // 允许读图的那一轮：完整探测格式，图片优先于它的说明文字
   const formats = safeFormats(adapter);
   const mightBeImage = formats.length === 0
     || formatsContainImage(formats)
     || !formatsAreOnlyText(formats);
 
-  if (!allowImage) {
-    // 降频期间遇到图片直接跳过本轮：此时读到的文本往往只是图片的说明文字，
-    // 当成文本发出去会在图片真正读到时再发一次，等于一条内容推两遍。
-    return mightBeImage ? { status: 'deferred' } : readTextSnapshot(adapter);
-  }
-
   if (mightBeImage) {
-    const imageResult = readImageSnapshot(adapter);
+    const imageResult = readImageSnapshot(adapter, knownIdentity);
     if (imageResult) return imageResult;
   }
 
-  return readTextSnapshot(adapter);
+  return readTextSnapshot(adapter, knownIdentity);
+}
+
+/**
+ * 只取「判重标识」，不做完整快照。
+ *
+ * 专给「刚把内容写进剪贴板，要登记防回声」这一步用：那时系统正在向所有剪贴板
+ * 监听者广播，此刻再整份读一遍并做 PNG 编码，等于把卡顿叠在卡顿上。
+ * 这里文本只算 hash、图片只算像素指纹，都不碰编码。
+ */
+export function readClipboardIdentity(adapter: ClipboardAdapter, kind: LanClipboardKind): string | null {
+  try {
+    if (kind === 'text') {
+      const text = adapter.readText();
+      return text.length === 0 ? null : createTextSnapshot(text).identity;
+    }
+    const image = adapter.readImage();
+    if (!image || image.isEmpty()) return null;
+    return imagePixelHash(image) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** 把快照写进剪贴板。写入后调用方要拿 snapshot.identity 登记到 loop guard。 */

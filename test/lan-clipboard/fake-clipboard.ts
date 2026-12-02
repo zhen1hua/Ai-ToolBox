@@ -10,6 +10,17 @@ export const BITMAP = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
 export const PNG_A = Buffer.from('png-a-bytes');
 export const PNG_B = Buffer.from('png-b-bytes-different-length');
 
+/**
+ * PNG 编码次数。真实环境里 toPNG() 是在主线程上压缩整张图，
+ * 4K 截图要上百毫秒，期间系统会显示忙光标 —— 这个计数器就是用来守住
+ * 「内容没变就不要编码」这条不变量。
+ */
+export const pngStats = { calls: 0 };
+
+export function resetPngStats(): void {
+  pngStats.calls = 0;
+}
+
 export class FakeImage implements ClipboardImageHandle {
   constructor(
     private readonly width: number,
@@ -31,6 +42,7 @@ export class FakeImage implements ClipboardImageHandle {
   }
 
   toPNG(): Buffer {
+    pngStats.calls += 1;
     return this.png;
   }
 }
@@ -58,10 +70,13 @@ export class FakeClipboard implements ClipboardAdapter {
   text = '';
   image: ClipboardImageHandle = new EmptyImage();
   readImageCalls = 0;
+  formatsCalls = 0;
+  writeTextCalls = 0;
   writtenText: string | null = null;
   writtenImages: Buffer[] = [];
 
   availableFormats(): string[] {
+    this.formatsCalls += 1;
     return this.formats;
   }
 
@@ -75,6 +90,7 @@ export class FakeClipboard implements ClipboardAdapter {
   }
 
   writeText(text: string): void {
+    this.writeTextCalls += 1;
     this.writtenText = text;
     this.text = text;
     this.formats = ['text/plain'];

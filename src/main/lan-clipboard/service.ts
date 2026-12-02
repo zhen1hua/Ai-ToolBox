@@ -39,7 +39,7 @@ import {
 } from '../../shared/lan-clipboard/protocol';
 import {
   hashClipboardContent,
-  readClipboardSnapshot,
+  readClipboardIdentity,
   writeSnapshot,
   type ClipboardAdapter,
   type ClipboardSnapshot
@@ -147,6 +147,9 @@ export class LanClipboardService {
   private history: LanClipboardHistoryEntry[] = [];
   private historySeq = 1;
   private notice: LanClipboardNotice | null = null;
+  /** 最近一次成功写进剪贴板的内容 hash，用来说明「这一条刚刚写过，不必再写」。 */
+  private lastAppliedHash = '';
+  private lastAppliedAt = 0;
 
   constructor(options: LanClipboardServiceOptions) {
     this.adapter = options.adapter;
@@ -447,15 +450,9 @@ export class LanClipboardService {
     };
     try {
       writeSnapshot(this.adapter, snapshot);
-      // 同样要回读拿 identity：图片写回后下一轮轮询算的是像素指纹
-      let identity = snapshot.hash;
-      try {
-        const readBack = readClipboardSnapshot(this.adapter);
-        if (readBack.status === 'ok') identity = readBack.snapshot.identity;
-      } catch {
-        // 回读失败退回内容 hash
-      }
-      this.watcher.noteRemoteWrite(identity);
+      // 同样要回读拿 identity：图片写回后下一轮轮询算的是像素指纹；
+      // 只取标识、不编码 PNG，理由同 applyRemoteUpdate。
+      this.watcher.noteRemoteWrite(readClipboardIdentity(this.adapter, snapshot.kind) ?? snapshot.hash);
       return true;
     } catch (error) {
       this.setNotice('error', `写回剪贴板失败：${error instanceof Error ? error.message : String(error)}`);
@@ -813,6 +810,14 @@ export class LanClipboardService {
       return;
     }
 
+    // 内容本来就在剪贴板里：别再写一次。
+    // Windows 上每次写剪贴板都会向所有剪贴板监听者广播一轮，把同样的内容重写一遍
+    // 除了让系统的鼠标闪成忙光标之外没有任何作用。重复推送在对端去重失败时会真实发生。
+    if (this.isRedundantWrite(payload)) {
+      link.send({ type: 'clipboard-ack', hash: payload.hash });
+      return;
+    }
+
     const snapshot: ClipboardSnapshot = {
       kind: payload.kind,
       contentType: payload.contentType,
@@ -824,6 +829,8 @@ export class LanClipboardService {
 
     try {
       writeSnapshot(this.adapter, snapshot);
+      this.lastAppliedHash = payload.hash;
+      this.lastAppliedAt = this.now();
     } catch (error) {
       this.sendError(link, 'payload-invalid', '写入本机剪贴板失败');
       this.logger(`写入剪贴板失败：${error instanceof Error ? error.message : String(error)}`);
@@ -832,14 +839,10 @@ export class LanClipboardService {
 
     // 回读一次拿「下一轮轮询会算出的 identity」再登记防回声。
     // 图片的 identity 是像素指纹，和 PNG 字节 hash 不同，直接登记 payload.hash 挡不住。
-    let identity = payload.hash;
-    try {
-      const readBack = readClipboardSnapshot(this.adapter);
-      if (readBack.status === 'ok') identity = readBack.snapshot.identity;
-    } catch {
-      // 回读失败就退回用内容 hash，最坏情况是多推一轮，由对端去重
-    }
-    this.watcher.noteRemoteWrite(identity);
+    // 这里只取标识、不做完整快照：写入的瞬间系统正在广播剪贴板变化，
+    // 此刻再整份读一遍并编码 PNG，会把卡顿叠加在卡顿上（表现为鼠标变漏斗）。
+    const readBack = readClipboardIdentity(this.adapter, snapshot.kind);
+    this.watcher.noteRemoteWrite(readBack ?? payload.hash);
 
     link.send({ type: 'clipboard-ack', hash: payload.hash });
     this.addHistory({
@@ -984,6 +987,23 @@ export class LanClipboardService {
 
   private findPeerRecord(deviceId: string): LanClipboardPeerRecord | undefined {
     return this.config?.peers.find(peer => peer.deviceId === deviceId);
+  }
+
+  /**
+   * 这条内容是否已经在剪贴板里，从而可以跳过这次写入。
+   *
+   * 文本直接比对原文：最准，代价几乎为零。图片不比对位图（要读整张图，反而更贵），
+   * 改用「同一条内容刚刚写过」兜底：两秒内重复收到同一份 payload 就不再写。
+   */
+  private isRedundantWrite(payload: LanClipboardPayload): boolean {
+    try {
+      if (payload.kind === 'text' && this.adapter.readText() === payload.content) {
+        return true;
+      }
+    } catch {
+      // 读不到就按「不是重复」处理：宁可多写一次，也不能把该写的内容丢掉
+    }
+    return this.lastAppliedHash === payload.hash && this.now() - this.lastAppliedAt < 2_000;
   }
 
   private addHistory(entry: Omit<LanClipboardHistoryEntry, 'id' | 'at'>): void {

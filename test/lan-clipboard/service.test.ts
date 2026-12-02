@@ -179,6 +179,27 @@ describe('配对', () => {
     expect(receivedByB?.deviceName).toBe('A 机');
   });
 
+  it('重复收到同一条内容时不再写一次剪贴板', async () => {
+    const { a, b } = await setupLinkedPair();
+    await pairDevices(a, b);
+
+    // B 的剪贴板里本来就是这段文本
+    b.clipboard.copyText('两边本来就有的一段话');
+    a.clipboard.copyText('两边本来就有的一段话');
+    a.service.sendCurrentClipboard();
+    await settle();
+
+    // 写剪贴板会向系统所有剪贴板监听者广播，重复写没意义还会让系统闪忙光标
+    expect(b.clipboard.writeTextCalls).toBe(0);
+
+    // 换成真正不同的内容就必须写
+    a.clipboard.copyText('完全不同的另一段话');
+    a.service.sendCurrentClipboard();
+    await settle();
+    expect(b.clipboard.writeTextCalls).toBe(1);
+    expect(b.clipboard.text).toBe('完全不同的另一段话');
+  });
+
   it('解绑后立刻回到未配对，不能再推', async () => {
     const { a, b } = await setupLinkedPair();
     await pairDevices(a, b);

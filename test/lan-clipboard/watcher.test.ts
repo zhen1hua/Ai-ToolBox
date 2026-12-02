@@ -4,7 +4,7 @@ import { createTextSnapshot } from '@main/lan-clipboard/clipboard-bridge';
 import { ClipboardLoopGuard } from '@main/lan-clipboard/loop-guard';
 import { ClipboardWatcher, type ClipboardWatcherEvent } from '@main/lan-clipboard/watcher';
 import { LAN_CLIPBOARD_MAX_TEXT_BYTES } from '@shared/lan-clipboard/protocol';
-import { BITMAP, FakeClipboard, FakeImage, PNG_A, PNG_B } from './fake-clipboard';
+import { BITMAP, FakeClipboard, FakeImage, PNG_A, PNG_B, pngStats, resetPngStats } from './fake-clipboard';
 
 function setup(clipboard: FakeClipboard = new FakeClipboard()) {
   const events: ClipboardWatcherEvent[] = [];
@@ -122,6 +122,48 @@ describe('剪贴板轮询', () => {
     clipboard.image = new FakeImage(2, 2, Buffer.from([9, 9, 9, 9]), PNG_A);
     vi.advanceTimersByTime(1500);
     expect(events.length).toBe(before + 1);
+    watcher.stop();
+  });
+
+  it('复制文本后，不读图的那几轮不再枚举剪贴板格式', () => {
+    const { clipboard, watcher } = setup();
+    clipboard.copyText('一段普通文字');
+    watcher.start();
+    const afterBaseline = clipboard.formatsCalls;
+
+    // 1.5 秒 = 中间 4 轮（不读图）+ 到点的那 1 轮（读图，才探测格式）
+    vi.advanceTimersByTime(1500);
+
+    // 枚举格式要打开剪贴板，一秒五次会和别的程序抢；现在只剩每秒约 0.67 次
+    expect(clipboard.formatsCalls).toBe(afterBaseline + 1);
+    watcher.stop();
+  });
+
+  it('剪贴板里放着一张没换过的截图时，只有第一轮编码 PNG，之后一直不再编码', () => {
+    resetPngStats();
+    const { clipboard, watcher, events } = setup();
+    clipboard.copyImage(PNG_A);
+    watcher.start();
+
+    // 启动时的基线读一次，之后每 1.5 秒才允许再读图
+    expect(pngStats.calls).toBe(1);
+    expect(events).toHaveLength(0);
+
+    for (let round = 0; round < 10; round += 1) {
+      // 系统把同一张图重新编码成 PNG（字节变了、像素没变），模拟真实环境里的重复读取
+      clipboard.image = new FakeImage(2, 2, BITMAP, PNG_B);
+      vi.advanceTimersByTime(1500);
+    }
+
+    // 关键断言：十轮之后依然只有那一次编码，也没有多推一条
+    expect(pngStats.calls).toBe(1);
+    expect(events).toHaveLength(0);
+
+    // 画面真的变了才允许再编码、再推送
+    clipboard.image = new FakeImage(2, 2, Buffer.from([7, 7, 7, 7]), PNG_A);
+    vi.advanceTimersByTime(1500);
+    expect(pngStats.calls).toBe(2);
+    expect(events).toHaveLength(1);
     watcher.stop();
   });
 

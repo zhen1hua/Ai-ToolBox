@@ -148,7 +148,13 @@ export class ClipboardWatcher {
         // 先记时间再读：读取本身要几十毫秒，用读完之后的时间会把下一轮推迟。
         this.lastImageReadAt = now;
       }
-      this.consume(readClipboardSnapshot(this.adapter, { allowImage }));
+      // 把「上次见过的身份」传进去：内容没变时 bridge 会提前返回 unchanged，
+      // 图片就不会被重新编码成 PNG（那一步在主线程上要上百毫秒，会让系统显示忙光标）。
+      this.consume(readClipboardSnapshot(this.adapter, {
+        allowImage,
+        knownIdentity: this.lastIdentity,
+        knownKind: this.lastSnapshot?.kind
+      }));
     } catch (error) {
       this.reportError(error);
     } finally {
@@ -162,6 +168,9 @@ export class ClipboardWatcher {
     switch (result.status) {
       case 'empty':
       case 'deferred':
+        return;
+      case 'unchanged':
+        // 已经确认和上次一样，连快照都不用重建
         return;
       case 'too-large': {
         // 同一张超限内容只报一次，不然 300ms 一条会把面板刷满。

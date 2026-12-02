@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   createImageSnapshot,
   createTextSnapshot,
+  readClipboardIdentity,
   readClipboardSnapshot,
   writeSnapshot
 } from '@main/lan-clipboard/clipboard-bridge';
@@ -10,7 +11,7 @@ import {
   LAN_CLIPBOARD_MAX_IMAGE_BYTES,
   LAN_CLIPBOARD_MAX_TEXT_BYTES
 } from '@shared/lan-clipboard/protocol';
-import { BITMAP, FakeClipboard, FakeImage, PNG_A, PNG_B } from './fake-clipboard';
+import { BITMAP, FakeClipboard, FakeImage, PNG_A, PNG_B, pngStats, resetPngStats } from './fake-clipboard';
 
 describe('读取剪贴板', () => {
   it('纯文本复制得到文本快照，字节数按 UTF-8', () => {
@@ -148,5 +149,81 @@ describe('写回剪贴板', () => {
     writeSnapshot(clipboard, snapshot);
     expect(clipboard.writtenImages).toHaveLength(1);
     expect(clipboard.writtenImages[0].equals(PNG_A)).toBe(true);
+  });
+});
+
+/**
+ * 这一组守的是「剪贴板里放着一张没换过的截图时，不要每轮都重新编码 PNG」。
+ * 那一步在真实环境里发生在主线程上，4K 图要上百毫秒，期间系统会显示忙光标。
+ */
+describe('内容没变时不做昂贵的 PNG 编码', () => {
+  beforeEach(() => {
+    resetPngStats();
+  });
+
+  it('图片像素没变：返回 unchanged，且完全没有调用 toPNG', () => {
+    const clipboard = new FakeClipboard();
+    clipboard.copyImage(PNG_A);
+
+    const first = readClipboardSnapshot(clipboard);
+    expect(first.status).toBe('ok');
+    if (first.status !== 'ok') return;
+    expect(pngStats.calls).toBe(1);
+
+    // 同一张图被系统重新编码后放回剪贴板：字节变了，像素没变
+    clipboard.image = new FakeImage(2, 2, BITMAP, PNG_B);
+    const second = readClipboardSnapshot(clipboard, { knownIdentity: first.snapshot.identity });
+
+    expect(second.status).toBe('unchanged');
+    // 关键断言：没有第二次 PNG 编码
+    expect(pngStats.calls).toBe(1);
+  });
+
+  it('像素真的变了：仍然要编码一次并返回新快照', () => {
+    const clipboard = new FakeClipboard();
+    clipboard.copyImage(PNG_A);
+    const first = readClipboardSnapshot(clipboard);
+    if (first.status !== 'ok') return;
+
+    clipboard.image = new FakeImage(2, 2, Buffer.from([9, 9, 9, 9]), PNG_B);
+    const second = readClipboardSnapshot(clipboard, { knownIdentity: first.snapshot.identity });
+
+    expect(second.status).toBe('ok');
+    expect(pngStats.calls).toBe(2);
+  });
+
+  it('readClipboardIdentity 只算标识：图片不编码 PNG', () => {
+    const clipboard = new FakeClipboard();
+    clipboard.copyImage(PNG_A);
+
+    const identity = readClipboardIdentity(clipboard, 'image');
+    expect(identity).toBeTruthy();
+    // 只做了一次位图指纹，没有为了拿标识把整张图编码成 PNG
+    expect(pngStats.calls).toBe(0);
+  });
+
+  it('readClipboardIdentity 文本返回内容 hash，空剪贴板返回 null', () => {
+    const clipboard = new FakeClipboard();
+    clipboard.copyText('标识用');
+    expect(readClipboardIdentity(clipboard, 'text')).toBe(createTextSnapshot('标识用').identity);
+
+    clipboard.copyText('');
+    expect(readClipboardIdentity(clipboard, 'text')).toBeNull();
+  });
+
+  it('文本没变返回 unchanged，变了返回 ok', () => {
+    const clipboard = new FakeClipboard();
+    clipboard.copyText('同一段文字');
+
+    const first = readClipboardSnapshot(clipboard);
+    expect(first.status).toBe('ok');
+    if (first.status !== 'ok') return;
+
+    expect(readClipboardSnapshot(clipboard, { knownIdentity: first.snapshot.identity }).status)
+      .toBe('unchanged');
+
+    clipboard.copyText('换了一段文字');
+    expect(readClipboardSnapshot(clipboard, { knownIdentity: first.snapshot.identity }).status)
+      .toBe('ok');
   });
 });
