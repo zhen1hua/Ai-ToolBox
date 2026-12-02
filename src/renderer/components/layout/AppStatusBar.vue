@@ -1,6 +1,6 @@
 <template>
   <footer class="app-status-bar">
-    <CloudSyncStatusIndicator @activate="emit('open-settings', 'cloud-backup')" />
+    <CloudSyncStatusIndicator @activate="handleOpenSyncSettings" />
     <span class="app-status-bar__spacer" />
 
     <NTooltip v-if="launcher.available && launcher.label.value" placement="top-end" :show-arrow="false">
@@ -78,6 +78,11 @@ const launcherTooltip = computed(() => {
     default: return t('shortcuts.launcherStatusHint', { shortcut })
   }
 })
+
+// 状态栏可能显示云端或 MySQL 任一路，点进去要落到对应的设置段
+function handleOpenSyncSettings(section: 'cloud-backup' | 'mysql-sync'): void {
+  emit('open-settings', section)
+}
 
 // 快捷键可用时直接打开启动器；没设置或注册失败时带用户去快捷键设置
 async function handleLauncher(): Promise<void> {

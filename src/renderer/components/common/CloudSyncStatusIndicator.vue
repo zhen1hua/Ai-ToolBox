@@ -19,6 +19,11 @@ import {
 } from '~/lib/utils/data-sync-status';
 import { useSyncConflict } from '~/composables/useSyncConflict';
 import { useCloudSyncResultNotices } from '~/composables/useCloudSyncResultNotices';
+import { mysqlSyncScheduler } from '~/lib/services/mysql-sync-scheduler';
+import {
+  pickSyncIndicatorSource,
+  resolveMysqlSyncIndicatorKind
+} from '~/lib/utils/sync-indicator-source';
 
 const { t, locale } = useI18n();
 const message = useMessage();
@@ -34,11 +39,12 @@ const now = ref(Date.now());
 const rootRef = ref<HTMLElement | null>(null);
 const buttonRef = ref<HTMLButtonElement | null>(null);
 let unsubscribe: (() => void) | null = null;
+let unsubscribeMysql: (() => void) | null = null;
 let copyStateTimer: ReturnType<typeof setTimeout> | null = null;
 let clockTimer: ReturnType<typeof setInterval> | null = null;
 
 const emit = defineEmits<{
-  activate: [];
+  activate: [target: 'cloud-backup' | 'mysql-sync'];
 }>();
 
 const rawErrorText = computed(() => status.value.error || status.value.lastResult?.error || '');
@@ -60,8 +66,23 @@ const statusKind = computed(() => resolveDataSyncStatusKind(createDataSyncStatus
   quietError: errorDiagnosis.value.quiet
 })));
 
+// MySQL 直连同步是和云端存储并列的另一条通道：它不经过 Gist/WebDAV，
+// 只开了 MySQL 的用户以前会因为「没有云端存储」被显示成「未开启同步」。
+const mysqlStatus = ref(mysqlSyncScheduler.getStatus());
+const mysqlKind = computed(() => resolveMysqlSyncIndicatorKind(mysqlStatus.value));
+
+// 两路各自算严重度，挑出该显示的那一路；两路都没开才回到「未开启同步」
+const selection = computed(() => pickSyncIndicatorSource(
+  { kind: statusKind.value, lastSyncAt: status.value.lastSyncAt },
+  { kind: mysqlKind.value, lastRunAt: mysqlStatus.value.lastRunAt }
+));
+const showsMysql = computed(() => selection.value.source === 'mysql');
+
+// 错误详情浮层只服务云端存储：MySQL 的错误没有诊断码，点击直接去设置页
 const hasErrorDetail = computed(() =>
-  (statusKind.value === 'error' || statusKind.value === 'retryScheduled') && !!rawErrorText.value
+  !showsMysql.value
+  && (statusKind.value === 'error' || statusKind.value === 'retryScheduled')
+  && !!rawErrorText.value
 );
 
 const conflictCount = computed(() => status.value.pendingConflict?.items.length || 0);
@@ -69,7 +90,9 @@ const conflictCount = computed(() => status.value.pendingConflict?.items.length 
 // 网络波动、同步任务被更新的世代取代等"可以自动恢复"的状况，不应该用刺眼的
 // 错误红色呈现——它们会自动重试，用户通常无需介入。只有诊断判定为不可自动
 // 重试的情况，才是真正需要用户查看并处理的错误。
-const visualState = computed(() => {
+// 云端这一路自己的视觉状态：即使当前显示的是 MySQL，tooltip 里也要能说清云端怎么样，
+// 所以单独留一份，不能直接复用下面那个「当前该显示谁」的 visualState。
+const cloudVisualState = computed(() => {
   switch (statusKind.value) {
     case 'notConfigured': return 'off';
     // 失败后安排了重试：和单纯「等待下次同步」分开，状态栏要看得出刚才没同步成功
@@ -86,6 +109,15 @@ const visualState = computed(() => {
   }
 });
 
+// 状态栏实际显示的那一路：MySQL 没有「冲突/恢复后暂停」这些子状态，映射到最近的一档
+const visualState = computed(() => {
+  if (!showsMysql.value) return cloudVisualState.value;
+  if (mysqlKind.value === 'error') return 'error';
+  if (mysqlKind.value === 'running') return 'syncing';
+  if (mysqlKind.value === 'synced') return 'success';
+  return 'scheduled';
+});
+
 // 状态栏只放一个状态点和一句短文字：已同步为绿、进行中或等待为橙、需要处理为红，没开同步不着色
 const dotClass = computed(() => {
   if (visualState.value === 'success') return 'ui-dot--success';
@@ -94,25 +126,26 @@ const dotClass = computed(() => {
   return 'ui-dot--warning';
 });
 
-const shortText = computed(() => {
-  if (visualState.value === 'off') return t('dataSync.indicatorSyncOff');
-  if (visualState.value === 'restorePaused') return t('dataSync.indicatorShortRestorePaused');
-  if (visualState.value === 'paused') return t('dataSync.statusPaused');
-  if (visualState.value === 'syncing') return t('dataSync.indicatorShortSyncing');
-  if (visualState.value === 'conflict') return t('syncConflict.shortStatus', { count: conflictCount.value });
-  if (visualState.value === 'error' || visualState.value === 'attention') return t('dataSync.indicatorShortError');
-  if (visualState.value === 'retrying') return t('dataSync.indicatorShortRetrying');
-  if (visualState.value === 'scheduled') return t('dataSync.indicatorWaitingNextSync');
-  if (visualState.value === 'success' && status.value.lastSyncAt) {
+// —— 云端这一路的文案：内容与加 MySQL 之前保持一致 ——
+const cloudShortText = computed(() => {
+  if (cloudVisualState.value === 'off') return t('dataSync.indicatorSyncOff');
+  if (cloudVisualState.value === 'restorePaused') return t('dataSync.indicatorShortRestorePaused');
+  if (cloudVisualState.value === 'paused') return t('dataSync.statusPaused');
+  if (cloudVisualState.value === 'syncing') return t('dataSync.indicatorShortSyncing');
+  if (cloudVisualState.value === 'conflict') return t('syncConflict.shortStatus', { count: conflictCount.value });
+  if (cloudVisualState.value === 'error' || cloudVisualState.value === 'attention') return t('dataSync.indicatorShortError');
+  if (cloudVisualState.value === 'retrying') return t('dataSync.indicatorShortRetrying');
+  if (cloudVisualState.value === 'scheduled') return t('dataSync.indicatorWaitingNextSync');
+  if (cloudVisualState.value === 'success' && status.value.lastSyncAt) {
     return t('dataSync.indicatorShortSynced', {
       time: formatRelativeTime(status.value.lastSyncAt, locale.value, new Date(now.value))
     });
   }
-  if (visualState.value === 'success') return t('dataSync.indicatorSyncNormal');
+  if (cloudVisualState.value === 'success') return t('dataSync.indicatorSyncNormal');
   return t('dataSync.indicatorIdle');
 });
 
-const primaryText = computed(() => {
+const cloudPrimaryText = computed(() => {
   switch (statusKind.value) {
     case 'notConfigured': return t('dataSync.indicatorSyncOff');
     case 'restorePaused': return t('dataSync.diagnosis.restoreDecision.title');
@@ -127,7 +160,7 @@ const primaryText = computed(() => {
   }
 });
 
-const detailText = computed(() => {
+const cloudDetailText = computed(() => {
   switch (statusKind.value) {
     case 'notConfigured': return t('dataSync.indicatorSyncOffDetail');
     case 'restorePaused': return t('cloudBackup.restoreDecisionDescription');
@@ -147,20 +180,83 @@ const detailText = computed(() => {
   }
 });
 
+// —— MySQL 这一路：状态词由 scheduler 给，文案按「在跑 / 挂了 / 还没跑过 / 正常」分档 ——
+const mysqlShortText = computed(() => {
+  switch (mysqlKind.value) {
+    case 'running': return t('dataSync.mysqlShortSyncing');
+    case 'error': return t('dataSync.mysqlShortError');
+    case 'waiting': return t('dataSync.mysqlShortWaiting');
+    case 'synced': {
+      const at = mysqlStatus.value.lastRunAt;
+      return at
+        ? t('dataSync.mysqlShortSynced', { time: formatRelativeTime(at, locale.value, new Date(now.value)) })
+        : t('dataSync.mysqlStatusSynced');
+    }
+    default: return t('dataSync.mysqlStatusSynced');
+  }
+});
+
+const mysqlPrimaryText = computed(() => {
+  switch (mysqlKind.value) {
+    case 'running': return t('dataSync.mysqlStatusSyncing');
+    case 'error': return t('dataSync.mysqlStatusError');
+    case 'waiting': return t('dataSync.mysqlStatusWaiting');
+    default: return t('dataSync.mysqlStatusSynced');
+  }
+});
+
+const mysqlDetailText = computed(() => {
+  switch (mysqlKind.value) {
+    case 'running': return t('dataSync.mysqlDetailSyncing');
+    // MySQL 的错误就是主进程/驱动给的原始文字，没有再分诊断码的余地
+    case 'error': return mysqlStatus.value.lastResult?.error || t('dataSync.mysqlStatusError');
+    case 'waiting': return t('dataSync.mysqlDetailWaiting');
+    default: return t('dataSync.mysqlDetailSynced');
+  }
+});
+
+const shortText = computed(() => (showsMysql.value ? mysqlShortText.value : cloudShortText.value));
+const primaryText = computed(() => (showsMysql.value ? mysqlPrimaryText.value : cloudPrimaryText.value));
+const detailText = computed(() => (showsMysql.value ? mysqlDetailText.value : cloudDetailText.value));
+
+// 两路都在跑时，tooltip 里补一行另一路的近况，
+// 免得「只看到 MySQL 已同步」的人以为云端那套停了（或反过来）
+const secondarySyncText = computed(() => {
+  if (showsMysql.value) {
+    if (statusKind.value === 'notConfigured') return '';
+    return t('dataSync.sourceLine', { label: t('dataSync.cloudLabel'), status: cloudShortText.value });
+  }
+  if (mysqlKind.value === 'off') return '';
+  return t('dataSync.sourceLine', { label: t('dataSync.mysqlLabel'), status: mysqlShortText.value });
+});
+
 // 只有真的在等下一次检查（有本地变更、或失败后安排了重试）时才报下次检查时间
 const nextSyncText = computed(() => {
+  if (showsMysql.value) {
+    const at = mysqlStatus.value.nextRunAt;
+    if (!at || (mysqlKind.value !== 'waiting' && mysqlKind.value !== 'synced')) return '';
+    return t('dataSync.mysqlNextRunAt', { time: formatSyncTime(at) });
+  }
   if (!status.value.nextSyncAt || (statusKind.value !== 'pending' && statusKind.value !== 'retryScheduled')) return '';
   return t('dataSync.indicatorNextCheckAt', { time: formatSyncTime(status.value.nextSyncAt) });
 });
 
 const lastSyncText = computed(() => {
+  if (showsMysql.value) {
+    const at = mysqlStatus.value.lastRunAt;
+    return at ? t('dataSync.lastSyncAt', { time: formatSyncTime(at) }) : '';
+  }
   if (!status.value.lastSyncAt || statusKind.value === 'notConfigured') return '';
   return t('dataSync.lastSyncAt', { time: formatSyncTime(status.value.lastSyncAt) });
 });
 
 // 状态、说明、操作三句话接起来读；句末已经有标点的不再补「. 」
 const ariaLabel = computed(() => {
-  const action = hasErrorDetail.value ? t('dataSync.indicatorAriaViewError') : t('dataSync.indicatorAriaOpenSettings');
+  const action = hasErrorDetail.value
+    ? t('dataSync.indicatorAriaViewError')
+    : showsMysql.value
+      ? t('dataSync.indicatorAriaOpenMysqlSettings')
+      : t('dataSync.indicatorAriaOpenSettings');
   return [primaryText.value, detailText.value, action]
     .filter(Boolean)
     .reduce((label, sentence) => joinSentences(label, sentence, String(locale.value)));
@@ -188,7 +284,8 @@ const handleActivate = () => {
     return;
   }
 
-  emit('activate');
+  // 点进去要落到对应的设置段：显示的是 MySQL 就打开 MySQL 同步，别把人带到云备份
+  emit('activate', showsMysql.value ? 'mysql-sync' : 'cloud-backup');
 };
 
 const closeDetailPanel = (options: { restoreFocus?: boolean } = {}) => {
@@ -277,6 +374,13 @@ onMounted(() => {
   });
   // 状态栏是同步状态的常驻入口，启动时先确认有没有启用的存储
   void cloudSyncService.refreshStorageAvailability();
+
+  // MySQL 这一路没有全局状态广播，只能订阅调度器；顺带 refresh 一次把开关读回来，
+  // 否则要用到设置页里手动改过开关才不会漏（refresh 幂等，已排期时不会重排）
+  unsubscribeMysql = mysqlSyncScheduler.subscribe(() => {
+    mysqlStatus.value = mysqlSyncScheduler.getStatus();
+  });
+  void mysqlSyncScheduler.refresh();
 });
 
 onUnmounted(() => {
@@ -289,6 +393,7 @@ onUnmounted(() => {
   document.removeEventListener('keydown', handleDocumentKeydown);
   document.removeEventListener('pointerdown', handleDocumentPointerDown, true);
   unsubscribe?.();
+  unsubscribeMysql?.();
 });
 </script>
 
@@ -324,6 +429,7 @@ onUnmounted(() => {
       <span v-if="hasErrorDetail">{{ t('dataSync.indicatorViewFullError') }}</span>
       <span v-if="nextSyncText">{{ nextSyncText }}</span>
       <span v-else-if="lastSyncText">{{ lastSyncText }}</span>
+      <span v-if="secondarySyncText" class="cloud-sync-secondary">{{ secondarySyncText }}</span>
     </div>
 
     <div
@@ -439,6 +545,11 @@ onUnmounted(() => {
 .cloud-sync-tooltip strong {
   font-size: 13px;
   font-weight: 600;
+}
+
+/* 另一路同步的近况：比主状态弱一档，避免两行抢同样的注意力 */
+.cloud-sync-secondary {
+  color: var(--content-tertiary);
 }
 
 .cloud-sync-detail-panel {
