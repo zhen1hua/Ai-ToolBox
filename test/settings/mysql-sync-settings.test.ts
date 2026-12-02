@@ -1,8 +1,9 @@
-// MySQL 同步设置页（阶段 D1）：只做配置表单，不触发同步。
-// 这里检查三件容易在改版中丢掉的事：
+// MySQL 同步设置页（D1 配置 + D2 同步触发与进度）。
+// 这里检查容易在改版中丢掉的事：
 // - 入口只在桌面端出现，且挂在「数据」分组下
 // - 表单只拿到 hasPassword 标记，密码框不回显明文
 // - 保存 / 测试 / 建表 / 清空都走主进程 IPC，没有在前端自建连接
+// - 同步走调度器，配置变更后重排定时器
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -50,6 +51,27 @@ describe('MySQL 同步设置页', () => {
     expect(component).toContain('window.electronAPI.mysqlSync.listDatabases(');
     expect(component).toContain('form.database = database');
     expect(component).toContain('databaseMissing');
+  })
+
+  it('同步面板提供手动同步、进度与冲突展示', () => {
+    expect(component).toContain('立即同步');
+    expect(component).toContain('mysqlSyncScheduler.runNow(');
+    expect(component).toContain('mysqlSyncService.getLocalStatus(');
+    expect(component).toContain('conflicts');
+    // 批量删除必须显式放行，不能默认放过去
+    expect(component).toContain('allowMassDeletion');
+  })
+
+  it('配置变化后重排定时器，启动时挂上调度器', () => {
+    expect(component).toContain('mysqlSyncScheduler.refresh()');
+    expect(component).toContain('mysqlSyncScheduler.stop()');
+    const main = read('src/renderer/main.ts');
+    expect(main).toContain('mysqlSyncScheduler.start()');
+  })
+
+  it('换工作区标识会清掉旧游标', () => {
+    expect(component).toContain('mysqlSyncService.resetLocalState()');
+    expect(component).toContain('workspaceChanged');
   })
 
   it('五种语言都有分组名与说明', () => {

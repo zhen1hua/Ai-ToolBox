@@ -98,6 +98,15 @@ export interface MysqlSyncRunOptions {
   allowMassDeletion?: boolean
 }
 
+/** 设置页展示用的本地进度快照 */
+export interface MysqlSyncLocalStatus {
+  /** 已经读到的远端最大 version */
+  cursor: number
+  lastSyncedAt?: string
+  /** 推送基线里的记录数，用来判断是否已经同步过 */
+  baselineCount: number
+}
+
 /** 合并结果对本机数据的破坏性检查：某个集合要删掉的比例过高时中止 */
 export interface MysqlSyncSafetyReport {
   blocked: boolean
@@ -442,6 +451,20 @@ export class MysqlSyncService {
   async resetLocalState(): Promise<void> {
     await this.writeState({ workspaceId: '', cursor: 0 })
     await this.writeBaseline({})
+  }
+
+  /**
+   * 读本地同步进度，供设置页展示。
+   * 只读，不触发同步；没有记录时返回全零，界面按「还没同步过」处理。
+   */
+  async getLocalStatus(): Promise<MysqlSyncLocalStatus> {
+    const state = await this.readState()
+    const baseline = await this.readBaseline()
+    return {
+      cursor: state.cursor,
+      lastSyncedAt: state.lastSyncedAt,
+      baselineCount: Object.keys(baseline).length
+    }
   }
 }
 

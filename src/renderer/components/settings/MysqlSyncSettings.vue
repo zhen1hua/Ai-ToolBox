@@ -117,17 +117,49 @@
                     </NPopconfirm>
                 </UiSettingRow>
             </UiPanel>
+
+            <!-- 同步：手动跑一轮，并展示进度与冲突 -->
+            <UiPanel title="同步" description="按当前配置跑一轮：先拉远端，合并后写回本机，再把本机改动推回去。">
+                <div class="mysql-sync__sync">
+                    <div class="mysql-sync__sync-head">
+                        <span class="mysql-sync__switch-text">
+                            <span class="mysql-sync__switch-title">{{ lastRunLabel }}</span>
+                            <span class="ui-help">{{ progressLabel }}</span>
+                        </span>
+                        <NButton type="primary" :loading="syncing" :disabled="!enabled || isBusy"
+                            @click="handleSyncNow">
+                            立即同步
+                        </NButton>
+                    </div>
+
+                    <p v-if="!enabled" class="ui-help">先打开上方「启用 MySQL 同步」，才能读写数据库。</p>
+
+                    <div v-else class="mysql-sync__sync-option">
+                        <NCheckbox v-model:checked="allowMassDeletion">允许本机批量删除</NCheckbox>
+                        <span class="ui-help">合并结果会删掉某类记录的一半以上（且超过 20 条）时默认中止，确认无误再勾选。</span>
+                    </div>
+
+                    <UiAlert v-if="syncFeedback" :tone="syncFeedback.tone">{{ syncFeedback.text }}</UiAlert>
+
+                    <div v-if="conflicts.length" class="mysql-sync__conflicts">
+                        <span class="ui-help">以下记录两边都改过，已按修改时间保留较新的那份：</span>
+                        <span v-for="item in conflicts" :key="item" class="ui-tag ui-mono">{{ item }}</span>
+                    </div>
+                </div>
+            </UiPanel>
         </template>
     </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { NButton, NForm, NFormItem, NInput, NInputNumber, NPopconfirm, NSwitch, useMessage, type FormRules, type FormInst } from 'naive-ui';
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { NButton, NCheckbox, NForm, NFormItem, NInput, NInputNumber, NPopconfirm, NSwitch, useMessage, type FormRules, type FormInst } from 'naive-ui';
 import UiAlert from '@/components/ui/UiAlert.vue';
 import UiPanel from '@/components/ui/UiPanel.vue';
 import UiSettingRow from '@/components/ui/UiSettingRow.vue';
 import { DEFAULT_MYSQL_SYNC_CONFIG, type MysqlSyncConfigInput } from '@shared/types/mysql-sync';
+import { mysqlSyncScheduler } from '@/lib/services/mysql-sync-scheduler';
+import { mysqlSyncService, type MysqlSyncLocalStatus, type MysqlSyncRunResult } from '@/lib/services/mysql-sync.service';
 
 const message = useMessage();
 
@@ -157,6 +189,38 @@ const enabled = ref(DEFAULT_MYSQL_SYNC_CONFIG.enabled);
 const schemaTables = ref<string[]>([]);
 /** 该账号能访问的库：库名填错时直接点选，省得靠猜 */
 const discoveredDatabases = ref<string[]>([]);
+
+/** 同步面板：本地进度、本轮结果与冲突 */
+const localStatus = ref<MysqlSyncLocalStatus | null>(null);
+const syncing = ref(false);
+const syncFeedback = ref<{ tone: 'success' | 'warning' | 'error'; text: string } | null>(null);
+const conflicts = ref<string[]>([]);
+/** 合并结果会让某个集合大幅减少时，需要用户显式放行 */
+const allowMassDeletion = ref(false);
+/** 记录上一次已经展示过的运行时间，避免订阅回调重复渲染同一次结果 */
+let lastSeenRunAt: string | undefined;
+let unsubscribeScheduler: (() => void) | null = null;
+/** 保存过的 workspace，用于发现「换了同步空间」并清掉旧游标 */
+let savedWorkspace = '';
+
+const lastRunLabel = computed(() => {
+    const at = localStatus.value?.lastSyncedAt;
+    return at ? `上次同步：${formatTime(at)}` : '还没有同步过';
+});
+
+const progressLabel = computed(() => {
+    const status = localStatus.value;
+    if (!status) return '启用后每 10 分钟自动同步一次。';
+    return `游标 ${status.cursor} · 已同步 ${status.baselineCount} 条记录 · 每 10 分钟自动同步`;
+});
+
+/** 时区按本机来，展示成 2026-12-02 15:30 这种一眼能读的格式 */
+function formatTime(iso: string): string {
+    const time = new Date(iso);
+    if (Number.isNaN(time.getTime())) return iso;
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
 
 /** 上一次操作的结果：留在页面上，比一闪而过的提示更容易看清原因 */
 const feedback = ref<{
@@ -283,6 +347,7 @@ function applyConfig(config: {
     enabled.value = config.enabled;
     hasPassword.value = config.hasPassword;
     saved.value = true;
+    savedWorkspace = config.workspaceId || 'default';
 }
 
 async function loadConfig(): Promise<void> {
@@ -300,6 +365,8 @@ async function handleSave(): Promise<void> {
     if (!(await validate())) return;
     busy.value = 'save';
     try {
+        const nextWorkspace = form.workspaceId.trim() || 'default';
+        const workspaceChanged = Boolean(savedWorkspace) && nextWorkspace !== savedWorkspace;
         const result = await window.electronAPI.mysqlSync.saveConfig(buildPayload());
         if (!result.success || !result.config) {
             message.error(result.error || '保存失败');
@@ -307,6 +374,16 @@ async function handleSave(): Promise<void> {
         }
         applyConfig(result.config);
         feedback.value = null;
+        if (workspaceChanged) {
+            // 换了同步空间还沿用旧游标，会跳过新空间里版本较小的记录
+            await mysqlSyncService.resetLocalState();
+            syncFeedback.value = {
+                tone: 'warning',
+                text: '工作区标识已变更，本机的同步游标与基线已清空；下一轮会当作一个新空间重新同步。',
+            };
+        }
+        await loadLocalStatus();
+        void mysqlSyncScheduler.refresh();
         message.success('配置已保存');
     } catch (error) {
         message.error(error instanceof Error ? error.message : '保存失败');
@@ -409,6 +486,7 @@ async function handleToggle(value: boolean): Promise<void> {
             return;
         }
         if (result.config) applyConfig(result.config);
+        void mysqlSyncScheduler.refresh();
     } catch (error) {
         enabled.value = previous;
         message.error(error instanceof Error ? error.message : '切换失败');
@@ -440,6 +518,13 @@ async function handleClear(): Promise<void> {
         schemaTables.value = [];
         discoveredDatabases.value = [];
         feedback.value = null;
+        savedWorkspace = '';
+        localStatus.value = null;
+        conflicts.value = [];
+        syncFeedback.value = null;
+        allowMassDeletion.value = false;
+        lastSeenRunAt = undefined;
+        mysqlSyncScheduler.stop();
         message.success('已清空本机保存的连接信息');
     } catch (error) {
         message.error(error instanceof Error ? error.message : '清空失败');
@@ -448,7 +533,91 @@ async function handleClear(): Promise<void> {
     }
 }
 
-onMounted(loadConfig);
+async function loadLocalStatus(): Promise<void> {
+    if (unsupported.value || !saved.value) {
+        localStatus.value = null;
+        return;
+    }
+    try {
+        localStatus.value = await mysqlSyncService.getLocalStatus();
+    } catch (error) {
+        console.warn('读取 MySQL 同步进度失败:', error);
+    }
+}
+
+/** 把一轮同步的结果翻成一句话：成功只说做了什么，失败要说下一步怎么处理 */
+function applyRunResult(result: MysqlSyncRunResult): void {
+    conflicts.value = (result.conflicts || [])
+        .slice(0, 8)
+        .map((item) => `${item.collection} · ${item.key}`);
+
+    if (result.success) {
+        const parts = [`拉取 ${result.pulled} 条`, `推送 ${result.pushed} 条`];
+        parts.push(result.appliedLocal ? '本机数据已更新' : '本机无变化');
+        syncFeedback.value = { tone: 'success', text: `本轮完成：${parts.join('，')}` };
+        return;
+    }
+
+    syncFeedback.value = { tone: 'error', text: describeSyncError(result) };
+}
+
+function describeSyncError(result: MysqlSyncRunResult): string {
+    const raw = result.error ? `（${result.error}）` : '';
+    switch (result.errorCode) {
+        case 'busy':
+            return '上一轮同步还没结束，稍等一下再点。';
+        case 'safety-blocked':
+            return `${result.error || '合并会让记录大幅减少'}。确认这些记录确实该删，勾选「允许本机批量删除」后再同步一次。`;
+        case 'local-apply':
+            return `合并结果写回本机失败，已尝试恢复同步前的数据${raw}。`;
+        case 'local-export':
+            return `读取本机数据失败，本轮没有动数据库${raw}。`;
+        case 'config':
+            return `连接信息不完整，请先检查并保存配置${raw}。`;
+        default:
+            // 认证 / 网络 / 权限这些沿用连接测试那套提示，原文由 describeError 一并附上
+            return describeError(result.error, result.errorCode);
+    }
+}
+
+async function handleSyncNow(): Promise<void> {
+    if (!enabled.value) {
+        message.warning('先启用 MySQL 同步');
+        return;
+    }
+    syncing.value = true;
+    try {
+        const result = await mysqlSyncScheduler.runNow({ allowMassDeletion: allowMassDeletion.value });
+        applyRunResult(result);
+        await loadLocalStatus();
+    } catch (error) {
+        syncFeedback.value = { tone: 'error', text: error instanceof Error ? error.message : '同步失败' };
+    } finally {
+        syncing.value = false;
+    }
+}
+
+/** 定时轮次跑完也要刷新界面，否则用户看不到自动同步发生了什么 */
+function syncFromScheduler(): void {
+    const status = mysqlSyncScheduler.getStatus();
+    syncing.value = status.running;
+    if (status.lastRunAt && status.lastRunAt !== lastSeenRunAt) {
+        lastSeenRunAt = status.lastRunAt;
+        if (status.lastResult) applyRunResult(status.lastResult);
+        void loadLocalStatus();
+    }
+}
+
+onMounted(async () => {
+    await loadConfig();
+    await loadLocalStatus();
+    unsubscribeScheduler = mysqlSyncScheduler.subscribe(syncFromScheduler);
+});
+
+onUnmounted(() => {
+    unsubscribeScheduler?.();
+    unsubscribeScheduler = null;
+});
 </script>
 
 <style scoped>
@@ -540,5 +709,32 @@ onMounted(loadConfig);
 .mysql-sync__dbpick:hover {
     border-color: var(--border-strong, var(--border-default));
     color: var(--content-primary);
+}
+
+.mysql-sync__sync {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.mysql-sync__sync-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.mysql-sync__sync-option {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.mysql-sync__conflicts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
 }
 </style>

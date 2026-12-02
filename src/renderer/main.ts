@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import i18n from './i18n'
 import { initDatabase, databaseService, cloudSyncService, automaticBackupService, initializeCliBridgeExecutor } from './lib/services'
+import { mysqlSyncScheduler } from './lib/services/mysql-sync-scheduler'
 import { applyDocumentLocale, resolveInitialLocale } from './i18n/locale-detection'
 import { PlatformDetector } from '@shared/platform'
 import { resolveCloudSyncDeviceName } from './lib/utils/device-name'
@@ -111,6 +112,15 @@ async function startBackgroundServices(): Promise<void> {
     // 典型场景：备份目录变成了无效盘符 / 不可写（EPERM）。降级为「自动备份未启动」，
     // 用户仍可在设置页重新选择目录后再开启，绝不能因此卡住整个界面。
     console.warn('[Main] 自动备份自启动失败（不影响应用使用）:', error);
+  }
+
+  // MySQL 同步：只有桌面端能连库，且必须先保存过配置并启用
+  if (PlatformDetector.isElectron()) {
+    try {
+      await mysqlSyncScheduler.start();
+    } catch (error) {
+      console.warn('[Main] MySQL 同步自启动失败（不影响应用使用）:', error);
+    }
   }
 
   if (PlatformDetector.isElectron()) {
