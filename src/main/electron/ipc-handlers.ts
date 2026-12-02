@@ -20,6 +20,7 @@ import type { PromptShortcutBinding, ShortcutCommandId, ShortcutExecutionRequest
 import { registerSkillStoreIpcHandlers } from "./skill-store-ipc";
 import { registerGithubFetchIpcHandlers } from "./github-fetch-ipc";
 import { registerWorkbuddyStoreIpcHandlers } from "./workbuddy-store-ipc";
+import { registerMysqlSyncIpcHandlers } from "./mysql-sync-ipc";
 import { registerSpecSyncIpcHandlers } from "../spec-sync/spec-sync-ipc";
 
 /**
@@ -44,6 +45,7 @@ class IpcHandlers {
     registerSkillStoreIpcHandlers();
     registerGithubFetchIpcHandlers();
     registerWorkbuddyStoreIpcHandlers();
+    registerMysqlSyncIpcHandlers();
     registerSpecSyncIpcHandlers();
   }
 

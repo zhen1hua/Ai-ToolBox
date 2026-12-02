@@ -241,6 +241,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deleteCloudSyncV2Object: (storageId: string, path: string) =>
       ipcRenderer.invoke('cloud:delete-sync-v2-object', storageId, path),
   },
+  // MySQL 同步通道（连接信息存主进程，密码不回传渲染层）
+  mysqlSync: {
+    getConfig: () => ipcRenderer.invoke('mysql-sync:get-config'),
+    saveConfig: (config: any) => ipcRenderer.invoke('mysql-sync:save-config', config),
+    testConnection: (config: any) => ipcRenderer.invoke('mysql-sync:test-connection', config),
+    ensureSchema: (config: any) => ipcRenderer.invoke('mysql-sync:ensure-schema', config),
+    clearConfig: () => ipcRenderer.invoke('mysql-sync:clear-config'),
+  },
   // 应用信息和更新
   app: {
     isMacAppStore: process.mas === true,

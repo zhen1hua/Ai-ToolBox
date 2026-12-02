@@ -66,6 +66,13 @@ import type {
 import type { ShortcutErrorCode } from '../shortcut-errors';
 import type { ProxyTestOverall, ProxyTestSiteResult } from './network-proxy';
 import type {
+  MysqlEnsureSchemaResult,
+  MysqlSyncConfigInput,
+  MysqlSyncConfigSnapshot,
+  MysqlSyncResult,
+  MysqlTestConnectionResult,
+} from './mysql-sync';
+import type {
   CliBridgeRequest,
   CliBridgeResponse,
   CliBridgeStatus,
@@ -248,6 +255,19 @@ export default interface ElectronApi {
     ) => Promise<CloudSyncV2ObjectWriteResult>
     listCloudSyncV2Objects: (storageId: string, prefix: string) => Promise<CloudSyncV2StoredObjectInfo[]>
     deleteCloudSyncV2Object: (storageId: string, path: string) => Promise<void>
+  }
+
+  // MySQL 同步通道：连接信息与密码只存在主进程，读取配置不会返回明文密码
+  mysqlSync: {
+    getConfig: () => Promise<MysqlSyncConfigSnapshot | null>
+    saveConfig: (config: MysqlSyncConfigInput) => Promise<{
+      success: boolean
+      config?: MysqlSyncConfigSnapshot
+      error?: string
+    }>
+    testConnection: (config: MysqlSyncConfigInput) => Promise<MysqlTestConnectionResult>
+    ensureSchema: (config: MysqlSyncConfigInput) => Promise<MysqlEnsureSchemaResult>
+    clearConfig: () => Promise<MysqlSyncResult>
   }
 
   // 应用信息和更新
