@@ -33,6 +33,55 @@ const WEB_BACKUP_DB_NAME = 'ai-gist-local-backups';
 const WEB_BACKUP_STORE_NAME = 'backups';
 const LOCAL_BACKUP_DIRECTORY = 'backups';
 
+/** 备份文件同步：本机标识与序号的设置键，跨重启保持稳定 */
+export const BACKUP_DEVICE_ID_SETTING_KEY = 'backup.device.id';
+export const BACKUP_SYNC_COUNTER_SETTING_KEY = 'backup.sync.counter';
+
+export interface BackupDeviceIdentity {
+  getDeviceId(): Promise<string>;
+  nextSyncCounter(): Promise<number>;
+}
+
+/**
+ * 默认身份来源：持久化在应用设置里。设置服务不可用（纯 Node 单测、Web 初始化前）时
+ * 退化为进程内的固定值与内存计数，保证备份写入不会因为身份读取失败而中断。
+ */
+export function createAppSettingsBackupIdentity(): BackupDeviceIdentity {
+  let fallbackDeviceId: string | null = null;
+  let fallbackCounter = 0;
+  return {
+    async getDeviceId(): Promise<string> {
+      try {
+        const settings = AppSettingsService.getInstance();
+        const stored = await settings.getStringValue(BACKUP_DEVICE_ID_SETTING_KEY, '');
+        if (stored) return stored;
+        const created = createLocalBackupId();
+        await settings.setStringValue(BACKUP_DEVICE_ID_SETTING_KEY, created, '备份同步使用的本机标识');
+        return created;
+      } catch {
+        if (!fallbackDeviceId) fallbackDeviceId = createLocalBackupId();
+        return fallbackDeviceId;
+      }
+    },
+    async nextSyncCounter(): Promise<number> {
+      try {
+        const settings = AppSettingsService.getInstance();
+        const next = (await settings.getNumberValue(BACKUP_SYNC_COUNTER_SETTING_KEY, 0)) + 1;
+        await settings.setNumberValue(BACKUP_SYNC_COUNTER_SETTING_KEY, next, '本机备份同步序号');
+        return next;
+      } catch {
+        fallbackCounter += 1;
+        return fallbackCounter;
+      }
+    }
+  };
+}
+
+/** 旧备份没有 deviceId，视为本机，保证升级后仍能复用与清理历史备份 */
+export function isBackupOwnedByDevice(backup: Pick<LocalBackupInfo, 'deviceId'>, deviceId: string): boolean {
+  return !backup.deviceId || backup.deviceId === deviceId;
+}
+
 export interface LocalBackupInfo {
   id: string;
   name: string;
@@ -43,6 +92,10 @@ export interface LocalBackupInfo {
   trigger?: string;
   dataChecksum?: string;
   scope?: BackupScope;
+  /** 写备份的机器标识；旧备份没有这个字段，视为本机以兼容升级 */
+  deviceId?: string;
+  /** 本机单调递增的备份序号，与创建时间一起用于判断备份新旧 */
+  syncCounter?: number;
   payload?: BackupPayload | Record<string, any>;
 }
 
@@ -58,6 +111,8 @@ export interface LocalBackupCreateOptions {
   backupType?: BackupType;
   trigger?: string;
   deviceId?: string;
+  /** 显式指定同步序号；不传时由 identity 提供，新建备份时递增 */
+  syncCounter?: number;
   data?: any;
   /** 只备份选中的业务组；不传表示完整备份 */
   scope?: BackupScope;
@@ -121,6 +176,7 @@ export interface LocalBackupServiceDeps {
   repository?: LocalBackupRepository;
   now?: () => Date;
   createId?: () => string;
+  identity?: BackupDeviceIdentity;
 }
 
 const LOCAL_BACKUP_DESCRIPTION_FALLBACKS: Record<BackupType, string> = {
@@ -161,12 +217,14 @@ export class LocalBackupService {
   private readonly repository: LocalBackupRepository;
   private readonly now: () => Date;
   private readonly createId: () => string;
+  private readonly identity: BackupDeviceIdentity;
 
   constructor(deps: LocalBackupServiceDeps = {}) {
     this.database = deps.database || DatabaseServiceManager.getInstance();
     this.repository = deps.repository || createLocalBackupRepository();
     this.now = deps.now || (() => new Date());
     this.createId = deps.createId || createLocalBackupId;
+    this.identity = deps.identity || createAppSettingsBackupIdentity();
   }
 
   async list(): Promise<LocalBackupInfo[]> {
@@ -185,15 +243,18 @@ export class LocalBackupService {
     const data = options.scope ? filterDataByScope(rawData, options.scope) : rawData;
     // 语义签名基于明文计算：salt/iv 每次随机，密文不同不代表内容变了，复用判断必须用明文。
     const dataChecksum = createLocalBackupSemanticChecksum(data);
+    const deviceId = options.deviceId || await this.identity.getDeviceId();
     const backups = await this.list();
     const latest = backups[0];
     // 部分备份不参与「内容未变则复用」：它的语义签名只覆盖部分组，和完整数据不可比。
-    const reusable = !options.scope && latest && (options.reuse !== 'manual' || latest.backupType !== 'automatic');
+    // 共享目录里别的机器写的备份即使内容相同也不能复用，否则本机永远不落自己的备份文件。
+    const reusable = !options.scope && latest && isBackupOwnedByDevice(latest, deviceId) &&
+      (options.reuse !== 'manual' || latest.backupType !== 'automatic');
 
     if (reusable && await this.backupMatches(latest, data, dataChecksum)) {
       const deletedCount = options.retention === undefined
         ? 0
-        : await this.pruneAutomatic(options.retention, backups);
+        : await this.pruneAutomatic(options.retention, backups, deviceId);
       return { action: 'unchanged', backup: latest, deletedCount };
     }
 
@@ -209,6 +270,7 @@ export class LocalBackupService {
     const id = this.createId();
     const createdAt = this.now().toISOString();
     const name = `backup-${createdAt.split('T')[0]}-${id.slice(0, 8)}`;
+    const syncCounter = options.syncCounter ?? await this.identity.nextSyncCounter();
     const payload = createBackupPayload({
       id,
       name,
@@ -217,10 +279,11 @@ export class LocalBackupService {
       data: encrypted.data,
       backupType: options.backupType || 'manual',
       trigger: options.trigger,
-      deviceId: options.deviceId,
+      deviceId,
       dataChecksum,
       scope: options.scope,
-      encryption: encrypted.encryption
+      encryption: encrypted.encryption,
+      syncCounter
     });
     const writtenBackup = await this.repository.write(payload);
     let backup: LocalBackupInfo | undefined;
@@ -239,7 +302,7 @@ export class LocalBackupService {
     }
     const deletedCount = options.retention === undefined
       ? 0
-      : await this.pruneAutomatic(options.retention, [backup, ...backups]);
+      : await this.pruneAutomatic(options.retention, [backup, ...backups], deviceId);
     return { action: 'created', backup, deletedCount };
   }
 
@@ -295,11 +358,12 @@ export class LocalBackupService {
     await this.repository.delete(backup);
   }
 
-  async pruneAutomatic(retention: number, backups?: LocalBackupInfo[]): Promise<number> {
+  async pruneAutomatic(retention: number, backups?: LocalBackupInfo[], localDeviceId?: string): Promise<number> {
     if (!Number.isFinite(retention)) return 0;
     const limit = Math.max(1, Math.round(retention));
+    const deviceId = localDeviceId ?? await this.identity.getDeviceId();
     const automatic = (backups || await this.list())
-      .filter(backup => backup.backupType === 'automatic')
+      .filter(backup => backup.backupType === 'automatic' && isBackupOwnedByDevice(backup, deviceId))
       .sort(compareLocalBackupsDescending);
     const deleted = automatic.slice(limit);
     for (const backup of deleted) await this.repository.delete(backup);
@@ -595,6 +659,8 @@ function toLocalBackupInfo(input: unknown, size: number): LocalBackupInfo {
     trigger: payload.trigger,
     dataChecksum: payload.dataChecksum,
     scope: (payload as any).scope,
+    deviceId: (payload as any).deviceId,
+    syncCounter: (payload as any).syncCounter,
     payload
   };
 }

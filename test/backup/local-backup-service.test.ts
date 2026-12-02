@@ -31,6 +31,8 @@ class MemoryBackupRepository implements LocalBackupRepository {
       backupType: payload.backupType,
       trigger: payload.trigger,
       dataChecksum: payload.dataChecksum,
+      deviceId: (payload as any).deviceId,
+      syncCounter: (payload as any).syncCounter,
       payload
     }
     this.backups.push(backup)
@@ -42,16 +44,21 @@ class MemoryBackupRepository implements LocalBackupRepository {
   async list() { return [...this.backups] }
 }
 
-function createService(repository = new MemoryBackupRepository()) {
+function createService(repository = new MemoryBackupRepository(), deviceId = 'device-A') {
   let id = 0
   let timestamp = Date.parse('2026-07-11T00:00:00.000Z')
+  let counter = 0
   const service = new LocalBackupService({
     repository,
     database: {
       exportAllDataForBackup: vi.fn().mockResolvedValue({ success: true, data: emptyData })
     },
     createId: () => `local-${++id}`,
-    now: () => new Date(timestamp += 1_000)
+    now: () => new Date(timestamp += 1_000),
+    identity: {
+      getDeviceId: async () => deviceId,
+      nextSyncCounter: async () => ++counter
+    }
   })
   return { service, repository }
 }
@@ -222,5 +229,106 @@ describe('LocalBackupService', () => {
 
     expect(repository.backups.map(backup => backup.id)).toEqual(['existing'])
     expect(repository.delete).toHaveBeenCalledTimes(1)
+  })
+
+  it('写入的备份带本机 deviceId 与递增的 syncCounter', async () => {
+    const { service, repository } = createService()
+
+    const first = await service.create({ data: emptyData, backupType: 'automatic' })
+    const second = await service.create({
+      data: { ...emptyData, prompts: [{ id: 1, uuid: 'new', title: 'New' }] },
+      backupType: 'automatic'
+    })
+
+    expect(first.backup.deviceId).toBe('device-A')
+    expect(second.backup.deviceId).toBe('device-A')
+    expect(first.backup.syncCounter).toBe(1)
+    expect(second.backup.syncCounter).toBe(2)
+    expect((repository.backups[repository.backups.length - 1].payload as any).syncCounter).toBe(2)
+  })
+
+  it('共享目录里别的机器的相同备份不会被本机复用', async () => {
+    const repository = new MemoryBackupRepository()
+    const foreignPayload = createBackupPayload({
+      id: 'foreign',
+      name: 'backup-foreign',
+      createdAt: '2026-07-11T00:00:00.000Z',
+      data: emptyData,
+      backupType: 'automatic',
+      deviceId: 'device-B',
+      syncCounter: 5
+    })
+    repository.backups.push({
+      id: foreignPayload.id,
+      name: foreignPayload.name,
+      description: 'Other machine',
+      createdAt: foreignPayload.createdAt,
+      size: 10,
+      backupType: 'automatic',
+      deviceId: 'device-B',
+      syncCounter: 5,
+      payload: foreignPayload
+    })
+    const { service } = createService(repository, 'device-A')
+
+    const result = await service.create({ data: emptyData, backupType: 'automatic' })
+
+    expect(result.action).toBe('created')
+    expect(result.backup.deviceId).toBe('device-A')
+    expect(repository.backups).toHaveLength(2)
+  })
+
+  it('保留策略只清理本机自动备份，不删别的机器写进共享目录的备份', async () => {
+    const repository = new MemoryBackupRepository()
+    const makeBackup = (id: string, deviceId: string | undefined, createdAt: string, counter: number) => {
+      const payload = createBackupPayload({
+        id,
+        name: `backup-${id}`,
+        createdAt,
+        data: { ...emptyData, prompts: [{ id: counter, uuid: id, title: id }] },
+        backupType: 'automatic',
+        deviceId,
+        syncCounter: counter
+      })
+      return {
+        id, name: payload.name, description: '', createdAt, size: 10,
+        backupType: 'automatic' as const, deviceId, syncCounter: counter, payload
+      }
+    }
+    // 本机 3 份 + 另一台机器 2 份，保留份数 = 1
+    repository.backups.push(
+      makeBackup('a-oldest', 'device-A', '2026-07-11T00:00:00.000Z', 1),
+      makeBackup('a-middle', 'device-A', '2026-07-11T00:01:00.000Z', 2),
+      makeBackup('a-latest', 'device-A', '2026-07-11T00:02:00.000Z', 3),
+      makeBackup('b-old', 'device-B', '2026-07-10T00:00:00.000Z', 1),
+      makeBackup('b-new', 'device-B', '2026-07-10T00:01:00.000Z', 2)
+    )
+    const { service } = createService(repository, 'device-A')
+
+    const deletedCount = await service.pruneAutomatic(1)
+
+    expect(deletedCount).toBe(2)
+    expect(repository.backups.map(backup => backup.id).sort()).toEqual(['a-latest', 'b-new', 'b-old'])
+  })
+
+  it('旧版本没有 deviceId 的备份仍视为本机，可被复用和清理', async () => {
+    const repository = new MemoryBackupRepository()
+    const legacy = createBackupPayload({
+      id: 'legacy',
+      name: 'backup-legacy',
+      createdAt: '2026-07-11T00:00:00.000Z',
+      data: emptyData,
+      backupType: 'automatic'
+    })
+    repository.backups.push({
+      id: legacy.id, name: legacy.name, description: '', createdAt: legacy.createdAt,
+      size: 10, backupType: 'automatic', payload: legacy
+    })
+    const { service } = createService(repository, 'device-A')
+
+    const reused = await service.create({ data: emptyData, backupType: 'automatic' })
+
+    expect(reused.action).toBe('unchanged')
+    expect(repository.backups).toHaveLength(1)
   })
 })

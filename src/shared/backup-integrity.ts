@@ -18,6 +18,11 @@ export interface BackupMetadata {
   scope?: BackupScope;
   /** 敏感字段加密元数据；缺省表示旧版明文备份 */
   encryption?: BackupEncryptionMeta;
+  /**
+   * 备份文件同步：本机单调递增的序号。同一台机器连续两次备份时递增，
+   * 与 createdAt 一起用来判断哪份备份更新（时钟不可靠，序号才是因果信号）。
+   */
+  syncCounter?: number;
 }
 
 export interface BackupPayload<TData = any> {
@@ -36,6 +41,7 @@ export interface BackupPayload<TData = any> {
   dataChecksum?: string;
   scope?: BackupScope;
   encryption?: BackupEncryptionMeta;
+  syncCounter?: number;
 }
 
 export interface ParsedBackupPayload<TData = any> {
@@ -81,7 +87,8 @@ export function createBackupPayload<TData>(
     deviceId: input.deviceId,
       dataChecksum: input.dataChecksum,
       ...(input.scope ? { scope: input.scope } : {}),
-      ...(input.encryption ? { encryption: input.encryption } : {})
+      ...(input.encryption ? { encryption: input.encryption } : {}),
+      ...(input.syncCounter !== undefined ? { syncCounter: input.syncCounter } : {})
   };
 }
 

@@ -61,6 +61,32 @@ describe('backup-integrity', () => {
     })
   })
 
+  it('透传设备标识与同步序号，且旧备份无这两个字段时照常解析', () => {
+    const synced = createBackupPayload({
+      id: 'synced-1',
+      name: 'backup-synced',
+      createdAt: '2026-07-11T00:00:00.000Z',
+      data,
+      backupType: 'automatic',
+      deviceId: 'device-A',
+      syncCounter: 7
+    })
+
+    expect(parseBackupPayload(synced).payload).toMatchObject({
+      deviceId: 'device-A',
+      syncCounter: 7
+    })
+
+    const legacy = createBackupPayload({
+      id: 'legacy',
+      name: 'backup-legacy',
+      createdAt: '2026-07-11T00:00:00.000Z',
+      data
+    })
+    expect((parseBackupPayload(legacy).payload as any).syncCounter).toBeUndefined()
+    expect(parseBackupPayload(legacy).data).toEqual(data)
+  })
+
   it('兼容旧版本裸数据导入', () => {
     expect(unwrapBackupData(data)).toEqual(data)
   })
