@@ -34,7 +34,7 @@ describe('settings sync and backup information architecture', () => {
       "label: t('settings.groups.system')",
       "label: t('settings.groups.other')",
     ]);
-    expect(source).toContain("items: pick('cloud-backup', 'data-management', 'mysql-sync')");
+    expect(source).toContain("items: pick('cloud-backup', 'data-management', 'mysql-sync', 'lan-clipboard')");
     expect(source).toContain("items: pick('general', 'startup-behavior', 'close-behavior', 'shortcuts')");
     expect(source).toContain("items: pick('network-proxy', 'cli-bridge')");
     expect(source).toContain('class="settings-page__compact"');

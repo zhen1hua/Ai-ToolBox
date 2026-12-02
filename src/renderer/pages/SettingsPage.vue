@@ -47,6 +47,9 @@
                 <!-- MySQL 同步（自建数据库后端） -->
                 <MysqlSyncSettings v-if="capabilities.mysqlSync && activeSettingKey === 'mysql-sync'" />
 
+                <!-- 局域网剪贴板共享（文字与图片） -->
+                <LanClipboardSettings v-if="capabilities.lanClipboard && activeSettingKey === 'lan-clipboard'" />
+
                 <!-- 通用设置：外观、语言、技能下载目录 -->
                 <template v-if="activeSettingKey === 'general'">
                     <AppearanceSettings :model-value="{ themeSource: settings.themeSource }"
@@ -88,7 +91,7 @@
 import { ref, reactive, onMounted, onBeforeUnmount, computed, nextTick, watch } from "vue";
 import { useI18n } from '~/composables/useI18n'
 import { NScrollbar, NSelect, useMessage } from "naive-ui";
-import { Cloud, Database, Flask, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Server, Settings, Terminal2, Wifi } from "@vicons/tabler";
+import { Clipboard, Cloud, Database, Flask, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Server, Settings, Terminal2, Wifi } from "@vicons/tabler";
 import LaboratoryPanel from "@/components/example/LaboratoryPanel.vue";
 import ModelsPage from "@/pages/ModelsPage.vue";
 import ModelNavTree from "@/components/models/ModelNavTree.vue";
@@ -101,6 +104,7 @@ import CloseBehaviorSettings from "@/components/settings/CloseBehaviorSettings.v
 import DataManagementSettings from "@/components/settings/DataManagementSettings.vue";
 import DataSyncSettings from "@/components/settings/DataSyncSettings.vue";
 import MysqlSyncSettings from "@/components/settings/MysqlSyncSettings.vue";
+import LanClipboardSettings from "@/components/settings/LanClipboardSettings.vue";
 import LanguageSettings from "@/components/settings/LanguageSettings.vue";
 import NetworkProxySettings from "@/components/settings/NetworkProxySettings.vue";
 import SettingsNav from "@/components/settings/SettingsNav.vue";
@@ -235,6 +239,7 @@ const settingItems = computed(() => {
         { label: t('settings.sections.cloudBackup'), key: "cloud-backup", icon: Cloud, visible: capabilities.cloudBackup },
         { label: t('settings.sections.dataManagement'), key: "data-management", icon: Database, visible: true },
         { label: t('settings.sections.mysqlSync'), key: "mysql-sync", icon: Server, visible: capabilities.mysqlSync },
+        { label: t('settings.sections.lanClipboard'), key: "lan-clipboard", icon: Clipboard, visible: capabilities.lanClipboard },
         { label: t('settings.sections.general'), key: "general", icon: Settings, visible: true },
         { label: t('settings.sections.startup'), key: "startup-behavior", icon: Rocket, visible: capabilities.startup },
         { label: t('settings.sections.close'), key: "close-behavior", icon: Power, visible: capabilities.tray },
@@ -255,7 +260,7 @@ const navGroups = computed<SettingsNavGroup[]>(() => {
 
     return [
         { key: 'ai', label: t('settings.groups.ai'), items: pick('models') },
-        { key: 'data', label: t('settings.groups.data'), items: pick('cloud-backup', 'data-management', 'mysql-sync') },
+        { key: 'data', label: t('settings.groups.data'), items: pick('cloud-backup', 'data-management', 'mysql-sync', 'lan-clipboard') },
         { key: 'preferences', label: t('settings.groups.preferences'), items: pick('general', 'startup-behavior', 'close-behavior', 'shortcuts') },
         { key: 'system', label: t('settings.groups.system'), items: pick('network-proxy', 'cli-bridge') },
         { key: 'other', label: t('settings.groups.other'), items: pick('github', 'about', 'laboratory') },

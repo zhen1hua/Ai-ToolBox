@@ -21,6 +21,12 @@ import type {
   ICloudAvailability
 } from './cloud-backup';
 import type {
+  LanClipboardActionResult,
+  LanClipboardConfigPatch,
+  LanClipboardConfigView,
+  LanClipboardStatus
+} from './lan-clipboard';
+import type {
   CloudSyncManifest,
   CloudSyncManifestSaveOptions,
   CloudSyncManifestSaveResult
@@ -279,6 +285,22 @@ export default interface ElectronApi {
     /** 批量推送；返回服务端游标 */
     push: (request: MysqlSyncPushRequest) => Promise<MysqlSyncPushResult>
     clearConfig: () => Promise<MysqlSyncResult>
+  }
+
+  /** 局域网剪贴板共享：只暴露状态与动作，端口与剪贴板读写都在主进程 */
+  lanClipboard: {
+    getStatus: () => Promise<LanClipboardStatus>
+    getConfig: () => Promise<LanClipboardConfigView | null>
+    updateConfig: (patch: LanClipboardConfigPatch) => Promise<LanClipboardActionResult>
+    pair: (deviceId: string) => Promise<LanClipboardActionResult>
+    confirmPair: (deviceId: string) => Promise<LanClipboardActionResult>
+    cancelPair: (deviceId: string) => Promise<LanClipboardActionResult>
+    unpair: (deviceId: string) => Promise<LanClipboardActionResult>
+    sendCurrent: () => Promise<LanClipboardActionResult>
+    copyHistory: (id: number) => Promise<LanClipboardActionResult>
+    clearHistory: () => Promise<LanClipboardActionResult>
+    connectManual: (address: string, port?: number) => Promise<LanClipboardActionResult>
+    onStatus: (callback: (status: LanClipboardStatus) => void) => () => void
   }
 
   // 应用信息和更新

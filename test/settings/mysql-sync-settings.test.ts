@@ -23,7 +23,7 @@ describe('MySQL 同步设置页', () => {
 
   it('入口按桌面能力显隐，并挂在数据分组', () => {
     expect(settingsPage).toContain("key: \"mysql-sync\", icon: Server, visible: capabilities.mysqlSync");
-    expect(settingsPage).toContain("items: pick('cloud-backup', 'data-management', 'mysql-sync')");
+    expect(settingsPage).toContain("items: pick('cloud-backup', 'data-management', 'mysql-sync', 'lan-clipboard')");
     expect(settingsPage).toContain("<MysqlSyncSettings v-if=\"capabilities.mysqlSync && activeSettingKey === 'mysql-sync'\"");
   })
 

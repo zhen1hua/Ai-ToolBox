@@ -1270,6 +1270,10 @@
       "mysql-sync": {
         "title": "MySQL 同步",
         "description": "把本機資料同步到你自己的 MySQL 資料庫，多台電腦連同一個資料庫即可互相同步。"
+      },
+      "lan-clipboard": {
+        "title": "區域網路剪貼簿",
+        "description": "在同一區域網路內的電腦之間共用剪貼簿：複製文字或截圖，另一台直接貼上。"
       }
     },
     "sections": {
@@ -1285,7 +1289,8 @@
       "shortcuts": "快速鍵",
       "startup": "啟動",
       "models": "模型管理",
-      "mysqlSync": "MySQL 同步"
+      "mysqlSync": "MySQL 同步",
+      "lanClipboard": "區域網路剪貼簿"
     },
     "selectSection": "選擇設定項目",
     "settingsMenu": "設定導覽",

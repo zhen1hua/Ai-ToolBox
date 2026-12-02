@@ -12,6 +12,7 @@ import {
   cliBridgeManager,
 } from './electron';
 import { quitFlushCoordinator } from './electron/quit-flush-coordinator';
+import { lanClipboardService } from './lan-clipboard';
 import { initMainLocale } from './electron/main-locale';
 import { ShortcutManager } from './electron/shortcut-manager';
 import {
@@ -196,6 +197,9 @@ app.whenReady().then(async () => {
   // 本地 CLI 桥接：若用户已在设置中开启，则随应用启动
   cliBridgeManager.setMainWindow(mainWindow);
   void cliBridgeManager.start();
+
+  // 局域网剪贴板：配置里启用时才真正开端口与轮询剪贴板
+  void lanClipboardService.start();
   (powerMonitor as any).on('shutdown', (event: Electron.Event) => {
     // Electron 32 的类型声明缺少事件参数，但 Linux/macOS 运行时支持阻止关机以便限时清理。
     event.preventDefault();

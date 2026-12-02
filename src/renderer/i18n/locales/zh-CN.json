@@ -1270,6 +1270,10 @@
       "mysql-sync": {
         "title": "MySQL 同步",
         "description": "把本机数据同步到你自己的 MySQL 数据库，多台电脑连同一个库即可互相同步。"
+      },
+      "lan-clipboard": {
+        "title": "局域网剪贴板",
+        "description": "在同一局域网内的电脑之间共享剪贴板：复制文字或截图，另一台直接粘贴。"
       }
     },
     "sections": {
@@ -1285,7 +1289,8 @@
       "shortcuts": "快捷键",
       "startup": "启动",
       "models": "模型管理",
-      "mysqlSync": "MySQL 同步"
+      "mysqlSync": "MySQL 同步",
+      "lanClipboard": "局域网剪贴板"
     },
     "selectSection": "选择设置项",
     "settingsMenu": "设置导航",

@@ -1270,6 +1270,10 @@
       "mysql-sync": {
         "title": "MySQL Sync",
         "description": "Sync your data to your own MySQL database. Point several computers at the same database to keep them in sync."
+      },
+      "lan-clipboard": {
+        "title": "LAN clipboard",
+        "description": "Share the clipboard between computers on the same network: copy text or a screenshot and paste it on the other machine."
       }
     },
     "sections": {
@@ -1285,7 +1289,8 @@
       "shortcuts": "Shortcuts",
       "startup": "Startup",
       "models": "Model management",
-      "mysqlSync": "MySQL Sync"
+      "mysqlSync": "MySQL Sync",
+      "lanClipboard": "LAN clipboard"
     },
     "selectSection": "Choose a settings section",
     "settingsMenu": "Settings navigation",

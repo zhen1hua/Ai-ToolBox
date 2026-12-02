@@ -1270,6 +1270,10 @@
       "mysql-sync": {
         "title": "MySQL 同期",
         "description": "データを自前の MySQL データベースに同期します。複数の PC を同じデータベースに向けると相互に同期できます。"
+      },
+      "lan-clipboard": {
+        "title": "LAN クリップボード",
+        "description": "同じネットワーク上の PC 間でクリップボードを共有します。テキストやスクリーンショットをコピーすると、もう一方でそのまま貼り付けられます。"
       }
     },
     "sections": {
@@ -1285,7 +1289,8 @@
       "shortcuts": "ショートカット",
       "startup": "起動",
       "models": "モデル管理",
-      "mysqlSync": "MySQL 同期"
+      "mysqlSync": "MySQL 同期",
+      "lanClipboard": "LAN クリップボード"
     },
     "selectSection": "設定項目を選択",
     "settingsMenu": "設定ナビゲーション",

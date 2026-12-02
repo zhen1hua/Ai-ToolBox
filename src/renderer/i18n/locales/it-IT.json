@@ -1270,6 +1270,10 @@
       "mysql-sync": {
         "title": "Sincronizzazione MySQL",
         "description": "Sincronizza i dati sul tuo database MySQL. Più computer collegati allo stesso database restano sincronizzati."
+      },
+      "lan-clipboard": {
+        "title": "Appunti LAN",
+        "description": "Condividi gli appunti tra computer sulla stessa rete: copia testo o uno screenshot e incollalo sull'altro dispositivo."
       }
     },
     "sections": {
@@ -1285,7 +1289,8 @@
       "shortcuts": "Scorciatoie",
       "startup": "Avvio",
       "models": "Gestione modelli",
-      "mysqlSync": "Sincronizzazione MySQL"
+      "mysqlSync": "Sincronizzazione MySQL",
+      "lanClipboard": "Appunti LAN"
     },
     "selectSection": "Scegli una sezione delle impostazioni",
     "settingsMenu": "Navigazione impostazioni",

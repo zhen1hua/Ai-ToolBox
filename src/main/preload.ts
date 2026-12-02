@@ -252,6 +252,31 @@ contextBridge.exposeInMainWorld('electronAPI', {
     push: (request: any) => ipcRenderer.invoke('mysql-sync:push', request),
     clearConfig: () => ipcRenderer.invoke('mysql-sync:clear-config'),
   },
+  // 局域网剪贴板共享（端口、配对、写剪贴板都在主进程）
+  lanClipboard: {
+    getStatus: () => ipcRenderer.invoke('lan-clipboard:get-status'),
+    getConfig: () => ipcRenderer.invoke('lan-clipboard:get-config'),
+    updateConfig: (patch: any) => ipcRenderer.invoke('lan-clipboard:update-config', patch),
+    pair: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:pair', deviceId),
+    confirmPair: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:confirm-pair', deviceId),
+    cancelPair: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:cancel-pair', deviceId),
+    unpair: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:unpair', deviceId),
+    sendCurrent: () => ipcRenderer.invoke('lan-clipboard:send-current'),
+    copyHistory: (id: number) => ipcRenderer.invoke('lan-clipboard:copy-history', id),
+    clearHistory: () => ipcRenderer.invoke('lan-clipboard:clear-history'),
+    connectManual: (address: string, port?: number) =>
+      ipcRenderer.invoke('lan-clipboard:connect-manual', address, port),
+    onStatus: (callback: (status: any) => void) => {
+      const listener = (_: Electron.IpcRendererEvent, status: any) => callback(status);
+      ipcRenderer.on('lan-clipboard:status', listener);
+      return () => ipcRenderer.removeListener('lan-clipboard:status', listener);
+    },
+    onPasteRequest: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('lan-clipboard:paste-request', listener);
+      return () => ipcRenderer.removeListener('lan-clipboard:paste-request', listener);
+    },
+  },
   // 应用信息和更新
   app: {
     isMacAppStore: process.mas === true,
