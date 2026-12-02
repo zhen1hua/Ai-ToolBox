@@ -103,7 +103,7 @@ export function buildSchemaStatements(tablePrefix: string): MysqlSchemaStatement
   \`collection\` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   \`record_key\` VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   \`payload\` LONGTEXT NOT NULL,
-  \`content_hash\` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  \`content_hash\` VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   \`version\` BIGINT UNSIGNED NOT NULL,
   \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   \`deleted_at\` DATETIME(3) NULL,
