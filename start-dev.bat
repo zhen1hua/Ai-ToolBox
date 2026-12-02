@@ -1,8 +1,8 @@
 @echo off
 setlocal
-title AI Gist - Start Dev
+title XiaomaGuohe Ai-ToolBox - Start Dev
 
-set "PROJ_DIR=D:\ai-gist"
+set "PROJ_DIR=D:\小马过河Ai-ToolBox"
 
 if not exist "%PROJ_DIR%\package.json" (
     echo [ERROR] %PROJ_DIR%\package.json not found.
@@ -10,7 +10,7 @@ if not exist "%PROJ_DIR%\package.json" (
     exit /b 1
 )
 
-echo Starting AI Gist in the background...
+echo Starting XiaomaGuohe Ai-ToolBox in the background...
 echo Log: %PROJ_DIR%\launch.log
 start "" wscript.exe "%~dp0launch-silent.vbs"
 exit

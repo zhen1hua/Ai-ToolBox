@@ -1,4 +1,4 @@
-' Run AI Gist dev server silently (no console window).
+' Run XiaomaGuohe Ai-ToolBox dev server silently (no console window).
 ' Called by start-dev.bat.
 ' Resolves node.exe explicitly: the system PATH often does NOT contain Node
 ' when this script is launched by double-clicking from Explorer.
@@ -13,25 +13,25 @@ Dim errFile, preflightJs, rc, errText
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
-projDir = "D:\ai-gist"
+projDir = "D:\小马过河Ai-ToolBox"
 logFile = projDir & "\launch.log"
 yarnCli = projDir & "\.yarn\releases\yarn-4.9.2.cjs"
 preflightJs = projDir & "\scripts\private\preflight.js"
 errFile = projDir & "\.preflight-error.txt"
 
 If Not fso.FileExists(projDir & "\package.json") Then
-    MsgBox "Cannot find " & projDir & "\package.json", vbCritical, "AI Gist"
+    MsgBox "Cannot find " & projDir & "\package.json", vbCritical, "XiaomaGuohe Ai-ToolBox"
     WScript.Quit 1
 End If
 
 If Not fso.FileExists(yarnCli) Then
-    MsgBox "Cannot find Yarn CLI: " & yarnCli, vbCritical, "AI Gist"
+    MsgBox "Cannot find Yarn CLI: " & yarnCli, vbCritical, "XiaomaGuohe Ai-ToolBox"
     WScript.Quit 1
 End If
 
 nodeExe = FindNodeExecutable()
 If nodeExe = "" Then
-    MsgBox "node.exe was not found. Install Node.js or keep WorkBuddy's bundled Node available.", vbCritical, "AI Gist"
+    MsgBox "node.exe was not found. Install Node.js or keep WorkBuddy's bundled Node available.", vbCritical, "XiaomaGuohe Ai-ToolBox"
     WScript.Quit 1
 End If
 
@@ -47,13 +47,13 @@ If fso.FileExists(preflightJs) Then
     cmd = baseCmd & " """ & preflightJs & """ --error-file """ & errFile & """"
     rc = shell.Run(cmd, 0, True)
     If rc <> 0 Then
-        errText = "AI Gist cannot start: compile check failed." & vbCrLf & "Fix the errors below, then double-click start-dev.bat again." & vbCrLf & vbCrLf
+        errText = "XiaomaGuohe Ai-ToolBox cannot start: compile check failed." & vbCrLf & "Fix the errors below, then double-click start-dev.bat again." & vbCrLf & vbCrLf
         If fso.FileExists(errFile) Then
             errText = errText & ReadUtf8(errFile)
         Else
             errText = errText & "(preflight exited with code " & rc & " but no detail file was written.)"
         End If
-        MsgBox errText, vbCritical + vbOKOnly, "AI Gist - Startup Check Failed"
+        MsgBox errText, vbCritical + vbOKOnly, "XiaomaGuohe Ai-ToolBox - Startup Check Failed"
         WScript.Quit 1
     End If
 End If
@@ -67,7 +67,7 @@ End If
 If Not fso.FolderExists(projDir & "\node_modules") Then
     cmd = baseCmd & " """ & yarnCli & """ install > """ & logFile & """ 2>&1"
     If shell.Run(cmd, 0, True) <> 0 Then
-        MsgBox "Dependency install failed. See " & logFile, vbCritical, "AI Gist"
+        MsgBox "Dependency install failed. See " & logFile, vbCritical, "XiaomaGuohe Ai-ToolBox"
         WScript.Quit 1
     End If
 End If
