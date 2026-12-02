@@ -10,9 +10,10 @@ import { BrowserWindow, ipcMain } from 'electron';
 import type {
   LanClipboardActionResult,
   LanClipboardConfigPatch,
-  LanClipboardStatus
+  LanClipboardStatus,
+  LanClipboardWebAccessView
 } from '../../shared/types/lan-clipboard';
-import { lanClipboardService } from '../lan-clipboard';
+import { lanClipboardService, lanClipboardWebGateway } from '../lan-clipboard';
 import { lanClipboardConfigStore } from '../lan-clipboard/config';
 import type { LanClipboardService } from '../lan-clipboard/service';
 
@@ -130,6 +131,14 @@ export function registerLanClipboardIpcHandlers(service: LanClipboardService = l
       service.connectManual(address, parsedPort);
       return { success: true };
     }
+  );
+
+  ipcMain.handle(
+    'lan-clipboard:web-info',
+    (): LanClipboardWebAccessView => ({
+      info: lanClipboardWebGateway.getInfo(),
+      error: service.getWebGatewayError()
+    })
   );
 
   service.subscribe(broadcastStatus);

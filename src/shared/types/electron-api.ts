@@ -24,7 +24,8 @@ import type {
   LanClipboardActionResult,
   LanClipboardConfigPatch,
   LanClipboardConfigView,
-  LanClipboardStatus
+  LanClipboardStatus,
+  LanClipboardWebAccessView
 } from './lan-clipboard';
 import type {
   CloudSyncManifest,
@@ -300,6 +301,8 @@ export default interface ElectronApi {
     copyHistory: (id: number) => Promise<LanClipboardActionResult>
     clearHistory: () => Promise<LanClipboardActionResult>
     connectManual: (address: string, port?: number) => Promise<LanClipboardActionResult>
+    /** 手机浏览器接入的二维码、访问地址与配对码 */
+    getWebInfo: () => Promise<LanClipboardWebAccessView>
     onStatus: (callback: (status: LanClipboardStatus) => void) => () => void
   }
 

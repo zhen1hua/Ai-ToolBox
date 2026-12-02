@@ -30,6 +30,12 @@ export function createElectronClipboardAdapter(): ClipboardAdapter {
       if (!image.isEmpty()) {
         clipboard.writeImage(image);
       }
+    },
+    normalizeImage: (bytes: Uint8Array) => {
+      // 手机上传的多半是 JPEG，先让 Electron 解一次再导出成 PNG，
+      // 这样后面的像素指纹与对端（只认 PNG）都能统一处理。
+      const image = nativeImage.createFromBuffer(Buffer.from(bytes));
+      return image.isEmpty() ? null : image.toPNG();
     }
   };
 }

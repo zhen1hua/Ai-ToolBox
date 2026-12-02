@@ -27,10 +27,13 @@ import {
   LAN_CLIPBOARD_HEARTBEAT_INTERVAL_MS,
   LAN_CLIPBOARD_HEARTBEAT_TIMEOUT_MS,
   LAN_CLIPBOARD_HISTORY_LIMIT,
+  LAN_CLIPBOARD_MAX_IMAGE_BYTES,
+  LAN_CLIPBOARD_MAX_TEXT_BYTES,
   LAN_CLIPBOARD_PROTOCOL_VERSION,
   LAN_CLIPBOARD_RECONNECT_MAX_MS,
   LanClipboardPayloadError,
   parseLanClipboardMessage,
+  utf8ByteLength,
   type LanClipboardDevice,
   type LanClipboardErrorCode,
   type LanClipboardKind,
@@ -38,6 +41,8 @@ import {
   type LanClipboardPayload
 } from '../../shared/lan-clipboard/protocol';
 import {
+  createImageSnapshot,
+  createTextSnapshot,
   hashClipboardContent,
   readClipboardIdentity,
   writeSnapshot,
@@ -97,6 +102,16 @@ export interface LanClipboardNetworkOptions {
   discoveryEnabled: boolean
 }
 
+/**
+ * 手机网页网关需要满足的最小形状。
+ * 只声明这三个方法，service 就不必知道对面是 HTTP 还是别的什么。
+ */
+export interface LanClipboardGatewayHost {
+  start(): Promise<number>
+  stop(): Promise<void>
+  pushSnapshot(snapshot: ClipboardSnapshot): void
+}
+
 export type LanClipboardNetworkFactory = (
   device: LanClipboardDevice,
   port: number,
@@ -137,9 +152,15 @@ export class LanClipboardService {
   private readonly peers = new Map<string, PeerRuntime>();
   private readonly linkDevices = new Map<number, string>();
   private readonly listeners = new Set<(status: LanClipboardStatus) => void>();
+  /** 「剪贴板内容变了」的订阅口，给手机网页的「来」列表用。 */
+  private readonly activityListeners = new Set<(snapshot: ClipboardSnapshot) => void>();
   private readonly timers = new Set<ReturnType<typeof setInterval>>();
 
   private config: LanClipboardConfig | null = null;
+  /** 手机浏览器接入的 HTTP 网关，由 index 注入；没注入就只跑电脑之间那条链路。 */
+  private webGateway: LanClipboardGatewayHost | null = null;
+  private unsubscribeGateway: (() => void) | null = null;
+  private webGatewayError = '';
   private device: LanClipboardDevice = { deviceId: '', deviceName: '', port: 0 };
   private network: LanClipboardNetwork | null = null;
   private unsubscribeWatcher: (() => void) | null = null;
@@ -163,6 +184,16 @@ export class LanClipboardService {
 
   get isRunning(): boolean {
     return this.running;
+  }
+
+  /** 由 index 注入：手机浏览器接入的 HTTP 网关。 */
+  attachWebGateway(gateway: LanClipboardGatewayHost): void {
+    this.webGateway = gateway;
+  }
+
+  /** 给面板用：网关没起来时返回失败原因。 */
+  getWebGatewayError(): string {
+    return this.webGatewayError;
   }
 
   /**
@@ -208,6 +239,7 @@ export class LanClipboardService {
     this.unsubscribeWatcher = this.watcher.subscribe(event => {
       if (event.type === 'change') {
         this.pushSnapshot(event.snapshot);
+        this.emitActivity(event.snapshot);
         return;
       }
       this.setNotice(
@@ -219,7 +251,31 @@ export class LanClipboardService {
     });
     this.watcher.start();
     this.startTimers();
+    await this.startWebGateway();
     this.notify();
+  }
+
+  /**
+   * 起手机网页入口。失败不影响电脑之间的同步，只在面板上给一条提示。
+   * 端口被占用时由网关自己回退随机端口，面板上显示实际地址。
+   */
+  private async startWebGateway(): Promise<void> {
+    const gateway = this.webGateway;
+    if (!gateway) return;
+    try {
+      await gateway.start();
+      this.unsubscribeGateway = this.subscribeActivity(snapshot => gateway.pushSnapshot(snapshot));
+      // 先把当前剪贴板内容塞进「来」列表，页面一打开就不是空的
+      const current = this.watcher.current;
+      if (current) gateway.pushSnapshot(current);
+      this.webGatewayError = '';
+    } catch (error) {
+      this.unsubscribeGateway?.();
+      this.unsubscribeGateway = null;
+      this.webGatewayError = error instanceof Error ? error.message : String(error);
+      this.setNotice('error', `手机网页入口启动失败：${this.webGatewayError}`);
+      this.logger(`手机网页入口启动失败：${this.webGatewayError}`);
+    }
   }
 
   async stop(): Promise<void> {
@@ -231,6 +287,18 @@ export class LanClipboardService {
     this.unsubscribeWatcher?.();
     this.unsubscribeWatcher = null;
     this.watcher.stop();
+
+    // 先关网页入口：避免关到一半还有请求打进来，往一个已经停掉的通道里写剪贴板
+    this.unsubscribeGateway?.();
+    this.unsubscribeGateway = null;
+    const gateway = this.webGateway;
+    if (gateway) {
+      try {
+        await gateway.stop();
+      } catch (error) {
+        this.logger(`关闭手机网页入口失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
 
     for (const peer of this.peers.values()) {
       if (peer.reconnectTimer) {
@@ -434,6 +502,56 @@ export class LanClipboardService {
       this.notify();
     }
     return delivered > 0;
+  }
+
+  /**
+   * 订阅「剪贴板内容变了」。
+   *
+   * 手机网页的「来」列表靠它填充。这里刻意不复用 status 订阅：status 里带整份历史，
+   * 每变一次就序列化一次，而网页只关心内容本身。
+   */
+  subscribeActivity(listener: (snapshot: ClipboardSnapshot) => void): () => void {
+    this.activityListeners.add(listener);
+    return () => {
+      this.activityListeners.delete(listener);
+    };
+  }
+
+  /** 手机浏览器发来的文本：写进本机剪贴板。 */
+  applyExternalText(text: string): { ok: boolean; error?: string } {
+    if (text.length === 0) return { ok: false, error: '内容为空' };
+    const byteLength = utf8ByteLength(text);
+    if (byteLength > LAN_CLIPBOARD_MAX_TEXT_BYTES) {
+      return { ok: false, error: `文本超过 ${Math.round(LAN_CLIPBOARD_MAX_TEXT_BYTES / 1024)} KB 上限` };
+    }
+    try {
+      this.adapter.writeText(text);
+      // 登记防回声：否则下一轮轮询会把它当成「本机复制」再推给其他电脑，
+      // 手机页面的「来」列表里也会多出一条自己刚发出去的内容。
+      this.watcher.noteRemoteWrite(createTextSnapshot(text).identity);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /** 手机浏览器发来的图片：统一转成 PNG 再写进剪贴板。 */
+  applyExternalImage(bytes: Buffer): { ok: boolean; error?: string } {
+    const png = this.adapter.normalizeImage?.(bytes) ?? bytes;
+    if (!png || png.byteLength === 0) return { ok: false, error: '图片解码失败，换一张试试' };
+    if (png.byteLength > LAN_CLIPBOARD_MAX_IMAGE_BYTES) {
+      const limit = Math.round(LAN_CLIPBOARD_MAX_IMAGE_BYTES / 1024 / 1024);
+      return { ok: false, error: `图片超过 ${limit} MB 上限` };
+    }
+    const buffer = Buffer.from(png);
+    try {
+      this.adapter.writeImage(buffer);
+      const identity = readClipboardIdentity(this.adapter, 'image');
+      this.watcher.noteRemoteWrite(identity ?? createImageSnapshot(buffer).hash);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   /** 把某条历史重新写回剪贴板，方便在另一台机器上粘贴。 */
@@ -845,6 +963,8 @@ export class LanClipboardService {
     this.watcher.noteRemoteWrite(readBack ?? payload.hash);
 
     link.send({ type: 'clipboard-ack', hash: payload.hash });
+    // 别的电脑推过来的内容也算「电脑上有的内容」，手机页面的「来」列表要能看到
+    this.emitActivity(snapshot);
     this.addHistory({
       direction: 'received',
       kind: payload.kind,
@@ -1027,6 +1147,17 @@ export class LanClipboardService {
 
   private sendError(link: LanClipboardLink, code: LanClipboardErrorCode, message: string): void {
     link.send({ type: 'error', code, message: message.slice(0, 300) });
+  }
+
+  private emitActivity(snapshot: ClipboardSnapshot): void {
+    if (this.activityListeners.size === 0) return;
+    for (const listener of this.activityListeners) {
+      try {
+        listener(snapshot);
+      } catch (error) {
+        this.logger(`内容订阅者抛错：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 
   private notify(): void {

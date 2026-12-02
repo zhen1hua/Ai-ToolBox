@@ -243,6 +243,24 @@ describe('防回声', () => {
     expect(receivedByA).toHaveLength(0);
     expect(a.clipboard.text).toBe('只该出现一次');
   });
+
+  it('手机页面发来的内容不会回流成「来」列表里的一条', async () => {
+    const { service, clipboard } = createService(A_ID, 'A 机', new FakeHub(), { pollIntervalMs: 20 });
+    services.push(service);
+    const seen: string[] = [];
+    service.subscribeActivity(snapshot => seen.push(snapshot.content));
+    await service.start();
+
+    clipboard.copyText('基线内容');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    seen.length = 0;
+
+    service.applyExternalText('手机发来的文字');
+    await new Promise(resolve => setTimeout(resolve, 250));
+
+    // 这条是手机自己发的，不该再从电脑的「来」列表里冒出来
+    expect(seen).not.toContain('手机发来的文字');
+  });
 });
 
 describe('链路去重', () => {

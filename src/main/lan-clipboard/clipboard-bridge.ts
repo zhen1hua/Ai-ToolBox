@@ -38,6 +38,12 @@ export interface ClipboardAdapter {
   readImage(): ClipboardImageHandle;
   writeText(text: string): void;
   writeImage(png: Uint8Array): void;
+  /**
+   * 可选：把任意图片字节（JPEG / WebP / 手机截图等）转成 PNG。
+   * 手机浏览器上传的图不一定是 PNG，而剪贴板写入和后面的像素指纹都按 PNG 走。
+   * 实现不了就返回 null，调用方会按「转换失败」处理，不会写坏剪贴板。
+   */
+  normalizeImage?(bytes: Uint8Array): Uint8Array | null;
 }
 
 export interface ClipboardSnapshot {

@@ -57,6 +57,41 @@
                 </UiSettingRow>
             </UiPanel>
 
+            <!-- 手机：扫码即用，不装 App -->
+            <UiPanel title="手机访问"
+                description="手机用浏览器扫下面的二维码就行，不用装 App。扫完页面里「来」是电脑复制过的东西，点「复制」进手机；「往」是手机发过来的，点「发送」推回电脑。">
+                <p v-if="!webInfo?.info?.running" class="ui-help">
+                    打开上面的「启用局域网剪贴板」后，这里会出现二维码。
+                    <template v-if="webInfo?.error">启动失败：{{ webInfo.error }}</template>
+                </p>
+                <div v-else class="lan-clipboard__web">
+                    <img v-if="webInfo.info.qrDataUrl" class="lan-clipboard__qr" :src="webInfo.info.qrDataUrl"
+                        alt="手机访问二维码" />
+                    <div class="lan-clipboard__web-main">
+                        <div class="lan-clipboard__field">
+                            <span class="ui-help">手机浏览器地址（同一局域网）</span>
+                            <code class="lan-clipboard__id">{{ webInfo.info.urls[0] || '未取到本机地址' }}</code>
+                            <span v-if="webInfo.info.urls.length > 1" class="ui-help">
+                                其它网卡：{{ webInfo.info.urls.slice(1).join('  ') }}
+                            </span>
+                        </div>
+                        <div class="lan-clipboard__field">
+                            <span class="ui-help">扫不了码就手输这 6 位</span>
+                            <div class="lan-clipboard__pair-code">{{ webInfo.info.code }}</div>
+                        </div>
+                        <div class="lan-clipboard__row">
+                            <span class="ui-help">已配对手机 {{ webInfo.info.clients }} 台 · 码每 10 分钟换一次</span>
+                            <NButton size="small" @click="refreshWebInfo">换一张</NButton>
+                        </div>
+                    </div>
+                </div>
+                <template #footer>
+                    <span class="ui-help">
+                        手机浏览器不允许网页自己读写剪贴板（系统限制），所以要在手机上点一下「复制」或「发送」；点「发送」时在输入框里长按粘贴即可。
+                    </span>
+                </template>
+            </UiPanel>
+
             <!-- 设备列表：配对之后才能互相写剪贴板 -->
             <UiPanel title="附近的电脑"
                 description="配对后才会同步。配对时两台电脑会显示同一个 6 位码，确认一致再点确认；以后记住不再问。">
@@ -183,7 +218,8 @@ import UiSettingRow from '@/components/ui/UiSettingRow.vue';
 import type {
     LanClipboardActionResult,
     LanClipboardConfigView,
-    LanClipboardStatus
+    LanClipboardStatus,
+    LanClipboardWebAccessView
 } from '@shared/types/lan-clipboard';
 
 const message = useMessage();
@@ -193,6 +229,7 @@ const unsupported = ref(!api);
 
 const status = ref<LanClipboardStatus | null>(null);
 const config = ref<LanClipboardConfigView | null>(null);
+const webInfo = ref<LanClipboardWebAccessView | null>(null);
 const busy = ref('');
 const isBusy = computed(() => busy.value !== '');
 
@@ -210,10 +247,48 @@ const nameDirty = computed(() => !!api && nameDraft.value.trim().length > 0 && n
 
 let unsubscribe: (() => void) | null = null;
 
+/** 网关开关状态变过才重新取二维码：状态推送很频繁（每次复制都推），不能每次都重画。 */
+let lastWebRunning: boolean | null = null;
+
+function syncWebInfo(running: boolean): void {
+    if (lastWebRunning === running) return;
+    lastWebRunning = running;
+    void refreshWebInfo();
+}
+
+let webExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 面板一直开着时，票据到点就换一张 —— 否则用户扫到的是过期二维码，码也一样过期。 */
+function scheduleWebExpiry(expiresAt: number | undefined): void {
+    if (webExpiryTimer) {
+        clearTimeout(webExpiryTimer);
+        webExpiryTimer = null;
+    }
+    if (!expiresAt) return;
+    const delay = Math.max(1000, expiresAt - Date.now() + 500);
+    webExpiryTimer = setTimeout(() => {
+        webExpiryTimer = null;
+        void refreshWebInfo();
+    }, delay);
+}
+
+async function refreshWebInfo(): Promise<void> {
+    if (!api?.getWebInfo) return;
+    try {
+        webInfo.value = await api.getWebInfo();
+    } catch {
+        webInfo.value = null;
+    }
+    scheduleWebExpiry(webInfo.value?.info?.expiresAt);
+}
+
 async function refresh(): Promise<void> {
     if (!api) return;
     const [nextStatus, nextConfig] = await Promise.all([api.getStatus(), api.getConfig()]);
-    if (nextStatus) status.value = nextStatus;
+    if (nextStatus) {
+        status.value = nextStatus;
+        syncWebInfo(nextStatus.running);
+    }
     if (nextConfig) {
         config.value = nextConfig;
         nameDraft.value = nextConfig.deviceName;
@@ -380,13 +455,19 @@ onMounted(async () => {
     // 先订阅再拉一次，避免刚好在两次之间漏掉一次状态
     unsubscribe = api.onStatus(next => {
         status.value = next;
+        syncWebInfo(next.running);
     });
     await refresh();
+    await refreshWebInfo();
 });
 
 onUnmounted(() => {
     unsubscribe?.();
     unsubscribe = null;
+    if (webExpiryTimer) {
+        clearTimeout(webExpiryTimer);
+        webExpiryTimer = null;
+    }
 });
 </script>
 
@@ -429,6 +510,32 @@ onUnmounted(() => {
     font-size: 12px;
     color: var(--text-secondary);
     word-break: break-all;
+}
+
+.lan-clipboard__web {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.lan-clipboard__qr {
+    width: 148px;
+    height: 148px;
+    flex-shrink: 0;
+    /* 二维码是浅色底黑模块，深色主题下也要保持可扫，所以底色写死白色 */
+    background: #ffffff;
+    border: 1px solid var(--border-default);
+    border-radius: 10px;
+    padding: 4px;
+}
+
+.lan-clipboard__web-main {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 220px;
+    flex: 1;
 }
 
 .lan-clipboard__peers,

@@ -266,6 +266,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     clearHistory: () => ipcRenderer.invoke('lan-clipboard:clear-history'),
     connectManual: (address: string, port?: number) =>
       ipcRenderer.invoke('lan-clipboard:connect-manual', address, port),
+    getWebInfo: () => ipcRenderer.invoke('lan-clipboard:web-info'),
     onStatus: (callback: (status: any) => void) => {
       const listener = (_: Electron.IpcRendererEvent, status: any) => callback(status);
       ipcRenderer.on('lan-clipboard:status', listener);
