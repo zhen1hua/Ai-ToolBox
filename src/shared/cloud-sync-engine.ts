@@ -204,7 +204,13 @@ const IDENTITY_FIELDS: Record<string, string[]> = {
   quickOptimizationConfigs: ['uuid', 'id'],
   aiHistory: ['uuid', 'historyId', 'id'],
   settings: ['key', 'id'],
-  syncTombstones: ['recordKey', 'recordUuid', 'id']
+  syncTombstones: ['recordKey', 'recordUuid', 'id'],
+  // 下面几张表有业务唯一键（见 EXTRA_UNIQUE_FIELDS）。两台机器各自导入同一条业务数据时
+  // 会生成不同 uuid，只按 uuid 认身份会同时保留两条，写回 IndexedDB 时撞唯一索引。
+  // 顺序即优先级：先业务唯一键，缺了再退 uuid。
+  githubProjects: ['ownerRepo', 'uuid', 'id'],
+  githubCategories: ['name', 'uuid', 'id'],
+  agentProjects: ['path', 'uuid', 'id']
 };
 
 export function createCloudSyncSnapshot(
