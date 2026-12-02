@@ -278,9 +278,24 @@ function restartElectron() {
 function copy(path) {
     const srcPath = Path.join(__dirname, '..', 'src', 'main', path);
     const destPath = Path.join(__dirname, '..', 'build', 'main', path);
-    
+
     try {
-        FileSystem.cpSync(srcPath, destPath, { recursive: true });
+        // 不用 cpSync：部分宿主环境里它会让进程直接崩溃（exit 127、无异常输出）。
+        const stat = FileSystem.statSync(srcPath);
+        if (stat.isDirectory()) {
+            const copyDir = (src, dest) => {
+                FileSystem.mkdirSync(dest, { recursive: true });
+                for (const entry of FileSystem.readdirSync(src, { withFileTypes: true })) {
+                    const s = Path.join(src, entry.name);
+                    const d = Path.join(dest, entry.name);
+                    if (entry.isDirectory()) copyDir(s, d);
+                    else if (entry.isFile()) FileSystem.copyFileSync(s, d);
+                }
+            };
+            copyDir(srcPath, destPath);
+        } else {
+            FileSystem.copyFileSync(srcPath, destPath);
+        }
     } catch (error) {
         console.log(Chalk.yellowBright(`[警告] 复制文件失败: ${path}`));
     }

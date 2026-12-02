@@ -27,6 +27,26 @@ function buildMain() {
 }
 
 /**
+ * 手动递归复制目录。
+ *
+ * 不使用 FileSystem.cpSync：在部分宿主环境（批量文件操作被安全策略拦截）里，
+ * cpSync 会让进程直接崩溃（exit 127、无任何异常输出），导致后续拷贝步骤
+ * 全部被静默跳过，打包产物缺文件、应用启动即报错。
+ */
+function copyDirRecursive(src, dest) {
+    FileSystem.mkdirSync(dest, { recursive: true });
+    for (const entry of FileSystem.readdirSync(src, { withFileTypes: true })) {
+        const srcPath = Path.join(src, entry.name);
+        const destPath = Path.join(dest, entry.name);
+        if (entry.isDirectory()) {
+            copyDirRecursive(srcPath, destPath);
+        } else if (entry.isFile()) {
+            FileSystem.copyFileSync(srcPath, destPath);
+        }
+    }
+}
+
+/**
  * 复制资源文件到构建目录
  */
 function copyResources() {
@@ -34,7 +54,7 @@ function copyResources() {
     const buildResourcesPath = Path.join(__dirname, '..', 'build', 'resources');
 
     if (FileSystem.existsSync(resourcesPath)) {
-        FileSystem.cpSync(resourcesPath, buildResourcesPath, { recursive: true });
+        copyDirRecursive(resourcesPath, buildResourcesPath);
         console.log(Chalk.greenBright('资源文件已复制到构建目录'));
     }
 }
