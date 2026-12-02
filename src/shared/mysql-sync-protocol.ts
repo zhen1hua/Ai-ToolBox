@@ -113,13 +113,29 @@ function serializePayload(collection: string, recordKey: string, value: unknown)
   return typeof serialized === 'string' ? serialized : 'null'
 }
 
+/** 是否全是 ASCII：record_key 列是 ascii，非 ASCII 的键必须先压成 hash */
+function isAsciiOnly(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) > 0x7f) return false
+  }
+  return true
+}
+
 /**
  * 表里的键长度有限（VARCHAR(191)），而 getCloudSyncRecordKey 在记录没有任何
  * 身份字段时会返回 `hash:<整条记录的序列化>`，可能非常长。
  * 这里统一把这类超长键压成短哈希；语义仍然一一对应，只是键更短。
+ *
+ * 另外 record_key 列是 ascii（早期键只有 uuid:/key:/id:，都是纯 ascii），
+ * 改成按业务唯一键认身份后，分类名、工程路径会带中文，直接写库会报
+ * `Incorrect string value ... for column 'record_key'`。
+ * 所以非 ascii 的键也一律压成 hash:，跨机一致（同一键压出同一串）。
  */
 export function toStorageRecordKey(recordKey: string): string {
-  if (recordKey.length <= RECORD_KEY_MAX_LENGTH && !recordKey.startsWith('hash:')) {
+  const needsHash = recordKey.length > RECORD_KEY_MAX_LENGTH
+    || recordKey.startsWith('hash:')
+    || !isAsciiOnly(recordKey)
+  if (!needsHash) {
     return recordKey
   }
   const digest = createStableChecksum(recordKey).replace(/^fnv1a32:/, '')

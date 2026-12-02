@@ -3,7 +3,8 @@ import { getCloudSyncRecordKey, mergeCloudSyncData } from '@shared/cloud-sync-en
 import {
   datasetToRecords,
   createRecordIndex,
-  diffDatasetForPush
+  diffDatasetForPush,
+  toStorageRecordKey
 } from '@shared/mysql-sync-protocol'
 
 /**
@@ -79,5 +80,54 @@ describe('业务唯一键就是同步身份键', () => {
 
     expect(plan.upserts.map(item => item.recordKey)).toEqual(['ownerRepo:scrapy/scrapy'])
     expect(plan.deletes.map(item => item.recordKey)).toEqual(['uuid:u-a'])
+  })
+})
+
+/**
+ * 回归：sync_records.record_key 是 ascii 列（原先 key 只有 uuid:/key:/id: 这类纯 ascii）。
+ * 改成业务键认身份后，分类名、工程路径会带中文，直接写库报
+ * `Incorrect string value ... for column 'record_key'`。
+ * 存储层统一把非 ascii 的键压成 hash:，保持列类型不变、且跨机一致。
+ */
+function isAsciiOnly(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) > 0x7f) return false
+  }
+  return true
+}
+
+describe('存储键必须是 ascii', () => {
+  it('中文业务键被压成 hash:，长度不超过 191', () => {
+    const stored = toStorageRecordKey('name:工具')
+    expect(stored.startsWith('hash:')).toBe(true)
+    expect(stored.length).toBeLessThanOrEqual(191)
+    expect(isAsciiOnly(stored)).toBe(true)
+  })
+
+  it('同样的中文键每次压出同样的结果（跨机一致）', () => {
+    const a = toStorageRecordKey('path:F://电商AI自动化//自动发布产品')
+    const b = toStorageRecordKey('path:F://电商AI自动化//自动发布产品')
+    expect(a).toBe(b)
+  })
+
+  it('不同的中文键不会撞在一起', () => {
+    const keys = new Set([
+      toStorageRecordKey('name:工具'),
+      toStorageRecordKey('name:详情'),
+      toStorageRecordKey('path:F://电商AI自动化//自动发布产品'),
+      toStorageRecordKey('path:F://电商AI自动化//自动发布产品2')
+    ])
+    expect(keys.size).toBe(4)
+  })
+
+  it('纯 ascii 的键保持原样', () => {
+    expect(toStorageRecordKey('ownerRepo:scrapy/scrapy')).toBe('ownerRepo:scrapy/scrapy')
+    expect(toStorageRecordKey('uuid:3a40ddef-01ac-48b2')).toBe('uuid:3a40ddef-01ac-48b2')
+  })
+
+  it('中文分类拆成行之后键是纯 ascii', () => {
+    const rows = datasetToRecords({ githubCategories: [{ id: 1, uuid: 'c-1', name: '工具' }] })
+    expect(rows).toHaveLength(1)
+    expect(isAsciiOnly(rows[0].recordKey)).toBe(true)
   })
 })
