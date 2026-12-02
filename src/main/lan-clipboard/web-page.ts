@@ -151,6 +151,8 @@ export function renderWebPage(deviceName: string): string {
     <div class="compose">
       <textarea id="compose" placeholder="长按这里粘贴，或直接输入要发到电脑内容"></textarea>
       <button class="primary" id="send-btn" type="button">发送到电脑</button>
+      <button class="primary" id="img-btn" type="button">发图片</button>
+      <input id="img-input" type="file" accept="image/*" hidden>
     </div>
     <div class="hint">手机最近发过的 10 条，点「发送」可以再发一次。</div>
     <ul class="list" id="out-list"></ul>
@@ -158,10 +160,8 @@ export function renderWebPage(deviceName: string): string {
 </main>
 
 <section class="pair" id="pair" hidden>
-  <p class="hint">在电脑上打开「设置 → 局域网剪贴板」，面板上有 6 位配对码。</p>
-  <input id="pair-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="配对码">
-  <button class="primary" id="pair-btn" type="button">连接</button>
   <p class="hint" id="pair-error"></p>
+  <p class="hint">请在电脑上打开「设置 → 局域网剪贴板」，用手机浏览器重新扫描二维码打开本页。</p>
 </section>
 
 <div class="toast" id="toast"></div>
@@ -203,7 +203,7 @@ export function renderWebPage(deviceName: string): string {
       if (res.status === 401) {
         token = '';
         localStorage.removeItem(TOKEN_KEY);
-        showPair('登录已失效，请重新扫码或输入配对码');
+        showPair('连接已失效，请重新扫码');
         return Promise.reject(new Error('unauthorized'));
       }
       return res.json();
@@ -225,16 +225,15 @@ export function renderWebPage(deviceName: string): string {
     setStatus('已连接 ' + DEVICE);
   }
 
-  function pair(secret) {
-    if (!secret) { toast('请填写配对码'); return Promise.reject(new Error('empty')); }
+  function pair(ticket) {
     el('pair-error').textContent = '';
     return fetch('/api/pair', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ secret: secret, label: '手机浏览器' })
+      body: JSON.stringify({ secret: ticket, label: '手机浏览器' })
     }).then(function (res) { return res.json(); }).then(function (data) {
       if (!data.ok) {
-        el('pair-error').textContent = data.error || '配对失败';
+        el('pair-error').textContent = data.error || '连接失败';
         return Promise.reject(new Error(data.error || 'pair failed'));
       }
       token = data.token;
@@ -427,13 +426,6 @@ export function renderWebPage(deviceName: string): string {
 
   /* ── 事件绑定 ───────────────────────────────────── */
 
-  el('pair-btn').addEventListener('click', function () {
-    pair(el('pair-code').value).catch(function () {});
-  });
-  el('pair-code').addEventListener('keydown', function (event) {
-    if (event.key === 'Enter') pair(el('pair-code').value).catch(function () {});
-  });
-
   el('tab-in').addEventListener('click', function () {
     el('tab-in').classList.add('is-active');
     el('tab-out').classList.remove('is-active');
@@ -452,6 +444,20 @@ export function renderWebPage(deviceName: string): string {
     sendText(el('compose').value).then(function () {
       el('compose').value = '';
     }).catch(function () {});
+  });
+
+  /* ── 发图片：从相册选或直接拍 ──────────────────── */
+
+  var imgInput = el('img-input');
+  el('img-btn').addEventListener('click', function () {
+    imgInput.value = '';
+    imgInput.click();
+  });
+  imgInput.addEventListener('change', function () {
+    var file = imgInput.files && imgInput.files[0];
+    if (!file) return;
+    if (!/^image[/]/.test(file.type)) { toast('请选择图片文件'); return; }
+    sendImage(file).catch(function () {});
   });
 
   var compose = el('compose');

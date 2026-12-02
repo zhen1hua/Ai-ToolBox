@@ -9,7 +9,7 @@
  *    用户点一下触发，服务端只负责把内容递过去、接回来。
  * 2. 图片走单独的二进制路由，不塞进 JSON：base64 会让 10MB 的图膨胀成 13MB 字符串，
  *    SSE/JSON 都扛不住，而且手机端还要多解一次。
- * 3. 没令牌一律 401。未配对时页面上只有配对码输入框，同网段的人打不开内容。
+ * 3. 没令牌一律 401。未连接时页面上只有「重新扫码」的提示，同网段的人打不开内容。
  *
  * 「来」列表只保留最近 10 条，纯内存，不落盘也不进数据库 —— 和桌面面板的历史同一个口径。
  */
@@ -65,7 +65,6 @@ export interface WebGatewayInfo {
   /** 给面板显示的访问地址，第一个是推荐地址。 */
   urls: string[]
   qrDataUrl: string
-  code: string
   expiresAt: number
   clients: number
 }
@@ -238,7 +237,6 @@ export class WebGateway {
       urls: this.listUrls(),
       // 没在监听时不给二维码：扫了也连不上，只会让人以为服务坏了
       qrDataUrl: this.isRunning && primary ? renderQrDataUrl(this.buildPairUrl(primary, ticket.token)) : '',
-      code: ticket.code,
       expiresAt: ticket.expiresAt,
       clients: this.access.list().length
     };
@@ -354,7 +352,7 @@ export class WebGateway {
     const secret = typeof body.secret === 'string' ? body.secret : '';
     const label = typeof body.label === 'string' ? body.label : '手机浏览器';
     if (!secret) {
-      this.sendJson(res, 400, { ok: false, error: '请填写配对码' });
+      this.sendJson(res, 400, { ok: false, error: '缺少连接票据' });
       return;
     }
     const ip = req.socket.remoteAddress ?? 'unknown';
@@ -365,7 +363,7 @@ export class WebGateway {
         this.sendJson(res, 429, { ok: false, error: `错误次数过多，请 ${seconds} 秒后再试` });
         return;
       }
-      this.sendJson(res, 401, { ok: false, error: '配对码不对或已过期' });
+      this.sendJson(res, 401, { ok: false, error: '连接已过期，请在电脑上刷新二维码' });
       return;
     }
     this.sendJson(res, 200, { ok: true, token: result.token, deviceName: this.options.deviceName() });

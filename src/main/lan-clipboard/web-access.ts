@@ -1,23 +1,23 @@
 /**
  * 手机浏览器接入的凭据管理。
  *
- * 两种进门方式，都在电脑屏幕上给出：
- *   1. 二维码里带的票据（一串随机十六进制）；
- *   2. 6 位数字码，手输用。
- * 两者共用同一个轮换周期：每 10 分钟换一次，过期后自动续一张新的。
- * 换来的是一个长期令牌，存在手机 localStorage 里，之后每次请求带上它就行。
+ * 进门方式只有一种：二维码里带的票据（一串随机十六进制）。
+ * 手机扫电脑屏幕上的二维码 → 页面地址里带着票据 → 换成长期令牌，
+ * 存进手机 localStorage，之后每次请求带上它就行。没有「确认」步骤：
+ * 扫码本身就是连接，能扫开就说明看着电脑屏幕，授权自然成立。
  *
+ * 票据每 10 分钟换一次，过期后自动续一张新的。
  * 为什么票据可以重复使用而不是一次性的：手机页面可能被浏览器回收、刷新、
  * 或者在另一台手机上打开同一个地址。做成一次性的话，每次都要回电脑屏幕前重新扫。
- * 安全性来自「这张码只出现在电脑屏幕上」，和蓝牙配对码是同一个思路。
+ * 安全性来自「这张码只出现在电脑屏幕上」，和蓝牙配对码是同一个思路；
+ * 64 位十六进制的熵足够高，同网段的人扫不出来也猜不出来。
  *
- * 连续输错 5 次锁 60 秒：6 位码只有一百万种，不挡的话同网段的人可以慢慢试。
+ * 连续错 5 次锁 60 秒：防同网段脚本长时间慢慢撞的兜底，正常用户碰不到。
  */
 
-import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const WEB_PAIRING_TTL_MS = 10 * 60 * 1000;
-export const WEB_PAIRING_CODE_LENGTH = 6;
 export const WEB_MAX_FAILURES = 5;
 export const WEB_LOCK_MS = 60 * 1000;
 /** 与 config.ts 里的校验保持一致：32 字节十六进制。 */
@@ -33,8 +33,6 @@ export interface WebClientRecord {
 export interface WebPairingTicket {
   /** 二维码里带的那串票据。 */
   token: string
-  /** 手输用的 6 位码。 */
-  code: string
   expiresAt: number
 }
 
@@ -47,16 +45,10 @@ export interface WebAccessOptions {
   ttlMs?: number
   initialClients?: WebClientRecord[]
   createToken?: () => string
-  createCode?: () => string
 }
 
 function defaultToken(): string {
   return randomBytes(32).toString('hex');
-}
-
-function defaultCode(): string {
-  return String(randomInt(0, 10 ** WEB_PAIRING_CODE_LENGTH))
-    .padStart(WEB_PAIRING_CODE_LENGTH, '0');
 }
 
 function equalsConstantTime(left: string, right: string): boolean {
@@ -70,11 +62,9 @@ export class WebAccessControl {
   private readonly now: () => number;
   private readonly ttlMs: number;
   private readonly createToken: () => string;
-  private readonly createCode: () => string;
   private readonly failures = new Map<string, { count: number; lockedUntil: number }>();
 
   private ticket = '';
-  private code = '';
   private expiresAt = 0;
   private clients: WebClientRecord[];
 
@@ -82,7 +72,6 @@ export class WebAccessControl {
     this.now = options.now ?? (() => Date.now());
     this.ttlMs = options.ttlMs ?? WEB_PAIRING_TTL_MS;
     this.createToken = options.createToken ?? defaultToken;
-    this.createCode = options.createCode ?? defaultCode;
     this.clients = (options.initialClients ?? [])
       .filter(client => TOKEN_PATTERN.test(client.token));
   }
@@ -90,7 +79,7 @@ export class WebAccessControl {
   /** 当前该显示在面板上的票据；过期会自动换新的一张。 */
   currentTicket(): WebPairingTicket {
     this.ensureTicket();
-    return { token: this.ticket, code: this.code, expiresAt: this.expiresAt };
+    return { token: this.ticket, expiresAt: this.expiresAt };
   }
 
   isLocked(ip: string): boolean {
@@ -105,7 +94,7 @@ export class WebAccessControl {
     return false;
   }
 
-  /** 用票据或 6 位码换长期令牌。 */
+  /** 用票据换长期令牌。 */
   redeem(secret: string, label: string, ip: string): WebRedeemResult {
     const now = this.now();
     if (this.isLocked(ip)) {
@@ -115,8 +104,7 @@ export class WebAccessControl {
 
     this.ensureTicket(now);
     const input = secret.trim().toLowerCase();
-    const matches = (input.length > 0 && equalsConstantTime(input, this.ticket))
-      || (input.length > 0 && equalsConstantTime(input.replace(/[\s-]/gu, ''), this.code));
+    const matches = input.length > 0 && equalsConstantTime(input, this.ticket);
 
     if (!matches) {
       this.noteFailure(ip, now);
@@ -158,9 +146,8 @@ export class WebAccessControl {
   }
 
   private ensureTicket(now = this.now()): void {
-    if (this.ticket && this.code && this.expiresAt > now) return;
+    if (this.ticket && this.expiresAt > now) return;
     this.ticket = this.createToken();
-    this.code = this.createCode();
     this.expiresAt = now + this.ttlMs;
   }
 

@@ -12,14 +12,13 @@ function createControl(options: { initialClients?: { token: string; label: strin
       let seq = 0;
       // 必须是合法的 64 位十六进制，否则和真实令牌格式不一致，验签会直接拒
       return () => (seq += 1).toString(16).padStart(64, '0');
-    })(),
-    createCode: () => '123456'
+    })()
   });
   return { control, advance: (ms: number) => { now += ms; }, nowRef: () => now };
 }
 
 describe('手机接入凭据', () => {
-  it('票据与 6 位码同时给出，10 分钟后自动换新', () => {
+  it('票据 10 分钟后自动换新', () => {
     const { control, advance } = createControl();
     const first = control.currentTicket();
     const second = control.currentTicket();
@@ -44,16 +43,23 @@ describe('手机接入凭据', () => {
     expect(control.list()).toHaveLength(1);
   });
 
-  it('6 位码也能换令牌，且同一张票可以重复使用（换手机、刷新页面都不用重新扫码）', () => {
+  it('同一张票可以重复使用（换手机、刷新页面都不用重新扫码）', () => {
     const { control } = createControl();
     const ticket = control.currentTicket();
 
-    const byCode = control.redeem('123456', '手机 A', '192.168.1.9');
-    const again = control.redeem(ticket.token, '手机 B', '192.168.1.9');
+    const first = control.redeem(ticket.token, '手机 A', '192.168.1.9');
+    const second = control.redeem(ticket.token, '手机 B', '192.168.1.10');
 
-    expect(byCode.ok).toBe(true);
-    expect(again.ok).toBe(true);
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
     expect(control.list()).toHaveLength(2);
+  });
+
+  it('6 位码时代的手输码不再有效，只有票据能换令牌', () => {
+    const { control } = createControl();
+    const byCode = control.redeem('123456', '手机 A', '192.168.1.9');
+    expect(byCode.ok).toBe(false);
+    if (!byCode.ok) expect(byCode.reason).toBe('invalid');
   });
 
   it('同一台手机重连会替换旧令牌，不会在列表里堆一串', () => {
@@ -90,9 +96,10 @@ describe('手机接入凭据', () => {
     expect(control.redeem(ticket.token, '手机', '10.0.0.2').ok).toBe(true);
   });
 
-  it('带空格或横线的码也能认', () => {
+  it('票据前后带空白也能认（浏览器复制粘贴常见）', () => {
     const { control } = createControl();
-    const result = control.redeem('123 456', '手机', '10.0.0.4');
+    const ticket = control.currentTicket();
+    const result = control.redeem(`  ${ticket.token}  `, '手机', '10.0.0.4');
     expect(result.ok).toBe(true);
   });
 

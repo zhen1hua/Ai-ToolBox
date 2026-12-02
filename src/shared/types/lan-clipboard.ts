@@ -58,8 +58,6 @@ export interface LanClipboardWebInfo {
   urls: string[]
   /** 二维码图片（data URL）；没起来时为空字符串。 */
   qrDataUrl: string
-  /** 手输用的 6 位码，与二维码同一轮换周期。 */
-  code: string
   expiresAt: number
   /** 已经配对过的手机数量。 */
   clients: number

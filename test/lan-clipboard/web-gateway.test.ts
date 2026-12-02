@@ -25,7 +25,9 @@ afterEach(async () => {
 async function startGateway(port = 0): Promise<Harness> {
   const writtenText: string[] = [];
   const writtenImages: Buffer[] = [];
-  const access = new WebAccessControl({ createCode: () => '246810' });
+  const access = new WebAccessControl({
+    createToken: () => 'b'.repeat(64)
+  });
   const gateway = new WebGateway({
     port,
     host: '127.0.0.1',
@@ -47,11 +49,11 @@ async function startGateway(port = 0): Promise<Harness> {
     return { gateway, access, base: `http://127.0.0.1:${actualPort}`, writtenText, writtenImages };
 }
 
-async function pair(base: string, code: string): Promise<string> {
+async function pair(base: string, ticket: string): Promise<string> {
   const res = await fetch(`${base}/api/pair`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ secret: code, label: '测试手机' })
+    body: JSON.stringify({ secret: ticket, label: '测试手机' })
   });
   const data = await res.json() as { ok: boolean; token?: string };
   if (!data.ok || !data.token) throw new Error('配对失败');
@@ -79,16 +81,16 @@ describe('手机网页网关', () => {
     expect(send.status).toBe(401);
   });
 
-  it('配对码不对被拒，对了换到令牌', async () => {
+  it('票据不对被拒，对了换到令牌；旧版的 6 位手输码不再有效', async () => {
     const { base } = await startGateway();
     const wrong = await fetch(`${base}/api/pair`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ secret: '000000', label: '测试手机' })
+      body: JSON.stringify({ secret: '246810', label: '测试手机' })
     });
     expect(wrong.status).toBe(401);
 
-    const token = await pair(base, '246810');
+    const token = await pair(base, 'b'.repeat(64));
     expect(token).toHaveLength(64);
   });
 
@@ -97,7 +99,7 @@ describe('手机网页网关', () => {
     for (let index = 1; index <= 13; index += 1) {
       gateway.pushSnapshot(createTextSnapshot(`第 ${index} 条`));
     }
-    const token = await pair(base, '246810');
+    const token = await pair(base, 'b'.repeat(64));
     const res = await fetch(`${base}/api/inbox?token=${token}`);
     const data = await res.json() as { ok: boolean; items: { preview: string }[] };
 
@@ -111,7 +113,7 @@ describe('手机网页网关', () => {
     gateway.pushSnapshot(createTextSnapshot('这段要复制到手机'));
     gateway.pushSnapshot(createImageSnapshot(Buffer.from([0x89, 0x50, 0x4e, 0x47]), 'pixel-x'));
 
-    const token = await pair(base, '246810');
+    const token = await pair(base, 'b'.repeat(64));
     const list = await (await fetch(`${base}/api/inbox?token=${token}`)).json() as {
       items: { id: number; kind: string }[]
     };
@@ -131,7 +133,7 @@ describe('手机网页网关', () => {
 
   it('「发送」把手机内容交给电脑写剪贴板', async () => {
     const { base, writtenText, writtenImages } = await startGateway();
-    const token = await pair(base, '246810');
+    const token = await pair(base, 'b'.repeat(64));
 
     const textRes = await fetch(`${base}/api/send?token=${token}`, {
       method: 'POST',
@@ -153,7 +155,7 @@ describe('手机网页网关', () => {
 
   it('超过文本上限的内容被拒，不会写进剪贴板', async () => {
     const { base, writtenText } = await startGateway();
-    const token = await pair(base, '246810');
+    const token = await pair(base, 'b'.repeat(64));
     const huge = 'a'.repeat(LAN_CLIPBOARD_MAX_TEXT_BYTES + 1);
 
     const res = await fetch(`${base}/api/send?token=${token}`, {
@@ -171,7 +173,6 @@ describe('手机网页网关', () => {
     const { gateway } = await startGateway();
     const info = gateway.getInfo();
     expect(info.running).toBe(true);
-    expect(info.code).toBe('246810');
     expect(info.qrDataUrl.startsWith('data:image/svg+xml;base64,')).toBe(true);
     const svg = Buffer.from(info.qrDataUrl.split(',')[1], 'base64').toString('utf8');
     expect(svg).toContain('<svg');

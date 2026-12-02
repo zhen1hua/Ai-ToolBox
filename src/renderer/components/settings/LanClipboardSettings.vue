@@ -75,12 +75,8 @@
                                 其它网卡：{{ webInfo.info.urls.slice(1).join('  ') }}
                             </span>
                         </div>
-                        <div class="lan-clipboard__field">
-                            <span class="ui-help">扫不了码就手输这 6 位</span>
-                            <div class="lan-clipboard__pair-code">{{ webInfo.info.code }}</div>
-                        </div>
                         <div class="lan-clipboard__row">
-                            <span class="ui-help">已配对手机 {{ webInfo.info.clients }} 台 · 码每 10 分钟换一次</span>
+                            <span class="ui-help">已连接手机 {{ webInfo.info.clients }} 台 · 码每 10 分钟换一次</span>
                             <NButton size="small" @click="refreshWebInfo">换一张</NButton>
                         </div>
                     </div>
