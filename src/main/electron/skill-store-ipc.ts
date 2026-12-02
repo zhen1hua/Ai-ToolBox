@@ -93,18 +93,50 @@ function resolveScannerScript(): string {
   return candidates[candidates.length - 1] ?? '';
 }
 
-/** 选 Python 运行时：环境变量 > 随包 > 系统 python */
-function resolvePython(): string {
-  if (process.env.PYTHON) return process.env.PYTHON;
+/** 列出候选 Python 运行时（按优先级）：环境变量 > 随包 embeddable > 系统 python / py 启动器。 */
+function pythonCandidates(): string[] {
+  const out: string[] = [];
+  if (process.env.PYTHON) out.push(process.env.PYTHON);
   if (app.isPackaged) {
-    const bundled = path.join(process.resourcesPath ?? '', 'python-runtime', 'python.exe');
+    out.push(path.join(process.resourcesPath ?? '', 'python-runtime', 'python.exe'));
+  }
+  if (process.platform === 'win32') {
+    // 'py' 是官方安装器的启动器，很多机器只装了它而 python 不在 PATH 上
+    out.push('python', 'py');
+  } else {
+    out.push('python3', 'python');
+  }
+  return [...new Set(out)];
+}
+
+/** 探测并缓存可用的 Python 运行时（null 表示当前没有，60 秒后允许重试）。 */
+let pythonCache: { value: string | null; probedAt: number } | null = null;
+
+async function pickPython(): Promise<string> {
+  if (pythonCache && pythonCache.value) return pythonCache.value;
+  if (pythonCache && Date.now() - pythonCache.probedAt < 60_000) {
+    throw new Error('找不到可用的 Python 3 运行时（已尝试所有候选，稍后自动重试）');
+  }
+  const tried: string[] = [];
+  for (const candidate of pythonCandidates()) {
+    tried.push(candidate);
     try {
-      if (fs.existsSync(bundled)) return bundled;
+      const r = await execFileAsync(candidate, ['--version'], {
+        timeout: 10_000,
+        windowsHide: true
+      });
+      const text = (r.stdout || r.stderr || '').trim();
+      // 必须 Python 3.x：过滤微软商店的 python.exe 假别名（无版本输出）
+      if (/^Python 3\./.test(text)) {
+        pythonCache = { value: candidate, probedAt: Date.now() };
+        return candidate;
+      }
     } catch {
-      /* 继续 */
+      /* 试下一个候选 */
     }
   }
-  return process.platform === 'win32' ? 'python' : 'python3';
+  pythonCache = { value: null, probedAt: Date.now() };
+  throw new Error(`找不到可用的 Python 3 运行时（已尝试：${tried.join(', ')}）`);
 }
 
 /** 扫描结果输出目录 */
@@ -160,7 +192,8 @@ async function runScanner(
     );
   }
   try {
-    const result = await execFileAsync(resolvePython(), [script, ...args], {
+    const pythonBin = await pickPython();
+    const result = await execFileAsync(pythonBin, [script, ...args], {
       timeout,
       maxBuffer: 64 * 1024 * 1024,
       windowsHide: true,
@@ -361,7 +394,8 @@ export function registerSkillStoreIpcHandlers(): void {
         throw new Error('缺少项目路径');
       }
       const script = resolveScannerScript();
-      const result = await execFileAsync(resolvePython(), [script, 'intro', projectPath], {
+      const pythonBin = await pickPython();
+      const result = await execFileAsync(pythonBin, [script, 'intro', projectPath], {
         timeout: 90_000,
         maxBuffer: 4 * 1024 * 1024,
         windowsHide: true,
@@ -381,8 +415,9 @@ export function registerSkillStoreIpcHandlers(): void {
       throw new Error('缺少项目路径');
     }
     const script = resolveScannerScript();
+    const pythonBin = await pickPython();
     const result = await execFileAsync(
-      resolvePython(),
+      pythonBin,
       [script, 'intro', projectPath, '--context-only'],
       {
         timeout: 30_000,
@@ -405,7 +440,8 @@ export function registerSkillStoreIpcHandlers(): void {
     const scriptExists = Boolean(script) && fs.existsSync(script);
     let pythonVersion = '';
     try {
-      const r = await execFileAsync(resolvePython(), ['--version'], {
+      const pythonBin = await pickPython();
+      const r = await execFileAsync(pythonBin, ['--version'], {
         timeout: 10_000,
         windowsHide: true,
       });

@@ -10,7 +10,8 @@
         "owner": "yarin-zhang",
         "repo": "xiaoma-guohe",
         "releaseType": "draft"
-    },    "files": [
+    },
+    "files": [
         {
             "from": "build/main",
             "to": "./main",
@@ -61,17 +62,30 @@
         {
             "from": "resources/agent-scanner",
             "to": "agent-scanner",
-            "filter": ["**/*"]
+            "filter": [
+                "**/*"
+            ]
         },
         {
             "from": "resources/legacy",
             "to": "legacy",
-            "filter": ["**/*"]
+            "filter": [
+                "**/*"
+            ]
         },
         {
             "from": "resources/everything",
             "to": "everything",
-            "filter": ["**/*"]
+            "filter": [
+                "**/*"
+            ]
+        },
+        {
+            "from": "resources/python-runtime",
+            "to": "python-runtime",
+            "filter": [
+                "**/*"
+            ]
         }
     ],
     "nsis": {
