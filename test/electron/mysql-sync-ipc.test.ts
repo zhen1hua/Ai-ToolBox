@@ -65,6 +65,7 @@ describe('MySQL 同步 IPC', () => {
     })
     client = {
       testConnection: vi.fn(async () => ({ success: true, serverVersion: '8.0.36' })),
+      listDatabases: vi.fn(async () => ({ success: true, databases: ['aigist'] })),
       ensureSchema: vi.fn(async () => ({ success: true, tables: ['aigist_sync_meta'] }))
     }
     repository = {
@@ -84,11 +85,12 @@ describe('MySQL 同步 IPC', () => {
     return handler({}, ...args)
   }
 
-  it('注册了 7 个 handler', () => {
+  it('注册了 8 个 handler', () => {
     expect([...hoisted.handlers.keys()].sort()).toEqual([
       'mysql-sync:clear-config',
       'mysql-sync:ensure-schema',
       'mysql-sync:get-config',
+      'mysql-sync:list-databases',
       'mysql-sync:pull',
       'mysql-sync:push',
       'mysql-sync:save-config',

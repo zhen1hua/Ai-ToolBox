@@ -25,6 +25,20 @@
                     </NFormItem>
                     <NFormItem label="数据库名" path="database">
                         <NInput v-model:value="form.database" placeholder="ai_gist" class="mysql-sync__mono" />
+                        <template #feedback>
+                            <div class="mysql-sync__dbhint">
+                                <NButton text size="tiny" :loading="busy === 'list'" :disabled="isBusy"
+                                    @click="handleListDatabases">
+                                    不确定库名？读取该账号可访问的库
+                                </NButton>
+                                <div v-if="discoveredDatabases.length" class="mysql-sync__dblist">
+                                    <button v-for="db in discoveredDatabases" :key="db" type="button"
+                                        class="ui-tag ui-mono mysql-sync__dbpick" @click="pickDatabase(db)">
+                                        {{ db }}
+                                    </button>
+                                </div>
+                            </div>
+                        </template>
                     </NFormItem>
                     <NFormItem label="工作区标识" path="workspaceId">
                         <NInput v-model:value="form.workspaceId" placeholder="default" class="mysql-sync__mono" />
@@ -38,19 +52,28 @@
                     <div class="mysql-sync__switch-row">
                         <span class="mysql-sync__switch-text">
                             <span class="mysql-sync__switch-title">启用 TLS</span>
-                            <span class="ui-help">公网直连建议开启；局域网自建库可以关掉</span>
+                            <span class="ui-help">公网直连建议开启；服务端不支持 TLS 时关掉</span>
                         </span>
                         <NSwitch v-model:value="form.ssl" aria-label="启用 TLS" />
                     </div>
                     <div class="mysql-sync__switch-row">
                         <span class="mysql-sync__switch-text">
                             <span class="mysql-sync__switch-title">允许自签名证书</span>
-                            <span class="ui-help">仅自建库使用，公网数据库不要开启</span>
+                            <span class="ui-help">免费空间和自建库常用自签名证书，不勾选会握手失败</span>
                         </span>
                         <NSwitch v-model:value="form.allowSelfSigned" :disabled="!form.ssl"
                             aria-label="允许自签名证书" />
                     </div>
                 </div>
+
+                <!-- 测试结果留在页面里，避免只弹 toast 一闪而过 -->
+                <UiAlert v-if="feedback" :tone="feedback.tone" class="mysql-sync__feedback">
+                    <span>{{ feedback.text }}</span>
+                    <NButton v-if="feedback.action === 'accept-self-signed'" size="tiny"
+                        class="mysql-sync__feedback-action" @click="acceptSelfSigned">
+                        接受自签名证书并重试
+                    </NButton>
+                </UiAlert>
 
                 <template #footer>
                     <span class="ui-help mysql-sync__footer-hint">
@@ -109,7 +132,7 @@ import { DEFAULT_MYSQL_SYNC_CONFIG, type MysqlSyncConfigInput } from '@shared/ty
 const message = useMessage();
 
 /** 各动作互斥：同一时间只允许一个在跑，避免重复点出多条连接 */
-const busy = ref<'' | 'test' | 'save' | 'ensure' | 'toggle' | 'clear'>('');
+const busy = ref<'' | 'test' | 'save' | 'ensure' | 'toggle' | 'clear' | 'list'>('');
 const isBusy = computed(() => busy.value !== '');
 
 const unsupported = ref(!window.electronAPI?.mysqlSync);
@@ -132,6 +155,15 @@ const saved = ref(false);
 const hasPassword = ref(false);
 const enabled = ref(DEFAULT_MYSQL_SYNC_CONFIG.enabled);
 const schemaTables = ref<string[]>([]);
+/** 该账号能访问的库：库名填错时直接点选，省得靠猜 */
+const discoveredDatabases = ref<string[]>([]);
+
+/** 上一次操作的结果：留在页面上，比一闪而过的提示更容易看清原因 */
+const feedback = ref<{
+    tone: 'success' | 'warning' | 'error'
+    text: string
+    action?: 'accept-self-signed'
+} | null>(null);
 
 const rules: FormRules = {
     host: { required: true, message: '请填写主机地址', trigger: ['blur', 'input'] },
@@ -143,8 +175,8 @@ const rules: FormRules = {
 const passwordPlaceholder = computed(() => (hasPassword.value ? '已保存，留空则不修改' : '数据库密码'));
 
 const ERROR_HINTS: Record<string, string> = {
-    tls: 'TLS 握手失败：确认服务端证书有效；自建库可以勾选「允许自签名证书」',
-    auth: '用户名或密码不正确',
+    tls: 'TLS 握手失败：证书不被信任时勾选「允许自签名证书」；服务端不支持 TLS 时关掉「启用 TLS」',
+    auth: '用户名或密码不正确，或该账号不允许从当前网络（IP）登录',
     network: '连不上数据库：确认主机地址、端口和防火墙设置',
     database: '数据库不存在：请先在服务端建好库',
     permission: '账号权限不足：需要该库的建表与读写权限',
@@ -182,6 +214,48 @@ async function validate(): Promise<boolean> {
     } catch {
         return false;
     }
+}
+
+/** 列库 / 测认证只需要主机和账号，不要求库名填对 */
+function hasConnectionBasics(): boolean {
+    if (!form.host.trim()) {
+        message.warning('请先填写主机地址');
+        return false;
+    }
+    if (!form.user.trim()) {
+        message.warning('请先填写用户名');
+        return false;
+    }
+    return true;
+}
+
+/** 读取该账号可访问的库；库名填错时能直接点选 */
+async function handleListDatabases(): Promise<void> {
+    if (!hasConnectionBasics()) return;
+    busy.value = 'list';
+    try {
+        const result = await window.electronAPI.mysqlSync.listDatabases(buildPayload());
+        if (!result.success) {
+            feedback.value = { tone: 'error', text: describeError(result.error, result.errorCode) };
+            return;
+        }
+        discoveredDatabases.value = result.databases ?? [];
+        feedback.value = discoveredDatabases.value.length
+            ? {
+                tone: 'success',
+                text: `该账号可访问 ${discoveredDatabases.value.length} 个库：点一下库名即可填入。`,
+            }
+            : { tone: 'warning', text: '账号能登录，但看不到任何可用数据库，请到服务商面板确认库是否已创建。' };
+    } catch (error) {
+        feedback.value = { tone: 'error', text: error instanceof Error ? error.message : '读取数据库列表失败' };
+    } finally {
+        busy.value = '';
+    }
+}
+
+function pickDatabase(database: string): void {
+    form.database = database;
+    message.success(`已填入数据库名：${database}`);
 }
 
 function applyConfig(config: {
@@ -232,6 +306,7 @@ async function handleSave(): Promise<void> {
             return;
         }
         applyConfig(result.config);
+        feedback.value = null;
         message.success('配置已保存');
     } catch (error) {
         message.error(error instanceof Error ? error.message : '保存失败');
@@ -245,16 +320,53 @@ async function handleTest(): Promise<void> {
     busy.value = 'test';
     try {
         const result = await window.electronAPI.mysqlSync.testConnection(buildPayload());
+        if (result.databases?.length) discoveredDatabases.value = result.databases;
         if (result.success) {
-            message.success(result.serverVersion ? `连接成功，服务端版本 ${result.serverVersion}` : '连接成功');
+            feedback.value = {
+                tone: 'success',
+                text: result.serverVersion
+                    ? `连接成功，服务端版本 ${result.serverVersion}。下一步点「初始化数据表」。`
+                    : '连接成功。下一步点「初始化数据表」。',
+            };
             return;
         }
-        message.error(describeError(result.error, result.errorCode));
+        // 认证通过、库名对不上：这是最常见的坑，MySQL 也常把它报成 1045，容易误当成密码错
+        if (result.databaseMissing) {
+            feedback.value = {
+                tone: 'warning',
+                text: `账号和密码是对的，但库里没有「${form.database.trim()}」这个数据库。${discoveredDatabases.value.length ? '点上方蓝色的库名可直接填入。' : ''}原始错误：${result.error || ''}`,
+            };
+            return;
+        }
+        // 自签名证书是免费空间和自建库最常见的坑，直接给一键处理，不让用户对着英文报错猜
+        if (result.certificateUntrusted && !form.allowSelfSigned) {
+            feedback.value = {
+                tone: 'warning',
+                text: `服务端证书不被系统信任（多为自签名证书），连接在 TLS 阶段就被拦截，密码还没发出去。若这是你自己的库，可以接受自签名证书后重试。原始错误：${result.error || '证书校验失败'}`,
+                action: 'accept-self-signed',
+            };
+            return;
+        }
+        feedback.value = { tone: 'error', text: describeError(result.error, result.errorCode) };
+        // 密码根本没发出去：多是密码框留空、本机又没存过密码，比「密码错」更好定位
+        if (result.errorCode === 'auth' && /using password:\s*NO/i.test(result.error || '')) {
+            feedback.value = {
+                tone: 'error',
+                text: '服务端没有收到密码（using password: NO）。请填写密码后重试；如果之前保存过密码，说明本机保存的密码解不开，需要重新填写一次。',
+            };
+        }
     } catch (error) {
-        message.error(error instanceof Error ? error.message : '测试连接失败');
+        feedback.value = { tone: 'error', text: error instanceof Error ? error.message : '测试连接失败' };
     } finally {
         busy.value = '';
     }
+}
+
+/** 接受自签名证书后立刻重测，省掉「勾选 → 再点测试」两步 */
+async function acceptSelfSigned(): Promise<void> {
+    form.allowSelfSigned = true;
+    feedback.value = null;
+    await handleTest();
 }
 
 async function handleEnsureSchema(): Promise<void> {
@@ -263,13 +375,22 @@ async function handleEnsureSchema(): Promise<void> {
     try {
         const result = await window.electronAPI.mysqlSync.ensureSchema(buildPayload());
         if (!result.success) {
-            message.error(describeError(result.error, result.errorCode));
+            const hint = result.certificateUntrusted && !form.allowSelfSigned
+                ? '服务端证书不被系统信任，先在上方勾选「允许自签名证书」。'
+                : '';
+            feedback.value = {
+                tone: 'error',
+                text: `${hint}${describeError(result.error, result.errorCode)}`,
+            };
             return;
         }
         schemaTables.value = result.tables ?? [];
-        message.success(`表已就绪（${schemaTables.value.length} 张）`);
+        feedback.value = {
+            tone: 'success',
+            text: `表已就绪（${schemaTables.value.length} 张）：${schemaTables.value.join('、')}`,
+        };
     } catch (error) {
-        message.error(error instanceof Error ? error.message : '初始化失败');
+        feedback.value = { tone: 'error', text: error instanceof Error ? error.message : '初始化失败' };
     } finally {
         busy.value = '';
     }
@@ -317,6 +438,8 @@ async function handleClear(): Promise<void> {
         hasPassword.value = false;
         saved.value = false;
         schemaTables.value = [];
+        discoveredDatabases.value = [];
+        feedback.value = null;
         message.success('已清空本机保存的连接信息');
     } catch (error) {
         message.error(error instanceof Error ? error.message : '清空失败');
@@ -383,5 +506,39 @@ onMounted(loadConfig);
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+}
+
+.mysql-sync__feedback {
+    margin-top: 12px;
+}
+
+.mysql-sync__feedback-action {
+    margin-left: 8px;
+    vertical-align: middle;
+}
+
+.mysql-sync__dbhint {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.mysql-sync__dblist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.mysql-sync__dbpick {
+    cursor: pointer;
+    border: 1px solid var(--border-default);
+    background: transparent;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.mysql-sync__dbpick:hover {
+    border-color: var(--border-strong, var(--border-default));
+    color: var(--content-primary);
 }
 </style>

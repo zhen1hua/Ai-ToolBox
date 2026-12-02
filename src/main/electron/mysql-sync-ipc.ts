@@ -8,6 +8,7 @@
 import { ipcMain } from 'electron';
 import type {
   MysqlEnsureSchemaResult,
+  MysqlListDatabasesResult,
   MysqlSyncConfigInput,
   MysqlSyncConfigSnapshot,
   MysqlSyncPullResult,
@@ -64,7 +65,8 @@ function normalizeInput(raw: unknown): MysqlSyncConfigInput | null {
  */
 async function resolveSettings(
   store: MysqlSyncConfigStore,
-  raw: unknown
+  raw: unknown,
+  options: { requireDatabase?: boolean } = {}
 ): Promise<{ ok: true; value: ResolvedSettings } | { ok: false; result: MysqlSyncResult }> {
   const input = normalizeInput(raw);
   if (!input) return { ok: false, result: configError('配置参数无效') };
@@ -83,8 +85,12 @@ async function resolveSettings(
     allowSelfSigned: input.allowSelfSigned,
   };
 
-  if (!settings.host || !settings.user || !settings.database) {
-    return { ok: false, result: configError('请填写主机、用户名和数据库名') };
+  const needDatabase = options.requireDatabase !== false;
+  if (!settings.host || !settings.user || (needDatabase && !settings.database)) {
+    return {
+      ok: false,
+      result: configError(needDatabase ? '请填写主机、用户名和数据库名' : '请填写主机和用户名'),
+    };
   }
 
   return {
@@ -165,9 +171,19 @@ export function registerMysqlSyncIpcHandlers(options: RegisterMysqlSyncIpcOption
   ipcMain.handle(
     'mysql-sync:test-connection',
     async (_event, raw: unknown): Promise<MysqlTestConnectionResult> => {
-      const resolved = await resolveSettings(store, raw);
+      // 库名可以为空：先验认证，再把该账号能看到的库带回去让用户挑
+      const resolved = await resolveSettings(store, raw, { requireDatabase: false });
       if (!resolved.ok) return resolved.result;
       return await client.testConnection(resolved.value.settings);
+    }
+  );
+
+  ipcMain.handle(
+    'mysql-sync:list-databases',
+    async (_event, raw: unknown): Promise<MysqlListDatabasesResult> => {
+      const resolved = await resolveSettings(store, raw, { requireDatabase: false });
+      if (!resolved.ok) return resolved.result;
+      return await client.listDatabases(resolved.value.settings);
     }
   );
 

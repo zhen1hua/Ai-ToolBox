@@ -8,8 +8,13 @@
  */
 
 import mysql from 'mysql2/promise';
-import type { MysqlTestConnectionResult, MysqlEnsureSchemaResult, MysqlSyncErrorCode } from '../../shared/types/mysql-sync';
-import { classifyMysqlError, normalizeTablePrefix } from './mysql-errors';
+import type {
+  MysqlTestConnectionResult,
+  MysqlEnsureSchemaResult,
+  MysqlListDatabasesResult,
+  MysqlSyncErrorCode,
+} from '../../shared/types/mysql-sync';
+import { classifyMysqlError, isUntrustedCertificateError, normalizeTablePrefix } from './mysql-errors';
 
 /** 建立连接所需的完整参数（含明文密码） */
 export interface MysqlConnectionSettings {
@@ -31,28 +36,59 @@ export interface MysqlSchemaStatement {
 
 const CONNECT_TIMEOUT_MS = 10_000;
 
-/** 把配置转成 mysql2 的连接参数 */
+/** 服务端自带的系统库，列库时过滤掉 */
+const SYSTEM_DATABASES = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
+
+/** 把配置转成 mysql2 的连接参数；includeDatabase=false 时先不指定库，单独验认证 */
 export function buildConnectionOptions(
-  settings: MysqlConnectionSettings
+  settings: MysqlConnectionSettings,
+  options: { includeDatabase?: boolean } = {}
 ): mysql.ConnectionOptions {
-  const options: mysql.ConnectionOptions = {
+  const connectionOptions: mysql.ConnectionOptions = {
     host: settings.host,
     port: settings.port,
     user: settings.user,
     password: settings.password,
-    database: settings.database,
     connectTimeout: CONNECT_TIMEOUT_MS,
     // 关掉多语句，避免拼接的 SQL 被当成多条执行
     multipleStatements: false,
   };
 
+  if (options.includeDatabase !== false && settings.database) {
+    connectionOptions.database = settings.database;
+  }
+
   if (settings.ssl) {
-    options.ssl = settings.allowSelfSigned
+    connectionOptions.ssl = settings.allowSelfSigned
       ? { rejectUnauthorized: false }
       : { rejectUnauthorized: true };
   }
 
-  return options;
+  return connectionOptions;
+}
+
+/** 用反引号包裹标识符，库名里的反引号自己转义 */
+function quoteIdentifier(name: string): string {
+  return `\`${name.replace(/`/g, '``')}\``;
+}
+
+/**
+ * 读该账号能看到的库。
+ *
+ * 有些托管服务把 SHOW DATABASES 关掉了，这时返回 undefined，
+ * 调用方跳过「库是否存在」的判断，而不是把整次连接判成失败。
+ */
+async function readVisibleDatabases(connection: mysql.Connection): Promise<string[] | undefined> {
+  try {
+    const [rows] = await connection.query('SHOW DATABASES');
+    const names = (rows as Record<string, unknown>[])
+      .map(row => Object.values(row)[0])
+      .filter((name): name is string => typeof name === 'string')
+      .filter(name => !SYSTEM_DATABASES.has(name.toLowerCase()));
+    return names.sort((left, right) => left.localeCompare(right));
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -127,14 +163,24 @@ function defaultCreateConnection(options: mysql.ConnectionOptions): Promise<mysq
 
 function describeError(error: unknown): MysqlTestConnectionResult {
   const { errorCode, message } = classifyMysqlError(error);
-  return { success: false, error: message, errorCode };
+  return {
+    success: false,
+    error: message,
+    errorCode,
+    certificateUntrusted: isUntrustedCertificateError(error) || undefined,
+  };
 }
 
 /** 建表失败的归类：权限不足单独提示，其它沿用连接错误的分类 */
 function describeSchemaError(error: unknown): MysqlEnsureSchemaResult {
   const { errorCode, message } = classifyMysqlError(error);
   const code: MysqlSyncErrorCode = errorCode === 'unknown' ? 'schema' : errorCode;
-  return { success: false, error: message, errorCode: code };
+  return {
+    success: false,
+    error: message,
+    errorCode: code,
+    certificateUntrusted: isUntrustedCertificateError(error) || undefined,
+  };
 }
 
 export class MysqlSyncClient {
@@ -145,22 +191,83 @@ export class MysqlSyncClient {
   }
 
   /**
-   * 测试连接：连上后读一次版本号。
-   * 失败按 TLS / 认证 / 网络 / 库不存在分类，界面据此给不同提示。
+   * 测试连接。分四步走，为的是把「连不上」拆成能看懂的原因：
+   * 1. 不带库名连一次 —— 只验主机 / 端口 / 账号 / 密码 / 证书；
+   * 2. 读一次版本号，确认连的是哪个实例；
+   * 3. 读出该账号能看到的库，若配置里的库名不在其中，明确报「库名不对」，
+   *    而不是笼统说密码错（MySQL 对「库不存在」也常返回 1045，极易误导）；
+   * 4. 最后 USE 一次，确认对这个库有权限。
    */
   async testConnection(settings: MysqlConnectionSettings): Promise<MysqlTestConnectionResult> {
     let connection: mysql.Connection | null = null;
     try {
-      connection = await this.createConnection(buildConnectionOptions(settings));
+      connection = await this.createConnection(
+        buildConnectionOptions(settings, { includeDatabase: false })
+      );
       const [rows] = await connection.query('SELECT VERSION() AS version');
       const list = rows as { version?: unknown }[];
       const version = list[0]?.version;
-      return {
-        success: true,
-        serverVersion: typeof version === 'string' ? version : undefined,
-      };
+      const serverVersion = typeof version === 'string' ? version : undefined;
+
+      const databases = await readVisibleDatabases(connection);
+      const database = settings.database?.trim();
+
+      if (!database) {
+        return { success: true, serverVersion, databases };
+      }
+
+      if (databases && !databases.includes(database)) {
+        return {
+          success: false,
+          serverVersion,
+          databases,
+          databaseMissing: true,
+          errorCode: 'database',
+          error: `账号可以登录，但里面没有名为「${database}」的库`,
+        };
+      }
+
+      try {
+        await connection.query(`USE ${quoteIdentifier(database)}`);
+      } catch (error) {
+        const { message } = classifyMysqlError(error);
+        return {
+          success: false,
+          serverVersion,
+          databases,
+          errorCode: 'permission',
+          error: `账号能登录，但没有「${database}」这个库的权限：${message}`,
+        };
+      }
+
+      return { success: true, serverVersion, databases };
     } catch (error) {
       return describeError(error);
+    } finally {
+      await connection?.end().catch(() => undefined);
+    }
+  }
+
+  /** 只列该账号可访问的库，用于「库名填错了」时给候选 */
+  async listDatabases(settings: MysqlConnectionSettings): Promise<MysqlListDatabasesResult> {
+    let connection: mysql.Connection | null = null;
+    try {
+      connection = await this.createConnection(
+        buildConnectionOptions(settings, { includeDatabase: false })
+      );
+      const databases = await readVisibleDatabases(connection);
+      if (!databases) {
+        return { success: false, errorCode: 'permission', error: '该账号不允许查看数据库列表（SHOW DATABASES 被拒绝）' };
+      }
+      return { success: true, databases };
+    } catch (error) {
+      const { errorCode, message } = classifyMysqlError(error);
+      return {
+        success: false,
+        error: message,
+        errorCode,
+        certificateUntrusted: isUntrustedCertificateError(error) || undefined,
+      };
     } finally {
       await connection?.end().catch(() => undefined);
     }

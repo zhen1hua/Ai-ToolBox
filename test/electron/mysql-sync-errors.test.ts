@@ -4,7 +4,7 @@
  * MySQL 连接错误分类（阶段 A）：界面据此区分「密码错 / 网络不通 / 证书不认」。
  */
 import { describe, expect, it } from 'vitest'
-import { classifyMysqlError, normalizeTablePrefix } from '../../src/main/mysql/mysql-errors'
+import { classifyMysqlError, isUntrustedCertificateError, normalizeTablePrefix } from '../../src/main/mysql/mysql-errors'
 
 describe('classifyMysqlError', () => {
   it('服务端拒绝登录归类为 auth', () => {
@@ -49,6 +49,29 @@ describe('classifyMysqlError', () => {
 
   it('非 Error 值也能处理', () => {
     expect(classifyMysqlError('boom').message).toBe('boom')
+  })
+})
+
+describe('isUntrustedCertificateError', () => {
+  it('自签名证书链能被认出来（SQLPub 这类免费空间的实际情况）', () => {
+    expect(isUntrustedCertificateError({
+      code: 'HANDSHAKE_SSL_ERROR',
+      message: 'self-signed certificate in certificate chain'
+    })).toBe(true)
+  })
+
+  it('其它证书问题（过期、找不到签发者）也算', () => {
+    expect(isUntrustedCertificateError({ code: 'CERT_HAS_EXPIRED', message: 'certificate has expired' })).toBe(true)
+    expect(isUntrustedCertificateError({ code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', message: 'unable to get local issuer certificate' })).toBe(true)
+  })
+
+  it('服务端根本不支持 TLS 不算证书问题，否则会误导用户去勾自签名', () => {
+    expect(isUntrustedCertificateError(new Error('Server does not support secure connection'))).toBe(false)
+  })
+
+  it('普通认证失败、网络错误不算证书问题', () => {
+    expect(isUntrustedCertificateError({ errno: 1045, message: "Access denied for user 'x'@'y'" })).toBe(false)
+    expect(isUntrustedCertificateError({ code: 'ECONNREFUSED', message: 'connect ECONNREFUSED' })).toBe(false)
   })
 })
 

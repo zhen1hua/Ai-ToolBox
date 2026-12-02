@@ -181,13 +181,13 @@ export class MysqlSyncRepository {
       inTransaction = true;
 
       await connection.query(
-        `INSERT INTO \`${tables.meta}\` (workspace_id, cursor) VALUES (?, 0)
-           ON DUPLICATE KEY UPDATE cursor = cursor`,
+        `INSERT INTO \`${tables.meta}\` (workspace_id, \`cursor\`) VALUES (?, 0)
+           ON DUPLICATE KEY UPDATE \`cursor\` = \`cursor\``,
         [workspaceId]
       );
 
       const [cursorRows] = await connection.query(
-        `SELECT cursor FROM \`${tables.meta}\` WHERE workspace_id = ? FOR UPDATE`,
+        `SELECT \`cursor\` FROM \`${tables.meta}\` WHERE workspace_id = ? FOR UPDATE`,
         [workspaceId]
       );
       const current = Number((cursorRows as { cursor?: unknown }[])[0]?.cursor);
@@ -218,7 +218,7 @@ export class MysqlSyncRepository {
       }
 
       await connection.query(
-        `UPDATE \`${tables.meta}\` SET cursor = ? WHERE workspace_id = ?`,
+        `UPDATE \`${tables.meta}\` SET \`cursor\` = ? WHERE workspace_id = ?`,
         [cursor, workspaceId]
       );
 

@@ -46,6 +46,12 @@ describe('MySQL 同步设置页', () => {
     }
   })
 
+  it('库名填错时能列出可访问的库并点选填入', () => {
+    expect(component).toContain('window.electronAPI.mysqlSync.listDatabases(');
+    expect(component).toContain('form.database = database');
+    expect(component).toContain('databaseMissing');
+  })
+
   it('五种语言都有分组名与说明', () => {
     for (const locale of LOCALES) {
       const messages = JSON.parse(read(`src/renderer/i18n/locales/${locale}.json`));

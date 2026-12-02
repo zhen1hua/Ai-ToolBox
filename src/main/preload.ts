@@ -246,6 +246,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getConfig: () => ipcRenderer.invoke('mysql-sync:get-config'),
     saveConfig: (config: any) => ipcRenderer.invoke('mysql-sync:save-config', config),
     testConnection: (config: any) => ipcRenderer.invoke('mysql-sync:test-connection', config),
+    listDatabases: (config: any) => ipcRenderer.invoke('mysql-sync:list-databases', config),
     ensureSchema: (config: any) => ipcRenderer.invoke('mysql-sync:ensure-schema', config),
     pull: (request: any) => ipcRenderer.invoke('mysql-sync:pull', request),
     push: (request: any) => ipcRenderer.invoke('mysql-sync:push', request),

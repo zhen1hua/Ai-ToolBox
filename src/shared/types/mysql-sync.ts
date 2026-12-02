@@ -55,11 +55,22 @@ export interface MysqlSyncResult {
   success: boolean
   error?: string
   errorCode?: MysqlSyncErrorCode
+  /** 证书不被信任（自签名 / 私有 CA）：界面可以据此提示「接受自签名证书」 */
+  certificateUntrusted?: boolean
 }
 
 export interface MysqlTestConnectionResult extends MysqlSyncResult {
   /** 连上时返回服务端版本，方便确认连的是哪个实例 */
   serverVersion?: string
+  /** 该账号可访问的数据库列表（认证通过后顺手读出来，方便纠正库名） */
+  databases?: string[]
+  /** 认证已通过、只是配置里的库名不对 */
+  databaseMissing?: boolean
+}
+
+/** 只列库、不校验库名的探测结果 */
+export interface MysqlListDatabasesResult extends MysqlSyncResult {
+  databases?: string[]
 }
 
 export interface MysqlEnsureSchemaResult extends MysqlSyncResult {

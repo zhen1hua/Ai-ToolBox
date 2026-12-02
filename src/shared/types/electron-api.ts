@@ -67,6 +67,7 @@ import type { ShortcutErrorCode } from '../shortcut-errors';
 import type { ProxyTestOverall, ProxyTestSiteResult } from './network-proxy';
 import type {
   MysqlEnsureSchemaResult,
+  MysqlListDatabasesResult,
   MysqlSyncConfigInput,
   MysqlSyncConfigSnapshot,
   MysqlSyncPullRequest,
@@ -270,6 +271,8 @@ export default interface ElectronApi {
       error?: string
     }>
     testConnection: (config: MysqlSyncConfigInput) => Promise<MysqlTestConnectionResult>
+    /** 只列该账号可访问的库，用于纠正库名 */
+    listDatabases: (config: MysqlSyncConfigInput) => Promise<MysqlListDatabasesResult>
     ensureSchema: (config: MysqlSyncConfigInput) => Promise<MysqlEnsureSchemaResult>
     /** 增量拉取；workspace 由主进程按已保存配置决定 */
     pull: (request: MysqlSyncPullRequest) => Promise<MysqlSyncPullResult>

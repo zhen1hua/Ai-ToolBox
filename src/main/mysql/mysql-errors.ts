@@ -122,6 +122,35 @@ export function classifyMysqlError(error: unknown): ClassifiedMysqlError {
   return { errorCode: 'unknown', message };
 }
 
+/**
+ * 证书不被信任（自签名 / 私有 CA / 过期）。
+ *
+ * 免费或自建 MySQL 常用自签名证书，默认校验会直接掐断握手、密码根本发不出去。
+ * 界面据此提示「接受自签名证书」，而不是让用户对着 "self-signed certificate" 猜。
+ */
+const CERTIFICATE_ERROR_CODES = new Set([
+  'HANDSHAKE_SSL_ERROR',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
+const CERTIFICATE_MESSAGE_PATTERN = /self[- ]signed|certificate|unable to verify|issuer cert/i;
+
+export function isUntrustedCertificateError(error: unknown): boolean {
+  const like = toErrorLike(error);
+  const code = readString(like.code);
+  const message = readString(like.sqlMessage) || readString(like.message) || '';
+  if (code && CERTIFICATE_ERROR_CODES.has(code) && CERTIFICATE_MESSAGE_PATTERN.test(message)) {
+    return true;
+  }
+  return CERTIFICATE_MESSAGE_PATTERN.test(message)
+    && !/does not support (secure|ssl)/i.test(message);
+}
+
 /** 把表名前缀规范化：只留字母数字下划线，避免拼接出非法标识符 */
 export function normalizeTablePrefix(prefix: string | undefined | null): string {
   const cleaned = (prefix || '').replace(/[^A-Za-z0-9_]/g, '');

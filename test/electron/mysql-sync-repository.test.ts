@@ -148,7 +148,7 @@ describe('MysqlSyncRepository.pullRecords', () => {
 describe('MysqlSyncRepository.pushRecords', () => {
   function transactionHandler(cursorRows: unknown[] = [{ cursor: 7 }]): QueryHandler {
     return (sql) => {
-      if (sql.includes('SELECT cursor')) return [cursorRows]
+      if (sql.includes('SELECT `cursor`')) return [cursorRows]
       return [{}]
     }
   }
@@ -198,6 +198,19 @@ describe('MysqlSyncRepository.pushRecords', () => {
     const sqls = created[0].calls.map(call => call.sql)
     expect(sqls[0]).toContain('INSERT INTO `aigist_sync_meta`')
     expect(sqls[1]).toContain('FOR UPDATE')
+  })
+
+  it('cursor 是 MySQL 8 保留字，所有语句里都必须加反引号', async () => {
+    const { repository, created } = createRepository(() => [[{ cursor: 0 }]])
+    await repository.pushRecords(settings, 'aigist_', 'w', {
+      deviceId: 'd',
+      upserts: [{ collection: 'settings', recordKey: 'key:theme', payload: '{}', contentHash: 'h', deleted: false }],
+      deletes: []
+    })
+
+    const sqls = created[0].calls.map(call => call.sql)
+    const touchingCursor = sqls.filter(sql => /\bcursor\b/i.test(sql.replace(/`cursor`/g, '')))
+    expect(touchingCursor).toEqual([])
   })
 
   it('空批次不连数据库', async () => {

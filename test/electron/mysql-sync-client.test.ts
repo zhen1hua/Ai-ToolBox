@@ -56,6 +56,55 @@ describe('buildConnectionOptions', () => {
     const options = buildConnectionOptions({ ...baseSettings, allowSelfSigned: true })
     expect(options.ssl).toEqual({ rejectUnauthorized: false })
   })
+
+  it('includeDatabase=false 时不指定库，用来单独验证认证', () => {
+    expect(buildConnectionOptions(baseSettings, { includeDatabase: false }).database).toBeUndefined()
+    expect(buildConnectionOptions(baseSettings).database).toBe('aigist')
+  })
+})
+
+describe('MysqlSyncClient.listDatabases', () => {
+  it('过滤系统库并按名称排序', async () => {
+    const connection = createFakeConnection(async sql => {
+      if (/SHOW DATABASES/i.test(sql)) {
+        return [
+          [
+            { Database: 'mysql' },
+            { Database: 'zhen1hua' },
+            { Database: 'information_schema' },
+            { Database: 'ai_gist' },
+            { Database: 'performance_schema' },
+            { Database: 'sys' }
+          ],
+          []
+        ]
+      }
+      return [{}, []]
+    })
+    const client = new MysqlSyncClient({ createConnection: async () => connection as any })
+
+    const result = await client.listDatabases(baseSettings)
+
+    expect(result.success).toBe(true)
+    expect(result.databases).toEqual(['ai_gist', 'zhen1hua'])
+    expect(connection.end).toHaveBeenCalled()
+  })
+
+  it('账号连不上时把错误分类带回去', async () => {
+    const client = new MysqlSyncClient({
+      createConnection: async () => {
+        throw Object.assign(new Error("Access denied for user 'sync'@'1.2.3.4'"), {
+          code: 'ER_ACCESS_DENIED_ERROR',
+          errno: 1045
+        })
+      }
+    })
+
+    const result = await client.listDatabases(baseSettings)
+
+    expect(result.success).toBe(false)
+    expect(result.errorCode).toBe('auth')
+  })
 })
 
 describe('buildSchemaStatements', () => {
@@ -90,15 +139,82 @@ describe('buildSchemaStatements', () => {
 })
 
 describe('MysqlSyncClient.testConnection', () => {
-  it('连上后返回服务端版本，并关闭连接', async () => {
-    const connection = createFakeConnection(async () => [[{ version: '8.0.36' }], []])
+  it('连上后返回服务端版本与可访问库，并关闭连接', async () => {
+    const sqls: string[] = []
+    const connection = createFakeConnection(async sql => {
+      sqls.push(sql)
+      if (/SELECT VERSION/i.test(sql)) return [[{ version: '8.0.36' }], []]
+      if (/SHOW DATABASES/i.test(sql)) {
+        return [[{ Database: 'aigist' }, { Database: 'mysql' }], []]
+      }
+      return [{}, []]
+    })
     const client = new MysqlSyncClient({ createConnection: async () => connection as any })
 
     const result = await client.testConnection(baseSettings)
 
-    expect(result).toEqual({ success: true, serverVersion: '8.0.36' })
-    expect(connection.query).toHaveBeenCalledWith('SELECT VERSION() AS version')
+    expect(result.success).toBe(true)
+    expect(result.serverVersion).toBe('8.0.36')
+    expect(result.databases).toEqual(['aigist'])
+    expect(sqls.some(sql => sql.includes('USE `aigist`'))).toBe(true)
     expect(connection.end).toHaveBeenCalled()
+  })
+
+  it('先不带库名连接：库名填错时不会被误报成密码错', async () => {
+    const created: any[] = []
+    const connection = createFakeConnection(async sql => {
+      if (/SELECT VERSION/i.test(sql)) return [[{ version: '8.0.36' }], []]
+      if (/SHOW DATABASES/i.test(sql)) return [[{ Database: 'zhen1hua' }], []]
+      return [{}, []]
+    })
+    const client = new MysqlSyncClient({
+      createConnection: async options => {
+        created.push(options)
+        return connection as any
+      }
+    })
+
+    const result = await client.testConnection(baseSettings)
+
+    // 第一次连接不带 database，先单独验认证
+    expect(created[0].database).toBeUndefined()
+    expect(result.success).toBe(false)
+    expect(result.databaseMissing).toBe(true)
+    expect(result.errorCode).toBe('database')
+    expect(result.databases).toEqual(['zhen1hua'])
+  })
+
+  it('库存在但没有权限时归为 permission', async () => {
+    const connection = createFakeConnection(async sql => {
+      if (/SELECT VERSION/i.test(sql)) return [[{ version: '8.0.36' }], []]
+      if (/SHOW DATABASES/i.test(sql)) return [[{ Database: 'aigist' }], []]
+      if (/USE /i.test(sql)) {
+        throw Object.assign(new Error('SELECT command denied to user'), { errno: 1142 })
+      }
+      return [{}, []]
+    })
+    const client = new MysqlSyncClient({ createConnection: async () => connection as any })
+
+    const result = await client.testConnection(baseSettings)
+
+    expect(result.success).toBe(false)
+    expect(result.errorCode).toBe('permission')
+  })
+
+  it('服务端不允许 SHOW DATABASES 时跳过库名校验，不判成失败', async () => {
+    const connection = createFakeConnection(async sql => {
+      if (/SELECT VERSION/i.test(sql)) return [[{ version: '8.0.36' }], []]
+      if (/SHOW DATABASES/i.test(sql)) {
+        throw Object.assign(new Error('SHOW command denied'), { errno: 1142 })
+      }
+      return [{}, []]
+    })
+    const client = new MysqlSyncClient({ createConnection: async () => connection as any })
+
+    const result = await client.testConnection(baseSettings)
+
+    expect(result.success).toBe(true)
+    expect(result.databases).toBeUndefined()
   })
 
   it('密码错误时归为 auth，且仍然关闭连接', async () => {
@@ -128,6 +244,37 @@ describe('MysqlSyncClient.testConnection', () => {
 
     expect(result.success).toBe(false)
     expect(result.errorCode).toBe('network')
+  })
+
+  it('自签名证书失败时带上 certificateUntrusted，界面据此给一键接受', async () => {
+    const client = new MysqlSyncClient({
+      createConnection: async () => {
+        throw Object.assign(new Error('self-signed certificate in certificate chain'), {
+          code: 'HANDSHAKE_SSL_ERROR'
+        })
+      }
+    })
+
+    const result = await client.testConnection(baseSettings)
+
+    expect(result.success).toBe(false)
+    expect(result.errorCode).toBe('tls')
+    expect(result.certificateUntrusted).toBe(true)
+  })
+
+  it('非证书类错误不带 certificateUntrusted 标记', async () => {
+    const client = new MysqlSyncClient({
+      createConnection: async () => {
+        throw Object.assign(new Error("Access denied for user 'sync'@'1.2.3.4'"), {
+          code: 'ER_ACCESS_DENIED_ERROR',
+          errno: 1045
+        })
+      }
+    })
+
+    const result = await client.testConnection(baseSettings)
+
+    expect(result.certificateUntrusted).toBeUndefined()
   })
 })
 
