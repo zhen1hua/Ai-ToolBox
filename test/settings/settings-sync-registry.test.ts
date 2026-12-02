@@ -86,7 +86,7 @@ export function scanLocatorsFromText(source: string): Set<string> {
   const I18N_KEY_NAMES = new Set(['DEFAULT_SYSTEM_PROMPT_KEY']);
   const SYNC_METADATA_KEY_NAMES = new Set([
     'MYSQL_SYNC_STATE_KEY', 'MYSQL_SYNC_BASELINE_KEY', 'TAG_ZH_LAST_RUN_KEY',
-    'CLOUD_SYNC_MANIFEST_REPAIR_METADATA_KEY'
+    'CLOUD_SYNC_MANIFEST_REPAIR_METADATA_KEY', 'CHECKSUM_META_KEY'
   ]);
   for (const m of source.matchAll(/(?:const|let)\s+(\w*KEY\w*)\s*=\s*['"]([^'"]+)['"]/g)) {
     const [, constName, key] = m;

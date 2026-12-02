@@ -87,6 +87,7 @@ import type {
   MysqlEnsureSchemaResult,
   MysqlListDatabasesResult,
   MysqlSyncConfigInput,
+  MysqlSyncConfigForSync,
   MysqlSyncConfigSnapshot,
   MysqlSyncPullRequest,
   MysqlSyncPullResult,
@@ -283,6 +284,8 @@ export default interface ElectronApi {
   // MySQL 同步通道：连接信息与密码只存在主进程，读取配置不会返回明文密码
   mysqlSync: {
     getConfig: () => Promise<MysqlSyncConfigSnapshot | null>
+    /** 设置同步专用：含明文密码，仅供采集后立即加密上传 */
+    getConfigForSync: () => Promise<MysqlSyncConfigForSync | null>
     saveConfig: (config: MysqlSyncConfigInput) => Promise<{
       success: boolean
       config?: MysqlSyncConfigSnapshot

@@ -214,6 +214,10 @@ export const SETTINGS_SYNC_REGISTRY: ReadonlyArray<SettingsSyncEntry> = Object.f
     reason: '同步基础设施元数据，不同步',
     source: ['src/shared/cloud-sync-manifest.ts']
   }),
+  entry('settings-sync-checksum-meta', '设置同步改动检测元数据', 'runtime', 'app-setting-key', 'setting:settingsSync.checksumMeta', {
+    reason: '设置同步自身的改动检测基线；记录了各条设置的时间戳，跨设备复制会破坏冲突裁决',
+    source: ['src/renderer/lib/services/settings-sync-electron-adapter.ts']
+  }),
   entry('debug-cloud-backup', '云备份调试开关', 'runtime', 'localStorage', 'localStorage:xiaoma-guohe.debug.cloud-backup', {
     reason: '开发者调试标记，不进同步',
     source: ['src/renderer/lib/services/mobile-cloud-backup.service.ts']

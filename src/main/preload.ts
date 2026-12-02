@@ -244,6 +244,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // MySQL 同步通道（连接信息存主进程，密码不回传渲染层）
   mysqlSync: {
     getConfig: () => ipcRenderer.invoke('mysql-sync:get-config'),
+    // 设置同步专用：含明文密码，仅供采集后立即加密上传
+    getConfigForSync: () => ipcRenderer.invoke('mysql-sync:get-config-for-sync'),
     saveConfig: (config: any) => ipcRenderer.invoke('mysql-sync:save-config', config),
     testConnection: (config: any) => ipcRenderer.invoke('mysql-sync:test-connection', config),
     listDatabases: (config: any) => ipcRenderer.invoke('mysql-sync:list-databases', config),

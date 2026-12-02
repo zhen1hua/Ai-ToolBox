@@ -9,6 +9,7 @@ import { ipcMain } from 'electron';
 import type {
   MysqlEnsureSchemaResult,
   MysqlListDatabasesResult,
+  MysqlSyncConfigForSync,
   MysqlSyncConfigInput,
   MysqlSyncConfigSnapshot,
   MysqlSyncPullResult,
@@ -252,6 +253,23 @@ export function registerMysqlSyncIpcHandlers(options: RegisterMysqlSyncIpcOption
         error: error instanceof Error ? error.message : String(error),
         errorCode: 'unknown',
       };
+    }
+  });
+}
+
+/**
+ * 设置同步专用 handler，单独注册，不计入 registerMysqlSyncIpcHandlers 的常规 handler 集合。
+ * 返回含明文密码的完整配置，供采集后立即用备份口令加密上传；普通界面仍走 get-config。
+ */
+export function registerMysqlSyncSettingsSyncIpc(store: MysqlSyncConfigStore = mysqlSyncConfigStore): void {
+  ipcMain.handle('mysql-sync:get-config-for-sync', async (): Promise<MysqlSyncConfigForSync | null> => {
+    try {
+      const loaded = await store.load();
+      if (!loaded.config) return null;
+      return { ...loaded.config, password: loaded.password };
+    } catch (error) {
+      console.warn('[mysql-sync] 读取同步用配置失败:', error instanceof Error ? error.message : error);
+      return null;
     }
   });
 }

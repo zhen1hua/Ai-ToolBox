@@ -40,6 +40,15 @@ export interface MysqlSyncConfigSnapshot extends MysqlSyncConfig {
   hasPassword: boolean
 }
 
+/**
+ * 设置同步专用：含明文密码的完整配置。
+ * 仅用于「采集数据库配置 -> 用备份口令加密 -> 上传」，不供普通设置界面使用。
+ * 调用方拿到后必须立即进入设置同步加密流程，不得写入日志或持久化到别处。
+ */
+export interface MysqlSyncConfigForSync extends MysqlSyncConfig {
+  password: string | null
+}
+
 /** 失败原因分类，用于界面给出可操作的提示 */
 export type MysqlSyncErrorCode =
   | 'tls'
