@@ -13,7 +13,7 @@ const settings = {
   port: 3306,
   user: 'sync',
   password: 'secret',
-  database: 'aigist',
+  database: 'xiaoma',
   ssl: true,
   allowSelfSigned: false
 }
@@ -72,7 +72,7 @@ describe('MysqlSyncRepository.pullRecords', () => {
       ]
     ])
 
-    const result = await repository.pullRecords(settings, 'aigist_', 'team-a', 10, 100)
+    const result = await repository.pullRecords(settings, 'xiaoma_', 'team-a', 10, 100)
 
     expect(result.success).toBe(true)
     expect(result.cursor).toBe(15)
@@ -88,7 +88,7 @@ describe('MysqlSyncRepository.pullRecords', () => {
     expect(result.records?.[1].updatedAt).toMatch(/^2026-05-01T/)
 
     const sql = created[0].calls[0].sql
-    expect(sql).toContain('FROM `aigist_sync_records`')
+    expect(sql).toContain('FROM `xiaoma_sync_records`')
     expect(sql).toContain('version > ?')
     expect(created[0].calls[0].params).toEqual(['team-a', 10, 100])
     expect(created[0].connection.end).toHaveBeenCalled()
@@ -96,7 +96,7 @@ describe('MysqlSyncRepository.pullRecords', () => {
 
   it('没有新数据时游标保持入参', async () => {
     const { repository } = createRepository(() => [[]])
-    const result = await repository.pullRecords(settings, 'aigist_', 'w', 42)
+    const result = await repository.pullRecords(settings, 'xiaoma_', 'w', 42)
     expect(result).toMatchObject({ success: true, cursor: 42, hasMore: false })
     expect(result.records).toEqual([])
   })
@@ -104,10 +104,10 @@ describe('MysqlSyncRepository.pullRecords', () => {
   it('limit 非法时用默认值，超过上限时夹到上限', async () => {
     const { repository, created } = createRepository(() => [[]])
 
-    await repository.pullRecords(settings, 'aigist_', 'w', 0)
+    await repository.pullRecords(settings, 'xiaoma_', 'w', 0)
     expect(created[0].calls[0].params[2]).toBe(MYSQL_SYNC_PULL_DEFAULT_LIMIT)
 
-    await repository.pullRecords(settings, 'aigist_', 'w', 0, 999999)
+    await repository.pullRecords(settings, 'xiaoma_', 'w', 0, 999999)
     expect(created[1].calls[0].params[2]).toBe(MYSQL_SYNC_PULL_MAX_LIMIT)
   })
 
@@ -116,7 +116,7 @@ describe('MysqlSyncRepository.pullRecords', () => {
       { collection: 'prompts', record_key: 'uuid:1', payload: '{}', content_hash: 'h', version: 1, updated_at: null, deleted_at: null },
       { collection: 'prompts', record_key: 'uuid:2', payload: '{}', content_hash: 'h', version: 2, updated_at: null, deleted_at: null }
     ]])
-    const result = await repository.pullRecords(settings, 'aigist_', 'w', 0, 2)
+    const result = await repository.pullRecords(settings, 'xiaoma_', 'w', 0, 2)
     expect(result.hasMore).toBe(true)
   })
 
@@ -127,7 +127,7 @@ describe('MysqlSyncRepository.pullRecords', () => {
       throw error
     })
 
-    const result = await repository.pullRecords(settings, 'aigist_', 'w', 0)
+    const result = await repository.pullRecords(settings, 'xiaoma_', 'w', 0)
 
     expect(result.success).toBe(false)
     expect(result.errorCode).toBe('network')
@@ -139,7 +139,7 @@ describe('MysqlSyncRepository.pullRecords', () => {
       { collection: '', record_key: 'uuid:1', payload: '{}', content_hash: 'h', version: 3, updated_at: null, deleted_at: null },
       { collection: 'prompts', record_key: 'uuid:2', payload: '{}', content_hash: 'h', version: 4, updated_at: null, deleted_at: null }
     ]])
-    const result = await repository.pullRecords(settings, 'aigist_', 'w', 0)
+    const result = await repository.pullRecords(settings, 'xiaoma_', 'w', 0)
     expect(result.records).toHaveLength(1)
     expect(result.cursor).toBe(4)
   })
@@ -156,7 +156,7 @@ describe('MysqlSyncRepository.pushRecords', () => {
   it('事务内递增分配版本号并推进游标', async () => {
     const { repository, created } = createRepository(transactionHandler())
 
-    const result = await repository.pushRecords(settings, 'aigist_', 'team-a', {
+    const result = await repository.pushRecords(settings, 'xiaoma_', 'team-a', {
       deviceId: 'device-1',
       deviceName: '家里的电脑',
       upserts: [
@@ -174,7 +174,7 @@ describe('MysqlSyncRepository.pushRecords', () => {
     expect(connection.beginTransaction).toHaveBeenCalled()
     expect(connection.commit).toHaveBeenCalled()
 
-    const inserts = calls.filter(call => call.sql.includes('INSERT INTO `aigist_sync_records`'))
+    const inserts = calls.filter(call => call.sql.includes('INSERT INTO `xiaoma_sync_records`'))
     // 一批写进同一条多行 INSERT，version 是每个行的第 6 个参数
     expect(inserts).toHaveLength(1)
     const inserted = inserts[0]
@@ -184,10 +184,10 @@ describe('MysqlSyncRepository.pushRecords', () => {
     expect(inserted.sql).toContain('CURRENT_TIMESTAMP(3), NULL)')
     expect(inserted.sql).toContain('CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))')
 
-    const cursorUpdate = calls.find(call => call.sql.includes('UPDATE `aigist_sync_meta`'))
+    const cursorUpdate = calls.find(call => call.sql.includes('UPDATE `xiaoma_sync_meta`'))
     expect(cursorUpdate?.params).toEqual([10, 'team-a'])
 
-    const deviceUpsert = calls.find(call => call.sql.includes('INSERT INTO `aigist_sync_devices`'))
+    const deviceUpsert = calls.find(call => call.sql.includes('INSERT INTO `xiaoma_sync_devices`'))
     expect(deviceUpsert?.params).toEqual(['team-a', 'device-1', '家里的电脑', 10])
   })
 
@@ -202,7 +202,7 @@ describe('MysqlSyncRepository.pushRecords', () => {
       deleted: false
     }))
 
-    const result = await repository.pushRecords(settings, 'aigist_', 'w', {
+    const result = await repository.pushRecords(settings, 'xiaoma_', 'w', {
       deviceId: 'd',
       upserts,
       deletes: []
@@ -210,7 +210,7 @@ describe('MysqlSyncRepository.pushRecords', () => {
 
     expect(result).toMatchObject({ success: true, pushed: 250, cursor: 257 })
 
-    const inserts = created[0].calls.filter(call => call.sql.includes('INSERT INTO `aigist_sync_records`'))
+    const inserts = created[0].calls.filter(call => call.sql.includes('INSERT INTO `xiaoma_sync_records`'))
     expect(inserts).toHaveLength(3)
     // 每行 6 个占位符
     expect(inserts.map(call => (call.params as unknown[]).length / 6)).toEqual([100, 100, 50])
@@ -225,20 +225,20 @@ describe('MysqlSyncRepository.pushRecords', () => {
 
   it('sync_meta 还没有行时先插入再取游标', async () => {
     const { repository, created } = createRepository(() => [[{ cursor: 0 }]])
-    await repository.pushRecords(settings, 'aigist_', 'w', {
+    await repository.pushRecords(settings, 'xiaoma_', 'w', {
       deviceId: 'd',
       upserts: [{ collection: 'settings', recordKey: 'key:theme', payload: '{}', contentHash: 'h', deleted: false }],
       deletes: []
     })
 
     const sqls = created[0].calls.map(call => call.sql)
-    expect(sqls[0]).toContain('INSERT INTO `aigist_sync_meta`')
+    expect(sqls[0]).toContain('INSERT INTO `xiaoma_sync_meta`')
     expect(sqls[1]).toContain('FOR UPDATE')
   })
 
   it('cursor 是 MySQL 8 保留字，所有语句里都必须加反引号', async () => {
     const { repository, created } = createRepository(() => [[{ cursor: 0 }]])
-    await repository.pushRecords(settings, 'aigist_', 'w', {
+    await repository.pushRecords(settings, 'xiaoma_', 'w', {
       deviceId: 'd',
       upserts: [{ collection: 'settings', recordKey: 'key:theme', payload: '{}', contentHash: 'h', deleted: false }],
       deletes: []
@@ -251,7 +251,7 @@ describe('MysqlSyncRepository.pushRecords', () => {
 
   it('空批次不连数据库', async () => {
     const { repository, created } = createRepository(transactionHandler())
-    const result = await repository.pushRecords(settings, 'aigist_', 'w', {
+    const result = await repository.pushRecords(settings, 'xiaoma_', 'w', {
       deviceId: 'd',
       upserts: [],
       deletes: []
@@ -262,7 +262,7 @@ describe('MysqlSyncRepository.pushRecords', () => {
 
   it('缺设备标识时直接报配置错误', async () => {
     const { repository, created } = createRepository(transactionHandler())
-    const result = await repository.pushRecords(settings, 'aigist_', 'w', {
+    const result = await repository.pushRecords(settings, 'xiaoma_', 'w', {
       deviceId: '  ',
       upserts: [{ collection: 'prompts', recordKey: 'k', payload: '{}', contentHash: 'h', deleted: false }],
       deletes: []
@@ -275,7 +275,7 @@ describe('MysqlSyncRepository.pushRecords', () => {
   it('写库失败时回滚且不提交', async () => {
     const { repository, created } = createRepository((sql) => {
       if (sql.includes('SELECT cursor')) return [[{ cursor: 1 }]]
-      if (sql.includes('INSERT INTO `aigist_sync_records`')) {
+      if (sql.includes('INSERT INTO `xiaoma_sync_records`')) {
         const error: any = new Error('Lock wait timeout exceeded')
         error.code = 'ER_LOCK_WAIT_TIMEOUT'
         throw error
@@ -283,7 +283,7 @@ describe('MysqlSyncRepository.pushRecords', () => {
       return [{}]
     })
 
-    const result = await repository.pushRecords(settings, 'aigist_', 'w', {
+    const result = await repository.pushRecords(settings, 'xiaoma_', 'w', {
       deviceId: 'd',
       upserts: [{ collection: 'prompts', recordKey: 'k', payload: '{}', contentHash: 'h', deleted: false }],
       deletes: []

@@ -10,7 +10,7 @@ import { getCloudSyncRecordKey } from '@shared/cloud-sync-engine';
 
 const SYNC_TOMBSTONE_STORE = 'syncTombstones';
 const LOCAL_SYNC_METADATA_STORE = 'syncMetadata';
-const DATABASE_DEBUG_STORAGE_KEY = 'ai-gist.debug.database';
+const DATABASE_DEBUG_STORAGE_KEY = 'xiaoma-guohe.debug.database';
 
 interface DatabaseIndexSchema {
   keyPath: string | string[];
@@ -230,7 +230,7 @@ const SYNC_COLLECTION_BY_STORE: Record<string, string> = {
  */
 export class BaseDatabaseService {
   protected db: IDBDatabase | null = null;
-  protected readonly dbName = 'AIGistDB';
+  protected readonly dbName = 'XiaomaGuoheDB';
   protected readonly dbVersion = 12; // 增加本地同步元数据存储，避免 localStorage 容量降级
   protected initializationPromise: Promise<void> | null = null;
   protected isInitialized = false;

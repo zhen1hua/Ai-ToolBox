@@ -21,8 +21,8 @@ document.documentElement.classList.toggle('desktop-shell', PlatformDetector.isDe
 document.documentElement.classList.toggle('mobile-shell', PlatformDetector.isMobileShell())
 const isLauncherSurface = new URLSearchParams(window.location.search).get('surface') === 'launcher'
 if (isLauncherSurface) {
-  document.documentElement.classList.add('ai-gist-launcher')
-  document.body.classList.add('ai-gist-launcher')
+  document.documentElement.classList.add('xiaoma-guohe-launcher')
+  document.body.classList.add('xiaoma-guohe-launcher')
 }
 // 设置移动端调试
 setupMobileDebug()
@@ -98,7 +98,7 @@ async function startBackgroundServices(): Promise<void> {
   try {
     await cloudSyncService.startAutoSyncFromSettings({
       platform: PlatformDetector.getPlatform(),
-      // 写进云端的设备名：桌面端用主机名，其他平台用「iPhone 上的 AI Gist」这类名字，不再是整串 User-Agent (#489)
+      // 写进云端的设备名：桌面端用主机名，其他平台用「iPhone 上的 小马过河Ai-ToolBox」这类名字，不再是整串 User-Agent (#489)
       deviceName: await resolveCloudSyncDeviceName(),
       startupDelayMs: PlatformDetector.isMobile() ? 0 : undefined
     });

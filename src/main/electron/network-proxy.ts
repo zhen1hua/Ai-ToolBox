@@ -491,7 +491,7 @@ export class NetworkProxyManager {
         });
 
         // 添加 User-Agent 头，避免被某些网站拒绝
-        request.setHeader('User-Agent', 'AI-Gist/1.0 (Electron)');
+        request.setHeader('User-Agent', '小马过河Ai-ToolBox/1.0 (Electron)');
 
         // 设置超时
         const timeout = setTimeout(() => {

@@ -26,7 +26,7 @@ const CONSTANTS = {
 } as const;
 
 /**
- * bin/lib/bridge-client.js 的 tryAutoLaunchOnMac() 在通过 `open -a "AI Gist" --args ...`
+ * bin/lib/bridge-client.js 的 tryAutoLaunchOnMac() 在通过 `open -a "小马过河Ai-ToolBox" --args ...`
  * 拉起/唤醒应用时会带上这个命令行标记。如果应用其实已经在运行（例如常驻托盘），
  * `open -a` 会短暂拉起一个新的 Electron 进程，这个新进程会在 requestSingleInstanceLock()
  * 时输给已经在运行的实例，并把自己的命令行参数通过 'second-instance' 事件转交过来——
@@ -37,7 +37,7 @@ const CONSTANTS = {
  * bin/lib/bridge-client.js 里的 AUTO_LAUNCH_MARKER 保持完全一致（两边运行时环境不同，
  * 无法共享同一个 import，只能约定字面量一致）。
  */
-const CLI_AUTO_LAUNCH_MARKER = '--ai-gist-cli-autolaunch';
+const CLI_AUTO_LAUNCH_MARKER = '--xiaoma-guohe-cli-autolaunch';
 
 /**
  * 单实例管理器
@@ -75,7 +75,7 @@ class SingleInstanceManager {
       // 由它负责显示并聚焦现有窗口（见 handleSecondInstance）。
       // 这里不能用 process.exit()：此时 Chromium 尚未初始化完成，
       // 硬退出会触发 SIGTRAP，让 macOS 记录崩溃报告并弹出
-      // "AI Gist quit unexpectedly" 对话框。
+      // "小马过河Ai-ToolBox quit unexpectedly" 对话框。
       app.quit();
     } else {
       console.log(CONSTANTS.LOG_MESSAGES.LOCK_ACQUIRED);
@@ -103,7 +103,7 @@ class SingleInstanceManager {
       return;
     }
 
-    // 用户再次打开应用，只是想回到 AI Gist：直接把现有窗口带到前台，不弹「已在运行」
+    // 用户再次打开应用，只是想回到 小马过河Ai-ToolBox：直接把现有窗口带到前台，不弹「已在运行」
     // 之类的提示——这件事用户既不需要知道，也不需要处理。
     const mainWindow = windowManager.getMainWindow();
     console.log(CONSTANTS.LOG_MESSAGES.WINDOW_STATUS, mainWindow ? CONSTANTS.LOG_MESSAGES.WINDOW_EXISTS : CONSTANTS.LOG_MESSAGES.WINDOW_NOT_EXISTS);

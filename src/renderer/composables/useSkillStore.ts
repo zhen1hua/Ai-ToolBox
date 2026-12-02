@@ -1,6 +1,6 @@
 /**
  * 技能商店 composable
- * 对齐 AI Gist 现有模式：useDatabase().safeDbOperation + 服务类单例
+ * 对齐 小马过河Ai-ToolBox 现有模式：useDatabase().safeDbOperation + 服务类单例
  * 核心设计：远端源默认不自动加载，需手动同步
  * 迁移自 PromptHub 的 useSkillStore（skill-registry-actions + store-remote-sync）
  */

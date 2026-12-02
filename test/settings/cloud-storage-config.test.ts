@@ -38,13 +38,13 @@ describe('normalizeCloudStorageConfigForConnectionTest', () => {
       enabled: true,
       createdAt: '2026-07-11T00:00:00.000Z',
       updatedAt: '2026-07-11T00:00:00.000Z',
-      path: '  AI-Gist-Backup  ',
+      path: '  xiaoma-guohe-Backup  ',
     };
 
     expect(normalizeCloudStorageConfigForConnectionTest(config)).toEqual({
       ...config,
       name: 'iCloud Drive',
-      path: 'AI-Gist-Backup',
+      path: 'xiaoma-guohe-Backup',
     });
   });
 

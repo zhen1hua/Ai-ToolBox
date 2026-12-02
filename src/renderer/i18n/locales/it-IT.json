@@ -1,7 +1,7 @@
 {
   "about": {
     "appDescription": "Strumento local-first per gestire i prompt AI",
-    "appName": "AI Gist",
+    "appName": "XiaomaGuohe Ai-ToolBox",
     "checkForUpdates": "Controlla aggiornamenti",
     "autoCheckUpdates": "Controlla aggiornamenti automaticamente",
     "autoCheckUpdatesTip": "Le nuove versioni compaiono nella barra di stato",
@@ -12,7 +12,7 @@
     "featureRequest": "Richiesta di funzionalità",
     "feedbackSupport": "Feedback e supporto",
     "github": "GitHub",
-    "githubRepo": "yarin-zhang/AI-Gist",
+    "githubRepo": "yarin-zhang/XiaomaGuohe Ai-ToolBox",
     "hasUpdate": "Aggiornamento disponibile",
     "hideReleaseNotes": "Nascondi note di rilascio",
     "isLatest": "Aggiornato",
@@ -231,7 +231,7 @@
     "statusRunning": "In esecuzione · porta {port}",
     "statusStopped": "Non in esecuzione",
     "toggleFailed": "Impossibile attivare/disattivare il bridge CLI locale",
-    "tryItHintAgentExample": "Usa la CLI di AI Gist e dimmi quali prompt ci sono.",
+    "tryItHintAgentExample": "Usa la CLI di XiaomaGuohe Ai-ToolBox e dimmi quali prompt ci sono.",
     "copyPhrase": "Copia la frase",
     "tryItAgentLabel": "Chiedi alla tua AI",
     "tryItTerminalLabel": "Oppure eseguilo nel terminale",
@@ -398,9 +398,9 @@
     "importErrors": {
       "cancelled": "Nessun file selezionato. Importazione annullata.",
       "readFailed": "Impossibile leggere questo file: non è stato importato nulla. I dati su questo dispositivo non sono stati modificati.",
-      "invalidJson": "Questo non è un file JSON valido: potrebbe essere danneggiato o non essere un backup di AI Gist, quindi non è stato importato nulla. I dati su questo dispositivo non sono stati modificati.",
-      "notBackup": "Questo non è un backup completo esportato da AI Gist, quindi non è stato importato nulla. I dati su questo dispositivo non sono stati modificati.",
-      "unsupportedVersion": "Questo backup usa la versione di formato {version}, non ancora supportata da questa app. Potrebbe provenire da una versione più recente di AI Gist: aggiorna l’app e riprova. I dati su questo dispositivo non sono stati modificati.",
+      "invalidJson": "Questo non è un file JSON valido: potrebbe essere danneggiato o non essere un backup di XiaomaGuohe Ai-ToolBox, quindi non è stato importato nulla. I dati su questo dispositivo non sono stati modificati.",
+      "notBackup": "Questo non è un backup completo esportato da XiaomaGuohe Ai-ToolBox, quindi non è stato importato nulla. I dati su questo dispositivo non sono stati modificati.",
+      "unsupportedVersion": "Questo backup usa la versione di formato {version}, non ancora supportata da questa app. Potrebbe provenire da una versione più recente di XiaomaGuohe Ai-ToolBox: aggiorna l’app e riprova. I dati su questo dispositivo non sono stati modificati.",
       "corrupted": "Il backup non ha superato il controllo di integrità: il file potrebbe essere danneggiato o scaricato in modo incompleto, quindi non è stato importato nulla. I dati su questo dispositivo non sono stati modificati.",
       "backupFailed": "Non è stato possibile eseguire prima il backup dei dati attuali, quindi non è stato importato nulla. I dati su questo dispositivo non sono stati modificati.",
       "importFailed": "L’importazione non è stata completata. I dati su questo dispositivo non sono stati modificati.",
@@ -619,8 +619,8 @@
       },
       "localApply": {
         "title": "Impossibile salvare i dati sincronizzati su questo dispositivo",
-        "message": "I dati esistenti non sono cambiati. Di solito basta riavviare AI Gist e sincronizzare di nuovo.",
-        "step1": "Riavvia AI Gist, poi fai clic su «Sincronizza ora»",
+        "message": "I dati esistenti non sono cambiati. Di solito basta riavviare XiaomaGuohe Ai-ToolBox e sincronizzare di nuovo.",
+        "step1": "Riavvia XiaomaGuohe Ai-ToolBox, poi fai clic su «Sincronizza ora»",
         "step2": "Se continua a succedere, copia i dettagli e inviaceli"
       },
       "restoreDecision": {
@@ -637,7 +637,7 @@
       "instability": {
         "title": "Il file di sincronizzazione nel cloud continua a cambiare",
         "message": "Il file di sincronizzazione nel cloud è cambiato durante la sincronizzazione diverse volte di seguito. L'app continuerà a riprovare in automatico e i dati di questo dispositivo non sono interessati.",
-        "step1": "Verifica che nessun'altra app o versione precedente di AI Gist stia modificando la stessa cartella di sincronizzazione",
+        "step1": "Verifica che nessun'altra app o versione precedente di XiaomaGuohe Ai-ToolBox stia modificando la stessa cartella di sincronizzazione",
         "step2": "Fai clic su «Sincronizza ora» per riprovare",
         "step3": "Se continua, copia i dettagli e inviaceli"
       },
@@ -679,7 +679,7 @@
       "unknownError": "Errore sconosciuto"
     },
     "diagnosisReport": {
-      "heading": "Diagnostica errore di sincronizzazione cloud di AI-Gist",
+      "heading": "Diagnostica errore di sincronizzazione cloud di XiaomaGuohe Ai-ToolBox",
       "time": "Ora",
       "platform": "Piattaforma",
       "title": "Titolo",
@@ -808,23 +808,23 @@
       "icon": "icona",
       "parentUuid": "categoria padre"
     },
-    "deviceNameOnPlatform": "AI Gist su {platform}",
-    "deviceNameWeb": "AI Gist sul web"
+    "deviceNameOnPlatform": "XiaomaGuohe Ai-ToolBox su {platform}",
+    "deviceNameWeb": "XiaomaGuohe Ai-ToolBox sul web"
   },
   "databaseStatus": {
     "connectionError": "Impossibile caricare i dati",
     "hide": "Nascondi",
     "retry": "Riprova",
     "retrying": "Nuovo tentativo...",
-    "retryHint": "Fai clic su «Riprova». Se non basta, riavvia AI Gist.",
-    "upgradeBlockedHint": "AI Gist è ancora aperto in un'altra finestra o scheda del browser. Chiudila, poi fai clic su «Riprova».",
+    "retryHint": "Fai clic su «Riprova». Se non basta, riavvia XiaomaGuohe Ai-ToolBox.",
+    "upgradeBlockedHint": "XiaomaGuohe Ai-ToolBox è ancora aperto in un'altra finestra o scheda del browser. Chiudila, poi fai clic su «Riprova».",
     "detailLabel": "Dettagli tecnici"
   },
   "icloudAvailability": {
     "driveOff": "iCloud Drive non è attivo su questo Mac. Accedi con il tuo Account Apple in Impostazioni di Sistema, attiva iCloud Drive e riapri questa pagina.",
-    "windowsMissing": "iCloud Drive non trovato. Installa iCloud per Windows, attiva iCloud Drive e riavvia AI Gist.",
+    "windowsMissing": "iCloud Drive non trovato. Installa iCloud per Windows, attiva iCloud Drive e riavvia XiaomaGuohe Ai-ToolBox.",
     "unsupported": "iCloud Drive non è disponibile su questo sistema. Usa WebDAV.",
-    "checkFailed": "Impossibile verificare iCloud Drive. Riapri questa pagina per riprovare; se continua, riavvia AI Gist."
+    "checkFailed": "Impossibile verificare iCloud Drive. Riapri questa pagina per riprovare; se continua, riavvia XiaomaGuohe Ai-ToolBox."
   },
   "language": {
     "selectLanguage": "Seleziona lingua",
@@ -900,7 +900,7 @@
     },
     "entries": {
       "dataSyncDescription": "Mantieni ogni dispositivo aggiornato automaticamente",
-      "about": "Informazioni su AI Gist"
+      "about": "Informazioni su XiaomaGuohe Ai-ToolBox"
     },
     "groups": {
       "data": "Dati",
@@ -1257,7 +1257,7 @@
         "title": "Impostazioni scorciatoie"
       },
       "startup-behavior": {
-        "description": "Quando si avvia AI Gist e se mostra la finestra all'avvio",
+        "description": "Quando si avvia XiaomaGuohe Ai-ToolBox e se mostra la finestra all'avvio",
         "title": "Impostazioni del comportamento all'avvio"
       },
       "general": {
@@ -1334,7 +1334,7 @@
     "behavior": "Comportamento al richiamo",
     "commandManage": "Gestisci scorciatoie",
     "commandNewPrompt": "Nuovo prompt",
-    "commandOpenApp": "Apri AI Gist",
+    "commandOpenApp": "Apri XiaomaGuohe Ai-ToolBox",
     "conflict": "Conflitto",
     "copyAndPaste": "Copia e incolla",
     "defaultAction": "Azione predefinita del launcher",
@@ -1380,7 +1380,7 @@
       "empty": "Premi prima una combinazione di tasti.",
       "modifierRequired": "Includi un tasto modificatore (Ctrl, Alt, Maiusc o ⌘). F1–F24 si possono usare da soli.",
       "reservedKey": "Esc, Invio e Tab non si possono usare da soli. Aggiungi un tasto modificatore.",
-      "duplicate": "Questa combinazione è già usata da un'altra scorciatoia di AI Gist. Scegline un'altra.",
+      "duplicate": "Questa combinazione è già usata da un'altra scorciatoia di XiaomaGuohe Ai-ToolBox. Scegline un'altra.",
       "inUse": "Questa combinazione è già usata da un'altra app o dal sistema. Scegline un'altra.",
       "saveFailed": "Impossibile salvare la scorciatoia. Riprova."
     },
@@ -1959,7 +1959,7 @@
     }
   },
   "appInit": {
-    "loading": "Apertura di AI Gist…",
+    "loading": "Apertura di XiaomaGuohe Ai-ToolBox…",
     "failedTitle": "Impossibile caricare i dati",
     "continue": "Continua comunque (alcune funzioni non disponibili)"
   },

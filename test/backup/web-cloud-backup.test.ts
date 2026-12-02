@@ -31,7 +31,7 @@ const backupData = {
 }
 
 function saveWebDAVConfig() {
-  localStorage.setItem('ai-gist:web:cloud-storage-configs', JSON.stringify([webdavConfig]))
+  localStorage.setItem('xiaoma-guohe:web:cloud-storage-configs', JSON.stringify([webdavConfig]))
 }
 
 function apiResponse(data: unknown, status = 200): Response {
@@ -83,7 +83,7 @@ describe('WebCloudBackupService', () => {
         id: requestBody.backupData.id,
         name: requestBody.backupData.name,
         createdAt: requestBody.backupData.createdAt,
-        cloudPath: `/AI-Gist-Backup/${requestBody.fileName}`,
+        cloudPath: `/xiaoma-guohe-Backup/${requestBody.fileName}`,
         storageId: webdavConfig.id,
         checksum: requestBody.backupData.checksum
       })
@@ -111,7 +111,7 @@ describe('WebCloudBackupService', () => {
         id: requestBody.backupData.id,
         name: requestBody.backupData.name,
         createdAt: requestBody.backupData.createdAt,
-        cloudPath: `/AI-Gist-Backup/${requestBody.fileName}`,
+        cloudPath: `/xiaoma-guohe-Backup/${requestBody.fileName}`,
         storageId: webdavConfig.id,
         checksum: requestBody.backupData.checksum
       })
@@ -154,7 +154,7 @@ describe('WebCloudBackupService', () => {
           id: payload.id,
           name: payload.name,
           createdAt: payload.createdAt,
-          cloudPath: '/AI-Gist-Backup/backup-web-backup-1.json',
+          cloudPath: '/xiaoma-guohe-Backup/backup-web-backup-1.json',
           storageId: webdavConfig.id,
           checksum: payload.checksum
         }])
@@ -198,7 +198,7 @@ describe('WebCloudBackupService', () => {
           id: payload.id,
           name: payload.name,
           createdAt: payload.createdAt,
-          cloudPath: '/AI-Gist-Backup/backup-web-backup-bad.json',
+          cloudPath: '/xiaoma-guohe-Backup/backup-web-backup-bad.json',
           storageId: webdavConfig.id,
           checksum: payload.checksum
         }])
@@ -227,7 +227,7 @@ describe('WebCloudBackupService', () => {
     const deleted = await service.deleteCloudBackup(webdavConfig.id, {
       id: 'backup-direct',
       name: 'backup-direct',
-      cloudPath: '/AI-Gist-Backup/backup-backup-direct.json'
+      cloudPath: '/xiaoma-guohe-Backup/backup-backup-direct.json'
     })
     const rejected = await service.deleteCloudBackup(webdavConfig.id, {
       id: 'escape',
@@ -241,7 +241,7 @@ describe('WebCloudBackupService', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     expect(String(fetchSpy.mock.calls[0][0])).toContain('/api/cloud/webdav/delete-backup')
     expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toMatchObject({
-      cloudPath: '/AI-Gist-Backup/backup-backup-direct.json'
+      cloudPath: '/xiaoma-guohe-Backup/backup-backup-direct.json'
     })
   })
 
@@ -318,7 +318,7 @@ describe('WebCloudBackupService', () => {
 
     await adapter.delete(path)
     expect(await adapter.read(path)).toBeNull()
-    await expect(adapter.read('/AI-Gist-Backup/sync-v2/%2e%2e/secret'))
+    await expect(adapter.read('/xiaoma-guohe-Backup/sync-v2/%2e%2e/secret'))
       .rejects.toThrow('sync-v2 对象路径无效')
     expect(fetchSpy).toHaveBeenCalled()
   })

@@ -27,7 +27,7 @@ export function renderWebPage(deviceName: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111418">
-<title>AI Gist 剪贴板</title>
+<title>小马过河Ai-ToolBox 剪贴板</title>
 <style>
   :root {
     --bg: #f6f7f9;
@@ -127,7 +127,7 @@ export function renderWebPage(deviceName: string): string {
 </head>
 <body>
 <div class="bar">
-  <div class="bar__title">AI Gist 剪贴板</div>
+  <div class="bar__title">小马过河Ai-ToolBox 剪贴板</div>
   <div class="bar__sub" id="status">正在连接电脑…</div>
 </div>
 
@@ -168,8 +168,8 @@ export function renderWebPage(deviceName: string): string {
 
 <script>
 (function () {
-  var TOKEN_KEY = 'aigist.lan.token';
-  var OUT_KEY = 'aigist.lan.out';
+  var TOKEN_KEY = 'xiaoma.lan.token';
+  var OUT_KEY = 'xiaoma.lan.out';
   var OUT_LIMIT = 10;
   var DEVICE = ${JSON.stringify(safeName)};
 

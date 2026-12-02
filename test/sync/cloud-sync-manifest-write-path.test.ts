@@ -93,7 +93,7 @@ function createDevice(options: { readEtag?: (etag?: string) => string | undefine
 
 async function readCloudRevision(): Promise<string | null> {
   const provider = new WebDAVProvider(config)
-  const data = await provider.readFile('/AI-Gist-Backup/sync-manifest.json')
+  const data = await provider.readFile('/xiaoma-guohe-Backup/sync-manifest.json')
   return getCloudSyncManifestRevision(JSON.parse(data.toString('utf-8')))
 }
 
@@ -135,10 +135,10 @@ describe('desktop sync manifest write path (#486)', () => {
 
     expect(result).toEqual({ success: true, verified: true })
     expect(device.requests).toEqual([
-      'GET /AI-Gist-Backup/sync-manifest.json',
-      'PUT /AI-Gist-Backup/sync-manifest.json',
-      'PROPFIND /AI-Gist-Backup/sync-manifest.json',
-      'PUT /AI-Gist-Backup/sync-manifest.backup.json'
+      'GET /xiaoma-guohe-Backup/sync-manifest.json',
+      'PUT /xiaoma-guohe-Backup/sync-manifest.json',
+      'PROPFIND /xiaoma-guohe-Backup/sync-manifest.json',
+      'PUT /xiaoma-guohe-Backup/sync-manifest.backup.json'
     ])
     expect(await readCloudRevision()).toBe('rev-2')
   })
@@ -155,9 +155,9 @@ describe('desktop sync manifest write path (#486)', () => {
     expect(await nextRun.save(manifestAt('rev-2', 'Second edit'), 'rev-1')).toMatchObject({ success: true })
 
     expect(nextRun.requests).toEqual([
-      'PUT /AI-Gist-Backup/sync-manifest.json',
-      'PROPFIND /AI-Gist-Backup/sync-manifest.json',
-      'PUT /AI-Gist-Backup/sync-manifest.backup.json'
+      'PUT /xiaoma-guohe-Backup/sync-manifest.json',
+      'PROPFIND /xiaoma-guohe-Backup/sync-manifest.json',
+      'PUT /xiaoma-guohe-Backup/sync-manifest.backup.json'
     ])
   })
 

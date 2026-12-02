@@ -2,7 +2,7 @@
  * WorkBuddy 技能分类
  *
  * 官方商城（/skill/list 的 categories 字段）与本地已下载技能库（一级目录名）
- * 使用同一套分类标识。这里提供中文名与到 AI Gist SkillCategory 的映射。
+ * 使用同一套分类标识。这里提供中文名与到 小马过河Ai-ToolBox SkillCategory 的映射。
  */
 import type { SkillCategory } from './types/database';
 
@@ -11,7 +11,7 @@ export interface WbCategoryDef {
   key: string;
   /** 中文显示名 */
   label: string;
-  /** 映射到 AI Gist 内置分类 */
+  /** 映射到 小马过河Ai-ToolBox 内置分类 */
   target: SkillCategory;
 }
 
@@ -33,7 +33,7 @@ export const WB_CATEGORIES: WbCategoryDef[] = [
   { key: 'website-deployment', label: '网站部署', target: 'deploy' },
 ];
 
-/** AI Gist 内置分类的中文名 */
+/** 小马过河Ai-ToolBox 内置分类的中文名 */
 export const SKILL_CATEGORY_LABELS: Record<SkillCategory, string> = {
   general: '通用',
   office: '办公',
@@ -56,7 +56,7 @@ export function wbCategoryLabel(key: string | null | undefined): string {
   return BY_KEY.get(key)?.label ?? key;
 }
 
-/** 分类标识/中文名 → AI Gist 分类；未知归为 general */
+/** 分类标识/中文名 → 小马过河Ai-ToolBox 分类；未知归为 general */
 export function wbCategoryToSkillCategory(key: string | null | undefined): SkillCategory {
   if (!key) return 'general';
   return BY_KEY.get(key)?.target ?? BY_LABEL.get(key)?.target ?? 'general';

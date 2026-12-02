@@ -71,7 +71,7 @@ const STORAGE_KEYS = {
 }
 
 const WEBDAV_REQUEST_TIMEOUT_MS = 30_000
-const CLOUD_BACKUP_DEBUG_STORAGE_KEY = 'ai-gist.debug.cloud-backup'
+const CLOUD_BACKUP_DEBUG_STORAGE_KEY = 'xiaoma-guohe.debug.cloud-backup'
 const CLOUD_SYNC_V2_ARTIFACT_DIRECTORIES = [
   'commits',
   'checkpoints',
@@ -391,13 +391,13 @@ export class MobileCloudBackupService {
 
   private async verifyWebDAVReadWriteCapabilities(config: any): Promise<MobileWebDAVCapabilityReport> {
     await this.ensureWebDAVBackupDirectory(config)
-    const probeName = `.ai-gist-mobile-probe-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+    const probeName = `.xiaoma-guohe-mobile-probe-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
     const probePath = getCloudBackupFilePath(probeName)
     const probeUrl = this.buildWebDAVUrlFromCloudPath(config, probePath)
     // 探针文件以 .json 结尾，群晖（Apache）、nginx 等会按 application/json 返回，iOS 的 CapacitorHttp 会把它当 JSON 解析：
     // 内容必须是合法 JSON，读回时按解析后的值比较，否则配置完全正确也会报「读回校验失败」
     const probeData = JSON.stringify({
-      probe: 'ai-gist-webdav',
+      probe: 'xiaoma-guohe-webdav',
       createdAt: new Date().toISOString(),
       nonce: Math.random().toString(36).slice(2)
     })

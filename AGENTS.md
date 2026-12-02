@@ -1,4 +1,4 @@
-# AI Gist agent instructions
+# 小马过河Ai-ToolBox agent instructions
 
 Before creating or changing any desktop, desktop-Web or mobile interface under `src/renderer`, read and follow [`docs/AI_UI_DESIGN_PROMPT.md`](docs/AI_UI_DESIGN_PROMPT.md).
 
@@ -10,13 +10,13 @@ Ionic mobile pages follow the mobile section of the design prompt: iOS-style Ion
 
 ## Local CLI for prompt data
 
-AI Gist's data lives only inside the running desktop app (Electron renderer's IndexedDB). To create, read, update, fill, or "挖空" (add `{{variable}}` placeholders to) prompts and categories from a terminal or from an agent session, use the bundled CLI instead of touching IndexedDB directly — there is no other supported way to reach this data from outside the app process:
+小马过河Ai-ToolBox's data lives only inside the running desktop app (Electron renderer's IndexedDB). To create, read, update, fill, or "挖空" (add `{{variable}}` placeholders to) prompts and categories from a terminal or from an agent session, use the bundled CLI instead of touching IndexedDB directly — there is no other supported way to reach this data from outside the app process:
 
 ```bash
-node bin/ai-gist.js --help
+node bin/xiaoma-guohe.js --help
 ```
 
-The CLI talks to a running copy of AI Gist over a local, token-authenticated loopback connection that is off by default; the user must enable it once in Settings → Local CLI. Run `node bin/ai-gist.js status` first to confirm connectivity, then `node bin/ai-gist.js --help` (and `... <command> --help`) for the full command reference — that help text, not this file, is the source of truth for available commands and flags.
+The CLI talks to a running copy of 小马过河Ai-ToolBox over a local, token-authenticated loopback connection that is off by default; the user must enable it once in Settings → Local CLI. Run `node bin/xiaoma-guohe.js status` first to confirm connectivity, then `node bin/xiaoma-guohe.js --help` (and `... <command> --help`) for the full command reference — that help text, not this file, is the source of truth for available commands and flags.
 
 ## 版本号
 

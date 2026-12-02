@@ -30,8 +30,8 @@ import { NATIVE_TAB_BAR_CLASS, supportsNativeTabBar } from './lib/mobile/native-
  * 初始化 Ionic
  */
 export async function setupIonic(app: App) {
-  document.documentElement.classList.add('ai-gist-mobile')
-  document.body.classList.add('ai-gist-mobile')
+  document.documentElement.classList.add('xiaoma-guohe-mobile')
+  document.body.classList.add('xiaoma-guohe-mobile')
 
   // Web 移动版没有原生平台信息，Ionic 默认会回退到 Material Design。
   // 只为 Web 移动壳固定 iOS 模式；原生 Android/iOS 继续使用平台默认行为。

@@ -26,8 +26,8 @@ import type { ExportResult } from '@shared/types/data-management';
 import { DatabaseServiceManager } from './database-manager.service';
 import i18n from '../../i18n';
 
-const WEB_BACKUPS_KEY = 'ai-gist:web:local-backups';
-const WEB_BACKUP_DB_NAME = 'ai-gist-local-backups';
+const WEB_BACKUPS_KEY = 'xiaoma-guohe:web:local-backups';
+const WEB_BACKUP_DB_NAME = 'xiaoma-guohe-local-backups';
 const WEB_BACKUP_STORE_NAME = 'backups';
 const LOCAL_BACKUP_DIRECTORY = 'backups';
 

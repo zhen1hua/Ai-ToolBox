@@ -345,7 +345,7 @@ describe('MobileCloudBackupService', () => {
       await saveConfig(service)
 
       const backupFile = makeDesktopBackupFile('abc12345')
-      const xml = makePropfindXml([{ name: 'backup-abc12345.json', path: '/backup/AI-Gist-Backup/backup-abc12345.json' }])
+      const xml = makePropfindXml([{ name: 'backup-abc12345.json', path: '/backup/xiaoma-guohe-Backup/backup-abc12345.json' }])
 
       mockCapacitorHttp.request
         .mockResolvedValueOnce({ status: 207, data: xml })           // PROPFIND
@@ -371,7 +371,7 @@ describe('MobileCloudBackupService', () => {
       await saveConfig(service)
 
       const backupFile = makeDesktopBackupFile('abc12345')
-      const xml = makePropfindXml([{ name: 'backup-abc12345.json', path: '/backup/AI-Gist-Backup/backup-abc12345.json' }])
+      const xml = makePropfindXml([{ name: 'backup-abc12345.json', path: '/backup/xiaoma-guohe-Backup/backup-abc12345.json' }])
 
       mockCapacitorHttp.request
         .mockResolvedValueOnce({ status: 207, data: xml })
@@ -383,7 +383,7 @@ describe('MobileCloudBackupService', () => {
       // 第二次调用是 GET 文件，协议头之后不应有双斜杠
       const getUrl = mockCapacitorHttp.request.mock.calls[1][0].url
       expect(getUrl.replace(/^https?:\/\//, '')).not.toContain('//')
-      expect(getUrl).toContain('/AI-Gist-Backup/')
+      expect(getUrl).toContain('/xiaoma-guohe-Backup/')
     })
   })
 
@@ -407,7 +407,7 @@ describe('MobileCloudBackupService', () => {
       const putCall = mockCapacitorHttp.request.mock.calls.find((call: any[]) => call[0].method === 'PUT')![0]
       expect(putCall.method).toBe('PUT')
       expect(putCall.url.replace(/^https?:\/\//, '')).not.toContain('//')
-      expect(putCall.url).toContain('/AI-Gist-Backup/')
+      expect(putCall.url).toContain('/xiaoma-guohe-Backup/')
     })
 
     it('上传失败（401）时返回错误', async () => {
@@ -481,8 +481,8 @@ describe('MobileCloudBackupService', () => {
         .filter((call: any) => call.method === 'GET')
         .map((call: any) => call.url)
       expect(getUrls).toEqual([
-        'https://dav.example.com/backup/AI-Gist-Backup/sync-manifest.json',
-        'https://dav.example.com/backup/AI-Gist-Backup/sync-manifest.backup.json'
+        'https://dav.example.com/backup/xiaoma-guohe-Backup/sync-manifest.json',
+        'https://dav.example.com/backup/xiaoma-guohe-Backup/sync-manifest.backup.json'
       ])
     })
 
@@ -501,10 +501,10 @@ describe('MobileCloudBackupService', () => {
         .map((call: any[]) => call[0])
         .filter((call: any) => call.method === 'PUT')
       expect(putCalls.map((call: any) => call.url)).toEqual([
-        'https://dav.example.com/backup/AI-Gist-Backup/sync-manifest.json',
-        'https://dav.example.com/backup/AI-Gist-Backup/sync-manifest.backup.json'
+        'https://dav.example.com/backup/xiaoma-guohe-Backup/sync-manifest.json',
+        'https://dav.example.com/backup/xiaoma-guohe-Backup/sync-manifest.backup.json'
       ])
-      expect(JSON.parse(putCalls[0].data).kind).toBe('ai-gist-cloud-sync-manifest')
+      expect(JSON.parse(putCalls[0].data).kind).toBe('xiaoma-guohe-cloud-sync-manifest')
     })
 
     it('WebDAV manifest 先发布主文件，备份副本写入失败时返回错误', async () => {
@@ -524,7 +524,7 @@ describe('MobileCloudBackupService', () => {
         .map((call: any[]) => call[0])
         .filter((call: any) => call.method === 'PUT')
       expect(putCalls.map((call: any) => call.url)).toEqual([
-        'https://dav.example.com/backup/AI-Gist-Backup/sync-manifest.json'
+        'https://dav.example.com/backup/xiaoma-guohe-Backup/sync-manifest.json'
       ])
     })
 
@@ -575,8 +575,8 @@ describe('MobileCloudBackupService', () => {
         .filter((call: any) => call.method === 'GET')
         .map((call: any) => call.url)
       expect(getUrls).toEqual([
-        'https://dav.example.com/backup/AI-Gist-Backup/sync-manifest.json',
-        'https://dav.example.com/backup/AI-Gist-Backup/sync-manifest.backup.json'
+        'https://dav.example.com/backup/xiaoma-guohe-Backup/sync-manifest.json',
+        'https://dav.example.com/backup/xiaoma-guohe-Backup/sync-manifest.backup.json'
       ])
     })
 
@@ -585,7 +585,7 @@ describe('MobileCloudBackupService', () => {
         ...webdavConfig,
         id: 'cfg-icloud',
         type: 'icloud',
-        path: 'AI-Gist-Backup'
+        path: 'xiaoma-guohe-Backup'
       } as any)
 
       const manifest = createEmptyCloudSyncManifest('2026-03-12T00:00:00.000Z')
@@ -593,8 +593,8 @@ describe('MobileCloudBackupService', () => {
 
       expect(result.success).toBe(true)
       expect((Filesystem.writeFile as any).mock.calls.map((call: any[]) => call[0].path)).toEqual([
-        'AI-Gist-Backup/sync-manifest.json',
-        'AI-Gist-Backup/sync-manifest.backup.json'
+        'xiaoma-guohe-Backup/sync-manifest.json',
+        'xiaoma-guohe-Backup/sync-manifest.backup.json'
       ])
     })
 
@@ -603,7 +603,7 @@ describe('MobileCloudBackupService', () => {
         ...webdavConfig,
         id: 'cfg-icloud',
         type: 'icloud',
-        path: 'AI-Gist-Backup'
+        path: 'xiaoma-guohe-Backup'
       } as any)
       const backupManifest = {
         ...createEmptyCloudSyncManifest('2026-03-12T00:00:00.000Z'),
@@ -623,8 +623,8 @@ describe('MobileCloudBackupService', () => {
 
       expect(manifest.latestSnapshot?.revision).toBe('icloud-backup-rev')
       expect((Filesystem.readFile as any).mock.calls.map((call: any[]) => call[0].path)).toEqual([
-        'AI-Gist-Backup/sync-manifest.json',
-        'AI-Gist-Backup/sync-manifest.backup.json'
+        'xiaoma-guohe-Backup/sync-manifest.json',
+        'xiaoma-guohe-Backup/sync-manifest.backup.json'
       ])
     })
 
@@ -633,7 +633,7 @@ describe('MobileCloudBackupService', () => {
         ...webdavConfig,
         id: 'cfg-icloud',
         type: 'icloud',
-        path: 'AI-Gist-Backup'
+        path: 'xiaoma-guohe-Backup'
       } as any)
       const files = installICloudMemoryFilesystem()
       const imageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lZ2nNwAAAABJRU5ErkJggg=='
@@ -664,9 +664,9 @@ describe('MobileCloudBackupService', () => {
       const result = await service.saveCloudSyncSnapshot('cfg-icloud', snapshot)
 
       expect(result.success).toBe(true)
-      const snapshotPath = `AI-Gist-Backup/sync/snapshots/${getCloudSyncSnapshotFileName('icloud-snapshot-rev')}`
+      const snapshotPath = `xiaoma-guohe-Backup/sync/snapshots/${getCloudSyncSnapshotFileName('icloud-snapshot-rev')}`
       const rawSnapshotFile = JSON.parse(files.get(snapshotPath)!)
-      expect(rawSnapshotFile.kind).toBe('ai-gist-cloud-sync-snapshot')
+      expect(rawSnapshotFile.kind).toBe('xiaoma-guohe-cloud-sync-snapshot')
       expect(rawSnapshotFile.snapshot.data.prompts[0].imageBlobs).toEqual([imageDataUrl])
       expect(rawSnapshotFile.snapshot.data.promptHistories[0].imageBlobs).toEqual([imageDataUrl])
 
@@ -691,7 +691,7 @@ describe('MobileCloudBackupService', () => {
         ...webdavConfig,
         id: 'cfg-icloud',
         type: 'icloud',
-        path: 'AI-Gist-Backup'
+        path: 'xiaoma-guohe-Backup'
       } as any)
       const files = installICloudMemoryFilesystem()
       const remoteSnapshot = createCloudSyncSnapshot(mockExportData, 'ios-device', 'icloud-remote-rev')
@@ -700,8 +700,8 @@ describe('MobileCloudBackupService', () => {
         latestSnapshot: remoteSnapshot,
         baseSnapshot: remoteSnapshot
       }
-      files.set('AI-Gist-Backup/sync-manifest.json', JSON.stringify(remoteManifest))
-      files.set('AI-Gist-Backup/sync-manifest.backup.json', JSON.stringify(remoteManifest))
+      files.set('xiaoma-guohe-Backup/sync-manifest.json', JSON.stringify(remoteManifest))
+      files.set('xiaoma-guohe-Backup/sync-manifest.backup.json', JSON.stringify(remoteManifest))
 
       const nextSnapshot = createCloudSyncSnapshot({
         ...mockExportData,
@@ -722,7 +722,7 @@ describe('MobileCloudBackupService', () => {
         conflict: true,
         currentRevision: 'icloud-remote-rev'
       })
-      expect(JSON.parse(files.get('AI-Gist-Backup/sync-manifest.json')!).latestSnapshot.revision)
+      expect(JSON.parse(files.get('xiaoma-guohe-Backup/sync-manifest.json')!).latestSnapshot.revision)
         .toBe('icloud-remote-rev')
     })
   })
@@ -766,10 +766,10 @@ describe('MobileCloudBackupService', () => {
     it('拒绝路径穿越及 sync-v2 命名空间之外的访问', async () => {
       await saveConfig(service)
       const invalid = [
-        '/AI-Gist-Backup/sync-v2/../secret',
-        '/AI-Gist-Backup/sync-v2/%2e%2e/secret',
-        '/AI-Gist-Backup/sync-v2\\secret',
-        '/AI-Gist-Backup/sync/manifest.json'
+        '/xiaoma-guohe-Backup/sync-v2/../secret',
+        '/xiaoma-guohe-Backup/sync-v2/%2e%2e/secret',
+        '/xiaoma-guohe-Backup/sync-v2\\secret',
+        '/xiaoma-guohe-Backup/sync/manifest.json'
       ]
       for (const path of invalid) {
         await expect(service.readCloudSyncV2Object('cfg-1', path)).rejects.toThrow(/sync-v2/)
@@ -785,7 +785,7 @@ describe('MobileCloudBackupService', () => {
         ...webdavConfig,
         id: 'cfg-icloud',
         type: 'icloud',
-        path: 'AI-Gist-Backup'
+        path: 'xiaoma-guohe-Backup'
       } as any)
       const files = installICloudMemoryFilesystem()
       const path = getCloudSyncV2ArtifactPath('blobs', 'blob:sha256:mobile')
@@ -796,7 +796,7 @@ describe('MobileCloudBackupService', () => {
       expect(await service.listCloudSyncV2Objects('cfg-icloud', getCloudSyncV2DirectoryPath()))
         .toEqual([expect.objectContaining({ path })])
       await service.deleteCloudSyncV2Object('cfg-icloud', path)
-      expect(files.has('AI-Gist-Backup/sync-v2/blobs/blob~3Asha256~3Amobile.bin')).toBe(false)
+      expect(files.has('xiaoma-guohe-Backup/sync-v2/blobs/blob~3Asha256~3Amobile.bin')).toBe(false)
     })
 
     it('iCloud 缺少原子 CAS 时安全拒绝条件写入', async () => {
@@ -804,10 +804,10 @@ describe('MobileCloudBackupService', () => {
         ...webdavConfig,
         id: 'cfg-icloud',
         type: 'icloud',
-        path: 'AI-Gist-Backup'
+        path: 'xiaoma-guohe-Backup'
       } as any)
       const files = installICloudMemoryFilesystem()
-      files.set('AI-Gist-Backup/sync-v2/manifest.json', btoa('old'))
+      files.set('xiaoma-guohe-Backup/sync-v2/manifest.json', btoa('old'))
 
       expect(await service.writeCloudSyncV2Object(
         'cfg-icloud',
@@ -815,7 +815,7 @@ describe('MobileCloudBackupService', () => {
         new Uint8Array([110, 101, 119]),
         { expectedEtag: '"old"' }
       )).toEqual({ status: 'precondition_failed' })
-      expect(files.get('AI-Gist-Backup/sync-v2/manifest.json')).toBe(btoa('old'))
+      expect(files.get('xiaoma-guohe-Backup/sync-v2/manifest.json')).toBe(btoa('old'))
       expect(Filesystem.writeFile).not.toHaveBeenCalled()
     })
   })
@@ -827,7 +827,7 @@ describe('MobileCloudBackupService', () => {
       await saveConfig(service)
 
       const desktopBackup = makeDesktopBackupFile('desktop-001')
-      const xml = makePropfindXml([{ name: 'backup-desktop-001.json', path: '/backup/AI-Gist-Backup/backup-desktop-001.json' }])
+      const xml = makePropfindXml([{ name: 'backup-desktop-001.json', path: '/backup/xiaoma-guohe-Backup/backup-desktop-001.json' }])
 
       mockCapacitorHttp.request
         .mockResolvedValueOnce({ status: 207, data: xml })           // list: PROPFIND
@@ -847,7 +847,7 @@ describe('MobileCloudBackupService', () => {
       await saveConfig(service)
 
       const desktopBackup = makeDesktopBackupFile('desktop-002')
-      const xml = makePropfindXml([{ name: 'backup-desktop-002.json', path: '/backup/AI-Gist-Backup/backup-desktop-002.json' }])
+      const xml = makePropfindXml([{ name: 'backup-desktop-002.json', path: '/backup/xiaoma-guohe-Backup/backup-desktop-002.json' }])
 
       mockCapacitorHttp.request
         .mockResolvedValueOnce({ status: 207, data: xml })
@@ -880,7 +880,7 @@ describe('MobileCloudBackupService', () => {
 
       const backupId = backupResult.backupInfo!.id
       const mobileBackup = makeMobileBackupFile(backupId)
-      const xml = makePropfindXml([{ name: `backup-${backupId}.json`, path: `/backup/AI-Gist-Backup/backup-${backupId}.json` }])
+      const xml = makePropfindXml([{ name: `backup-${backupId}.json`, path: `/backup/xiaoma-guohe-Backup/backup-${backupId}.json` }])
 
       // 恢复
       mockCapacitorHttp.request.mockReset()
@@ -904,7 +904,7 @@ describe('MobileCloudBackupService', () => {
       await saveConfig(service)
 
       const backupFile = makeDesktopBackupFile('del-001')
-      const xml = makePropfindXml([{ name: 'backup-del-001.json', path: '/backup/AI-Gist-Backup/backup-del-001.json' }])
+      const xml = makePropfindXml([{ name: 'backup-del-001.json', path: '/backup/xiaoma-guohe-Backup/backup-del-001.json' }])
 
       mockCapacitorHttp.request
         .mockResolvedValueOnce({ status: 207, data: xml })
@@ -926,7 +926,7 @@ describe('MobileCloudBackupService', () => {
       const result = await service.deleteCloudBackup('cfg-1', {
         id: 'direct-001',
         name: 'backup-direct-001',
-        cloudPath: '/AI-Gist-Backup/backup-direct-001.json'
+        cloudPath: '/xiaoma-guohe-Backup/backup-direct-001.json'
       })
 
       expect(result.success).toBe(true)
@@ -1058,7 +1058,7 @@ describe('MobileCloudBackupService — Android 平台', () => {
 
     const backupFile = makeDesktopBackupFile('android-001')
     const xml = makePropfindXml([
-      { name: 'backup-android-001.json', path: '/backup/AI-Gist-Backup/backup-android-001.json' }
+      { name: 'backup-android-001.json', path: '/backup/xiaoma-guohe-Backup/backup-android-001.json' }
     ])
 
     mockWebDavPropfind
@@ -1070,7 +1070,7 @@ describe('MobileCloudBackupService — Android 平台', () => {
 
     expect(backups).toHaveLength(1)
     expect(backups[0].id).toBe('android-001')
-    expect(backups[0].cloudPath).toContain('/AI-Gist-Backup/')
+    expect(backups[0].cloudPath).toContain('/xiaoma-guohe-Backup/')
     expect(mockWebDavPropfind).toHaveBeenCalled()
   })
 
@@ -1110,8 +1110,8 @@ describe('MobileCloudBackupService — Android 平台', () => {
     expect(result.success).toBe(true)
     expect(mockWebDavRequest.mock.calls[0][0].method).toBe('MKCOL')
     const putCall = mockWebDavRequest.mock.calls.find((call: any[]) => call[0].method === 'PUT')![0]
-    expect(putCall.url).toContain('/AI-Gist-Backup/')
-    expect(result.backupInfo?.cloudPath).toContain('/AI-Gist-Backup/')
+    expect(putCall.url).toContain('/xiaoma-guohe-Backup/')
+    expect(result.backupInfo?.cloudPath).toContain('/xiaoma-guohe-Backup/')
   })
 
   it('通过原生 PROPFIND 找到备份并下载恢复', async () => {
@@ -1119,7 +1119,7 @@ describe('MobileCloudBackupService — Android 平台', () => {
 
     const backupFile = makeDesktopBackupFile('android-restore-001')
     const xml = makePropfindXml([
-      { name: 'backup-android-restore-001.json', path: '/backup/AI-Gist-Backup/backup-android-restore-001.json' }
+      { name: 'backup-android-restore-001.json', path: '/backup/xiaoma-guohe-Backup/backup-android-restore-001.json' }
     ])
 
     mockWebDavPropfind
@@ -1141,7 +1141,7 @@ describe('MobileCloudBackupService — Android 平台', () => {
 
     const backupFile = makeDesktopBackupFile('android-del-001')
     const xml = makePropfindXml([
-      { name: 'backup-android-del-001.json', path: '/backup/AI-Gist-Backup/backup-android-del-001.json' }
+      { name: 'backup-android-del-001.json', path: '/backup/xiaoma-guohe-Backup/backup-android-del-001.json' }
     ])
 
     mockWebDavPropfind
@@ -1155,6 +1155,6 @@ describe('MobileCloudBackupService — Android 平台', () => {
 
     expect(result.success).toBe(true)
     const deleteCall = mockWebDavRequest.mock.calls.find((call: any[]) => call[0].method === 'DELETE')![0]
-    expect(deleteCall.url).toContain('/AI-Gist-Backup/')
+    expect(deleteCall.url).toContain('/xiaoma-guohe-Backup/')
   })
 })

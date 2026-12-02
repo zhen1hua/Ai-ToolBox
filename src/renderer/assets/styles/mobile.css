@@ -1,4 +1,4 @@
-html.ai-gist-mobile {
+html.xiaoma-guohe-mobile {
   --mobile-page-gutter: 16px;
   --mobile-touch-target: 44px;
   --mobile-surface-border: var(--border-default);
@@ -40,19 +40,19 @@ html.ai-gist-mobile {
 }
 
 /* Ionic 深色色板给 ion-modal 单独换了一套底色，这里改回令牌：弹层画布 + 主表面工具栏 */
-html.ai-gist-mobile.ion-palette-dark ion-modal {
+html.xiaoma-guohe-mobile.ion-palette-dark ion-modal {
   --ion-background-color: var(--surface-body);
   --ion-toolbar-background: var(--surface-primary);
   --ion-toolbar-border-color: var(--border-default);
 }
 
-body.ai-gist-mobile {
+body.xiaoma-guohe-mobile {
   overscroll-behavior-y: none;
   -webkit-font-smoothing: antialiased;
   font-size: var(--mobile-font-size-body);
 }
 
-html.ai-gist-mobile ion-content {
+html.xiaoma-guohe-mobile ion-content {
   --background: var(--surface-body);
   --padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
   /*
@@ -66,28 +66,28 @@ html.ai-gist-mobile ion-content {
   --ion-safe-area-right: 0px;
 }
 
-html.ai-gist-mobile ion-content::part(scroll) {
+html.xiaoma-guohe-mobile ion-content::part(scroll) {
   padding-left: calc(var(--padding-start, 0px) + env(safe-area-inset-left, 0px));
   padding-right: calc(var(--padding-end, 0px) + env(safe-area-inset-right, 0px));
 }
 
-html.ai-gist-mobile ion-toolbar {
+html.xiaoma-guohe-mobile ion-toolbar {
   --background: var(--surface-primary);
   --border-color: var(--border-default);
   --min-height: 52px;
 }
 
-html.ai-gist-mobile ion-item {
+html.xiaoma-guohe-mobile ion-item {
   --background: var(--surface-primary);
   --border-color: var(--border-default);
   --min-height: var(--mobile-touch-target);
 }
 
-html.ai-gist-mobile ion-list {
+html.xiaoma-guohe-mobile ion-list {
   background: var(--surface-primary);
 }
 
-html.ai-gist-mobile ion-card {
+html.xiaoma-guohe-mobile ion-card {
   --background: var(--surface-primary);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
@@ -98,17 +98,17 @@ html.ai-gist-mobile ion-card {
  * 统一排版
  * ------------------------------------------------------------------ */
 
-html.ai-gist-mobile ion-title {
+html.xiaoma-guohe-mobile ion-title {
   font-size: var(--mobile-font-size-title);
   font-weight: 600;
 }
 
-html.ai-gist-mobile ion-title.title-large {
+html.xiaoma-guohe-mobile ion-title.title-large {
   font-size: var(--mobile-font-size-display);
   font-weight: 700;
 }
 
-html.ai-gist-mobile ion-list-header {
+html.xiaoma-guohe-mobile ion-list-header {
   min-height: 34px;
   align-items: flex-end;
   font-size: var(--mobile-font-size-footnote);
@@ -118,93 +118,93 @@ html.ai-gist-mobile ion-list-header {
   color: var(--content-secondary);
 }
 
-html.ai-gist-mobile ion-list-header ion-label {
+html.xiaoma-guohe-mobile ion-list-header ion-label {
   margin-top: 16px;
   margin-bottom: 6px;
   font-size: inherit;
   font-weight: inherit;
 }
 
-html.ai-gist-mobile ion-item,
-html.ai-gist-mobile ion-label,
-html.ai-gist-mobile ion-input,
-html.ai-gist-mobile ion-textarea,
-html.ai-gist-mobile ion-select,
-html.ai-gist-mobile ion-card-content,
-html.ai-gist-mobile ion-item-option {
+html.xiaoma-guohe-mobile ion-item,
+html.xiaoma-guohe-mobile ion-label,
+html.xiaoma-guohe-mobile ion-input,
+html.xiaoma-guohe-mobile ion-textarea,
+html.xiaoma-guohe-mobile ion-select,
+html.xiaoma-guohe-mobile ion-card-content,
+html.xiaoma-guohe-mobile ion-item-option {
   font-size: var(--mobile-font-size-body);
 }
 
-html.ai-gist-mobile ion-label.ion-text-wrap {
+html.xiaoma-guohe-mobile ion-label.ion-text-wrap {
   font-size: var(--mobile-font-size-body);
   line-height: var(--mobile-line-height-normal);
 }
 
-html.ai-gist-mobile ion-label h1 {
+html.xiaoma-guohe-mobile ion-label h1 {
   font-size: var(--mobile-font-size-title);
   font-weight: 600;
   line-height: var(--mobile-line-height-tight);
 }
 
-html.ai-gist-mobile ion-label h2,
-html.ai-gist-mobile ion-label h3,
-html.ai-gist-mobile ion-label h4,
-html.ai-gist-mobile ion-label h5,
-html.ai-gist-mobile ion-label h6 {
+html.xiaoma-guohe-mobile ion-label h2,
+html.xiaoma-guohe-mobile ion-label h3,
+html.xiaoma-guohe-mobile ion-label h4,
+html.xiaoma-guohe-mobile ion-label h5,
+html.xiaoma-guohe-mobile ion-label h6 {
   font-size: var(--mobile-font-size-body);
   font-weight: 600;
   line-height: var(--mobile-line-height-normal);
 }
 
-html.ai-gist-mobile ion-label p {
+html.xiaoma-guohe-mobile ion-label p {
   font-size: var(--mobile-font-size-footnote);
   line-height: var(--mobile-line-height-normal);
 }
 
-html.ai-gist-mobile ion-note {
+html.xiaoma-guohe-mobile ion-note {
   font-size: var(--mobile-font-size-footnote);
 }
 
-html.ai-gist-mobile ion-badge {
+html.xiaoma-guohe-mobile ion-badge {
   font-size: var(--mobile-font-size-caption);
   font-weight: 600;
 }
 
-html.ai-gist-mobile ion-chip {
+html.xiaoma-guohe-mobile ion-chip {
   height: 26px;
   padding-inline: 10px;
   font-size: var(--mobile-font-size-footnote);
 }
 
-html.ai-gist-mobile ion-chip[size="small"] {
+html.xiaoma-guohe-mobile ion-chip[size="small"] {
   height: 22px;
   padding-inline: 8px;
   font-size: var(--mobile-font-size-caption);
 }
 
-html.ai-gist-mobile ion-chip ion-label {
+html.xiaoma-guohe-mobile ion-chip ion-label {
   font-size: inherit;
 }
 
-html.ai-gist-mobile ion-chip ion-icon {
+html.xiaoma-guohe-mobile ion-chip ion-icon {
   font-size: 1.15em;
 }
 
-html.ai-gist-mobile ion-button {
+html.xiaoma-guohe-mobile ion-button {
   font-size: var(--mobile-font-size-body);
   font-weight: 500;
 }
 
-html.ai-gist-mobile ion-button[size="small"] {
+html.xiaoma-guohe-mobile ion-button[size="small"] {
   font-size: var(--mobile-font-size-footnote);
 }
 
-html.ai-gist-mobile ion-item > ion-icon[slot="start"],
-html.ai-gist-mobile ion-item > ion-icon[slot="end"] {
+html.xiaoma-guohe-mobile ion-item > ion-icon[slot="start"],
+html.xiaoma-guohe-mobile ion-item > ion-icon[slot="end"] {
   font-size: var(--mobile-icon-size);
 }
 
-html.ai-gist-mobile ion-searchbar .searchbar-input {
+html.xiaoma-guohe-mobile ion-searchbar .searchbar-input {
   font-size: var(--mobile-font-size-body);
 }
 
@@ -212,16 +212,16 @@ html.ai-gist-mobile ion-searchbar .searchbar-input {
  * 空状态是多个移动端页面共用的结构（.empty-container），
  * 字号集中在这里定义，页面里的 scoped 样式只负责布局，避免各页面各写一套字号。
  */
-html.ai-gist-mobile .empty-icon {
+html.xiaoma-guohe-mobile .empty-icon {
   font-size: var(--mobile-empty-icon-size);
 }
 
-html.ai-gist-mobile .empty-text {
+html.xiaoma-guohe-mobile .empty-text {
   font-size: var(--mobile-font-size-title);
   font-weight: 600;
 }
 
-html.ai-gist-mobile .empty-description {
+html.xiaoma-guohe-mobile .empty-description {
   max-width: 260px;
   margin: 0 0 var(--spacing-2xl);
   color: var(--content-secondary);
@@ -233,7 +233,7 @@ html.ai-gist-mobile .empty-description {
  * 空状态插画：线稿 + 单一强调色，与 ion-icon 的描边风格保持同一视觉重量。
  * 具体图形见 components/mobile/illustrations/*.vue，这里只统一尺寸与间距。
  */
-html.ai-gist-mobile .mobile-empty-illustration {
+html.xiaoma-guohe-mobile .mobile-empty-illustration {
   width: var(--mobile-illustration-size);
   height: auto;
   margin-bottom: var(--spacing-lg);
@@ -246,7 +246,7 @@ html.ai-gist-mobile .mobile-empty-illustration {
  * 导致图标看上去偏移、不居中。这里统一解除这两条约束。
  * ------------------------------------------------------------------ */
 
-html.ai-gist-mobile ion-segment-button {
+html.xiaoma-guohe-mobile ion-segment-button {
   --padding-top: 0;
   --padding-bottom: 0;
   min-width: 0;
@@ -254,21 +254,21 @@ html.ai-gist-mobile ion-segment-button {
   line-height: 1;
 }
 
-html.ai-gist-mobile ion-segment-button ion-icon {
+html.xiaoma-guohe-mobile ion-segment-button ion-icon {
   font-size: var(--mobile-icon-size);
 }
 
-html.ai-gist-mobile ion-segment-button ion-label {
+html.xiaoma-guohe-mobile ion-segment-button ion-label {
   line-height: 1.2;
   font-size: inherit;
 }
 
-html.ai-gist-mobile ion-modal ion-content {
+html.xiaoma-guohe-mobile ion-modal ion-content {
   --background: var(--surface-body);
   --padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
 }
 
-html.ai-gist-mobile ion-searchbar {
+html.xiaoma-guohe-mobile ion-searchbar {
   --background: var(--surface-secondary);
   --color: var(--content-primary);
   --placeholder-color: var(--content-secondary);
@@ -277,14 +277,14 @@ html.ai-gist-mobile ion-searchbar {
   padding-inline-end: 12px;
 }
 
-html.ai-gist-mobile ion-alert,
-html.ai-gist-mobile ion-action-sheet,
-html.ai-gist-mobile ion-loading,
-html.ai-gist-mobile ion-picker {
+html.xiaoma-guohe-mobile ion-alert,
+html.xiaoma-guohe-mobile ion-action-sheet,
+html.xiaoma-guohe-mobile ion-loading,
+html.xiaoma-guohe-mobile ion-picker {
   --background: var(--surface-primary);
 }
 
 /* 弹窗文案使用纯文本（未开启 Ionic innerHTMLTemplatesEnabled），保留其中的换行 */
-html.ai-gist-mobile ion-alert.mobile-alert-preserve-lines .alert-message {
+html.xiaoma-guohe-mobile ion-alert.mobile-alert-preserve-lines .alert-message {
   white-space: pre-line;
 }

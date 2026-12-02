@@ -23,7 +23,7 @@ export interface MysqlSyncConnection {
 export interface MysqlSyncConfig extends MysqlSyncConnection {
   /** 同步空间：多台机器填同一个值才视为同一份数据 */
   workspaceId: string
-  /** 表名前缀，默认 aigist_，避免与库里其它表冲突 */
+  /** 表名前缀，默认 xiaoma_，避免与库里其它表冲突 */
   tablePrefix: string
   /** 是否启用这条同步通道 */
   enabled: boolean
@@ -78,12 +78,12 @@ export interface MysqlEnsureSchemaResult extends MysqlSyncResult {
   tables?: string[]
 }
 
-/** 默认配置：端口 3306、启用 TLS、表前缀 aigist_ */
+/** 默认配置：端口 3306、启用 TLS、表前缀 xiaoma_ */
 export const DEFAULT_MYSQL_SYNC_CONFIG: Omit<MysqlSyncConfig, 'host' | 'user' | 'database' | 'workspaceId'> = {
   port: 3306,
   ssl: true,
   allowSelfSigned: false,
-  tablePrefix: 'aigist_',
+  tablePrefix: 'xiaoma_',
   enabled: true
 }
 

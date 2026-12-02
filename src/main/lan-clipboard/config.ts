@@ -1,5 +1,5 @@
 /**
- * 局域网剪贴板共享的配置（~/.ai-gist/lan-clipboard-config.json）。
+ * 局域网剪贴板共享的配置（~/.xiaoma-guohe/lan-clipboard-config.json）。
  *
  * 这里保存三样东西：本机身份（deviceId / deviceName）、监听端口、以及配对过的
  * 设备密钥。deviceId 必须跨重启稳定 —— 一旦重新生成，所有已配对设备都会认不出
@@ -19,7 +19,7 @@ import {
   type LanClipboardDirectoryEntry
 } from '../../shared/lan-clipboard/protocol';
 
-const CONFIG_DIR = '.ai-gist';
+const CONFIG_DIR = '.xiaoma-guohe';
 const CONFIG_FILE = 'lan-clipboard-config.json';
 const CONFIG_VERSION = 1;
 const DEVICE_ID_PATTERN = /^[A-Za-z0-9_.:-]{8,64}$/;
@@ -68,7 +68,7 @@ function defaultConfigPath(): string {
   return path.join(baseDir, CONFIG_DIR, CONFIG_FILE);
 }
 
-export function sanitizeDeviceName(name: string, fallback = 'AI Gist'): string {
+export function sanitizeDeviceName(name: string, fallback = '小马过河Ai-ToolBox'): string {
   const collapsed = name.replace(/\s+/gu, ' ').trim().slice(0, 64);
   return collapsed.length > 0 ? collapsed : fallback;
 }

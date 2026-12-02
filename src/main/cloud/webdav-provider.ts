@@ -25,7 +25,7 @@ interface WebDAVModule {
 type RuntimeImporter = <T>(specifier: string) => Promise<T>;
 
 declare global {
-  var __AI_GIST_WEB_DAV_IMPORT__: RuntimeImporter | undefined;
+  var __XIAOMA_GUOHE_WEB_DAV_IMPORT__: RuntimeImporter | undefined;
 }
 
 // TypeScript 会把 CommonJS 目标里的原生动态导入编译成 CommonJS require 调用。
@@ -33,7 +33,7 @@ declare global {
 const preservedRuntimeImport = new Function('specifier', 'return import(specifier)') as RuntimeImporter;
 
 function runtimeImport<T>(specifier: string): Promise<T> {
-  const importOverride = globalThis.__AI_GIST_WEB_DAV_IMPORT__;
+  const importOverride = globalThis.__XIAOMA_GUOHE_WEB_DAV_IMPORT__;
   if (typeof importOverride === 'function') {
     return importOverride<T>(specifier);
   }
@@ -58,7 +58,7 @@ const CONSTANTS = {
     ROOT: '/',
     DEFAULT_DIR: '/'
   },
-  BACKUP_DIR: 'AI-Gist-Backup',
+  BACKUP_DIR: 'xiaoma-guohe-Backup',
   REQUEST_TIMEOUT_MS: 30_000,
   ERROR_MESSAGES: {
     CLIENT_INIT_FAILED: 'WebDAV 客户端初始化失败',
@@ -168,7 +168,7 @@ export class WebDAVProvider implements CloudStorageProvider {
       const probeDir = this.getDefaultBackupDirectory();
       const probePath = this.joinRemotePath(
         probeDir,
-        `.ai-gist-webdav-test-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+        `.xiaoma-guohe-webdav-test-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
       );
       const probeData = Buffer.from(JSON.stringify({ ok: true, createdAt: new Date().toISOString() }), 'utf-8');
 
@@ -459,7 +459,7 @@ export class WebDAVProvider implements CloudStorageProvider {
   }
 
   /**
-   * 如果配置 URL 已经指向 AI-Gist-Backup，就直接在该 URL 下写入；否则使用子目录。
+   * 如果配置 URL 已经指向 xiaoma-guohe-Backup，就直接在该 URL 下写入；否则使用子目录。
    */
   getDefaultBackupDirectory(): string {
     try {
@@ -671,8 +671,8 @@ export class WebDAVProvider implements CloudStorageProvider {
   }
 
   private isDebugLoggingEnabled(): boolean {
-    return process.env.AI_GIST_DEBUG_CLOUD === '1' ||
-      (process.env.DEBUG || '').split(',').some(scope => scope.trim() === 'ai-gist:cloud');
+    return process.env.XIAOMA_GUOHE_DEBUG_CLOUD === '1' ||
+      (process.env.DEBUG || '').split(',').some(scope => scope.trim() === 'xiaoma-guohe:cloud');
   }
 
   private logOperationError(message: string, error: unknown): void {

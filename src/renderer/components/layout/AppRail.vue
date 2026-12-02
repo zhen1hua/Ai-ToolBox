@@ -1,6 +1,6 @@
 <template>
   <nav class="app-rail" :aria-label="t('mainPage.rail.navigation')">
-    <img :src="appIcon" class="app-rail__logo" alt="AI Gist" />
+    <img :src="appIcon" class="app-rail__logo" alt="小马过河Ai-ToolBox" />
 
     <NTooltip v-for="item in primaryItems" :key="item.key" placement="right" :show-arrow="false">
       <template #trigger>

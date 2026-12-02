@@ -1,7 +1,7 @@
 /**
  * 本地 CLI 桥接执行器
  *
- * 主进程的 cli-bridge-manager 会把本地 CLI（bin/ai-gist.js）发来的请求通过 IPC
+ * 主进程的 cli-bridge-manager 会把本地 CLI（bin/xiaoma-guohe.js）发来的请求通过 IPC
  * 转发到这里。这里维护一张显式的白名单动作表，每个动作都直接调用已有的
  * PromptService / CategoryService 方法（不新写数据库逻辑），因此 CLI 创建/修改的数据
  * 会和应用内其他数据一样触发 emitDataChange，让正在运行的 UI 实时刷新。

@@ -1,6 +1,6 @@
 /**
  * GitHub 项目库数据服务
- * 继承 BaseDatabaseService，对齐 AI Gist 现有 PromptService/CategoryService 模式
+ * 继承 BaseDatabaseService，对齐 小马过河Ai-ToolBox 现有 PromptService/CategoryService 模式
  * 迁移自 PromptHub 的 SQLite github_projects / github_categories
  */
 

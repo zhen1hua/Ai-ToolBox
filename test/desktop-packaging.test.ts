@@ -183,7 +183,7 @@ describe('desktop packaging', () => {
     expect(masConfig).toContain("identity: 'YANLIN ZHANG (9T93J5B7N6)'");
     expect(masConfig).toContain('...baseConfig.mas');
     expect(builderConfig.mas).toMatchObject({
-      appId: 'com.getaigist.app',
+      appId: 'com.xiaoma.guohe.app',
       target: 'mas',
       // MAS 构建必须关闭 hardened runtime：Electron 的 V8 需要 JIT 内存，
       // 开启后上架版本会启动即崩溃（见 config/electron-builder.mas.js 的注释）。
@@ -208,7 +208,7 @@ describe('desktop packaging', () => {
     expect(inheritedEntitlements).toContain('com.apple.security.inherit');
     const workflow = readFileSync(resolve(root, '.github/workflows/build-release.yml'), 'utf8');
     expect(workflow).toContain("github.event.inputs.version == 'mac-store'");
-    expect(workflow).toContain('dist/**/AI-Gist-*-Mac-App-Store-*.pkg');
+    expect(workflow).toContain('dist/**/小马过河Ai-ToolBox-*-Mac-App-Store-*.pkg');
     expect(workflow).toContain('Upload to App Store Connect');
   });
 
@@ -219,14 +219,14 @@ describe('desktop packaging', () => {
 
     expect(packageJson.scripts['build:store:win']).toContain('--win appx --x64 --arm64');
     expect(builderConfig.appx).toMatchObject({
-      applicationId: 'AIGist',
-      identityName: 'YarinZ.AIGist-PromptManager',
+      applicationId: 'XiaomaGuohe',
+      identityName: 'YarinZ.XiaomaGuohe-Toolbox',
       publisher: 'CN=B0E00209-75E9-44EE-B4B3-F71D2E3B4634',
       publisherDisplayName: 'Yarin Z',
-      displayName: 'AI Gist'
+      displayName: '小马过河Ai-ToolBox'
     });
     expect(workflow).toContain("github.event.inputs.version == 'store'");
-    expect(workflow).toContain('dist/AI-Gist-*-Windows-Store-*.appx');
+    expect(workflow).toContain('dist/小马过河Ai-ToolBox-*-Windows-Store-*.appx');
   });
 
   it('ships a full-bleed multi-size Windows ICO for shell and installer icons', () => {

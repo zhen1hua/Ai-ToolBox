@@ -132,7 +132,7 @@ describe('iCloud availability', () => {
 
     i18n.global.locale.value = 'en-US'
     expect(localizeICloudAvailability({ available: false, reasonCode: 'icloud-for-windows-missing' }, t).reason)
-      .toBe("iCloud Drive wasn't found. Install iCloud for Windows, turn on iCloud Drive, then restart AI Gist.")
+      .toBe("iCloud Drive wasn't found. Install iCloud for Windows, turn on iCloud Drive, then restart 小马过河Ai-ToolBox.")
     expect(localizeICloudAvailability({ available: false, reasonCode: 'icloud-drive-off' }, t).reason)
       .toContain('turn on iCloud Drive')
 
@@ -153,7 +153,7 @@ describe('iCloud availability', () => {
     expect(await ICloudProvider.isICloudAvailable()).toEqual({ available: false, reasonCode: 'unsupported-platform' })
 
     platform.mockReturnValue('win32')
-    const homedir = vi.spyOn(os.default, 'homedir').mockReturnValue('/nonexistent-ai-gist-home')
+    const homedir = vi.spyOn(os.default, 'homedir').mockReturnValue('/nonexistent-xiaoma-guohe-home')
     expect(await ICloudProvider.isICloudAvailable()).toEqual({ available: false, reasonCode: 'icloud-for-windows-missing' })
 
     platform.mockReturnValue('darwin')

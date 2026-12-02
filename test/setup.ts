@@ -7,11 +7,11 @@ import { beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import { setupTestEnvironment, cleanupTestEnvironment } from './helpers/test-utils'
 
 type RuntimeImportGlobal = typeof globalThis & {
-  __AI_GIST_WEB_DAV_IMPORT__?: <T>(specifier: string) => Promise<T>
+  __XIAOMA_GUOHE_WEB_DAV_IMPORT__?: <T>(specifier: string) => Promise<T>
 }
 
 function installRuntimeImport(): void {
-  ;(globalThis as RuntimeImportGlobal).__AI_GIST_WEB_DAV_IMPORT__ = <T>(specifier: string) =>
+  ;(globalThis as RuntimeImportGlobal).__XIAOMA_GUOHE_WEB_DAV_IMPORT__ = <T>(specifier: string) =>
     import(specifier) as Promise<T>
 }
 
@@ -25,7 +25,7 @@ beforeAll(() => {
 // 全局清理 - 在所有测试结束后执行
 afterAll(() => {
   cleanupTestEnvironment()
-  delete (globalThis as RuntimeImportGlobal).__AI_GIST_WEB_DAV_IMPORT__
+  delete (globalThis as RuntimeImportGlobal).__XIAOMA_GUOHE_WEB_DAV_IMPORT__
   console.log('🎉 测试套件执行完毕')
 })
 

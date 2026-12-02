@@ -22,7 +22,7 @@ import {
   type CloudSyncManifest
 } from '@shared/cloud-sync-manifest'
 
-const MANIFEST_PATH = '/AI-Gist-Backup/sync-manifest.json'
+const MANIFEST_PATH = '/xiaoma-guohe-Backup/sync-manifest.json'
 
 class MemoryStorage {
   private values = new Map<string, string>()
@@ -78,7 +78,7 @@ async function setup(options: WebDAVServerOptions = {}, overrideApi?: (path: str
     updatedAt: '2026-10-29T00:00:00.000Z'
   }
   const storage = new MemoryStorage()
-  storage.setItem('ai-gist:web:cloud-storage-configs', JSON.stringify([config]))
+  storage.setItem('xiaoma-guohe:web:cloud-storage-configs', JSON.stringify([config]))
   const manifestResponseBytes: number[] = []
   const originalFetch = globalThis.fetch
   const hadLocalStorage = Object.prototype.hasOwnProperty.call(globalThis, 'localStorage')
@@ -213,7 +213,7 @@ describe('web sync manifest conditional read (#487)', () => {
     // 后端读主文件失败时会打一条「尝试读取备份副本」的警告，这里是预期的
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     cleanups.push(() => warn.mockRestore())
-    await fsp.writeFile(path.join(webdav.rootDir, 'AI-Gist-Backup', 'sync-manifest.json'), '{"broken":')
+    await fsp.writeFile(path.join(webdav.rootDir, 'xiaoma-guohe-Backup', 'sync-manifest.json'), '{"broken":')
     expect(getCloudSyncManifestRevision(await browser.getCloudSyncManifest(config.id))).toBe('rev-1')
     expect(browser.canCheckSyncManifestCheaply(config.id)).toBe(false)
 

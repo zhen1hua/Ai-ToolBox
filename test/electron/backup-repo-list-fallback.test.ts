@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const hoisted = vi.hoisted(() => {
   const state = {
-    configuredDir: 'H://AI agnet\\AI Gist备份' as string,
+    configuredDir: 'H://AI agnet\\小马过河Ai-ToolBox备份' as string,
     ensureDirError: null as Error | null,
     readdirError: null as Error | null,
   };
@@ -35,7 +35,7 @@ describe('本地备份仓库目录不可用时降级', () => {
     // 通过 local-backup.service 间接拿到 ElectronLocalBackupRepository
     (globalThis as any).window = {
       electronAPI: {
-        app: { getPath: vi.fn(async () => 'C://Users//Test//AppData//Roaming//AI Gist') },
+        app: { getPath: vi.fn(async () => 'C://Users//Test//AppData//Roaming//小马过河Ai-ToolBox') },
         fs: {
           ensureDir: vi.fn(async () => {
             if (hoisted.state.ensureDirError) throw hoisted.state.ensureDirError;

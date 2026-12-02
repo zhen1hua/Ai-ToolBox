@@ -8,7 +8,7 @@ const { defineConfig } = require('vite');
 // 本文件位于 config/，所有路径都以仓库根目录为基准
 const Root = Path.join(__dirname, '..');
 
-function aiGistWebBackendPlugin() {
+function xiaomaGuoheWebBackendPlugin() {
     let apiHandler = null;
 
     const getApiHandler = () => {
@@ -31,7 +31,7 @@ function aiGistWebBackendPlugin() {
     };
 
     return {
-        name: 'ai-gist-web-backend',
+        name: 'xiaoma-guohe-web-backend',
         configureServer: installMiddleware,
         configurePreviewServer: installMiddleware,
     };
@@ -48,7 +48,7 @@ const config = defineConfig({
         outDir: Path.join(Root, 'build', 'web'),
         emptyOutDir: true,
     },
-    plugins: [vuePlugin(), aiGistWebBackendPlugin()],
+    plugins: [vuePlugin(), xiaomaGuoheWebBackendPlugin()],
     define: {
         '__PLATFORM__': JSON.stringify('web'),
         '__APP_PLATFORM__': JSON.stringify('web'),

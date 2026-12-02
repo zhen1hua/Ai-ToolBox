@@ -129,7 +129,7 @@ describe('CloudSyncService', () => {
       deviceName: 'iPhone',
       platform: 'ios'
     })
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain(savedManifest.latestSnapshot.revision)
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain(savedManifest.latestSnapshot.revision)
   })
 
   it('keeps a successful v1 result when an enabled v2 shadow publish fails', async () => {
@@ -247,7 +247,7 @@ describe('CloudSyncService', () => {
       }),
       listCloudSyncSnapshots: vi.fn(async () => [...snapshots.values()].map(snapshot => ({
         revision: snapshot.revision,
-        path: `/AI-Gist-Backup/sync/snapshots/${snapshot.revision}.json`,
+        path: `/xiaoma-guohe-Backup/sync/snapshots/${snapshot.revision}.json`,
         modifiedAt: snapshot.createdAt
       }))),
       deleteCloudSyncSnapshot: vi.fn(async (_storageId: string, target: any) => {
@@ -310,7 +310,7 @@ describe('CloudSyncService', () => {
     }
     let snapshots = Array.from({ length: 25 }, (_, index) => ({
       revision: `snapshot-${index}`,
-      path: `/AI-Gist-Backup/sync/snapshots/snapshot-${index}.json`,
+      path: `/xiaoma-guohe-Backup/sync/snapshots/snapshot-${index}.json`,
       modifiedAt: new Date(Date.UTC(2026, 5, 1, 0, 0, 25 - index)).toISOString()
     }))
     const cloudClient = {
@@ -351,12 +351,12 @@ describe('CloudSyncService', () => {
     const snapshots = [
       {
         revision: currentSnapshot.revision,
-        path: '/AI-Gist-Backup/sync/snapshots/snapshot-current.json',
+        path: '/xiaoma-guohe-Backup/sync/snapshots/snapshot-current.json',
         modifiedAt: '2026-06-01T00:00:02.000Z'
       },
       {
         revision: 'snapshot-stale',
-        path: '/AI-Gist-Backup/sync/snapshots/snapshot-stale.json',
+        path: '/xiaoma-guohe-Backup/sync/snapshots/snapshot-stale.json',
         modifiedAt: '2026-06-01T00:00:01.000Z'
       }
     ]
@@ -604,7 +604,7 @@ describe('CloudSyncService', () => {
       }),
       listCloudSyncSnapshots: vi.fn().mockResolvedValue([{
         revision: remoteSnapshot.revision,
-        path: '/AI-Gist-Backup/sync/snapshots/rev-from-file.json',
+        path: '/xiaoma-guohe-Backup/sync/snapshots/rev-from-file.json',
         modifiedAt: '2026-01-02T00:00:00.000Z'
       }]),
       readCloudSyncSnapshot: vi.fn().mockResolvedValue(remoteSnapshot),
@@ -670,7 +670,7 @@ describe('CloudSyncService', () => {
       getCloudSyncManifest: vi.fn().mockImplementation(async () => cloudManifest),
       listCloudSyncSnapshots: vi.fn().mockResolvedValue([{
         revision: newerSnapshot.revision,
-        path: '/AI-Gist-Backup/sync/snapshots/rev-new-file.json',
+        path: '/xiaoma-guohe-Backup/sync/snapshots/rev-new-file.json',
         modifiedAt: '2026-01-02T00:00:00.000Z'
       }]),
       readCloudSyncSnapshot: vi.fn().mockImplementation(async (_storageId: string, snapshot: any) => {
@@ -805,9 +805,9 @@ describe('CloudSyncService', () => {
     const storageSetSpy = vi.spyOn(storage, 'setItem')
       .mockImplementation((key: string, value: string) => {
         if (
-          key === 'ai_gist_cloud_sync_last_auto_attempt_at' ||
-          key === 'ai_gist_cloud_sync_device_id' ||
-          key.startsWith('ai_gist_cloud_sync_state:')
+          key === 'xiaoma_guohe_cloud_sync_last_auto_attempt_at' ||
+          key === 'xiaoma_guohe_cloud_sync_device_id' ||
+          key.startsWith('xiaoma_guohe_cloud_sync_state:')
         ) {
           throw new Error('QuotaExceededError')
         }
@@ -838,7 +838,7 @@ describe('CloudSyncService', () => {
 
   it('retries local sync state save after clearing noncritical sync cache', async () => {
     const storage = new MemoryStorage()
-    storage.setItem('ai_gist_cloud_sync_conflict_log', JSON.stringify([{
+    storage.setItem('xiaoma_guohe_cloud_sync_conflict_log', JSON.stringify([{
       id: 'entry-1',
       storageId: 'cfg-1',
       detectedAt: '2026-01-01T00:00:00.000Z',
@@ -847,7 +847,7 @@ describe('CloudSyncService', () => {
     let stateSaveAttempts = 0
     vi.spyOn(storage, 'setItem')
       .mockImplementation((key: string, value: string) => {
-        if (key.startsWith('ai_gist_cloud_sync_state:') && stateSaveAttempts === 0) {
+        if (key.startsWith('xiaoma_guohe_cloud_sync_state:') && stateSaveAttempts === 0) {
           stateSaveAttempts += 1
           throw new Error('QuotaExceededError')
         }
@@ -859,16 +859,16 @@ describe('CloudSyncService', () => {
     const result = await service.syncNow('cfg-1')
 
     expect(result.success).toBe(true)
-    expect(removeSpy).toHaveBeenCalledWith('ai_gist_cloud_sync_conflict_log')
-    expect(storage.getItem('ai_gist_cloud_sync_conflict_log')).toBeNull()
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain(result.remoteRevision)
+    expect(removeSpy).toHaveBeenCalledWith('xiaoma_guohe_cloud_sync_conflict_log')
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_conflict_log')).toBeNull()
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain(result.remoteRevision)
   })
 
   it('does not silently downgrade to a revision-only state when the base snapshot exceeds quota', async () => {
     const storage = new MemoryStorage()
     vi.spyOn(storage, 'setItem')
       .mockImplementation((key: string, value: string) => {
-        if (key.startsWith('ai_gist_cloud_sync_state:') && value.includes('"baseSnapshot"')) {
+        if (key.startsWith('xiaoma_guohe_cloud_sync_state:') && value.includes('"baseSnapshot"')) {
           throw new Error('QuotaExceededError')
         }
         MemoryStorage.prototype.setItem.call(storage, key, value)
@@ -881,7 +881,7 @@ describe('CloudSyncService', () => {
 
       expect(result.success).toBe(true)
       expect(result.warnings?.[0]).toContain('完整本地同步基线保存失败')
-      expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toBeNull()
+      expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toBeNull()
     } finally {
       warnSpy.mockRestore()
     }
@@ -890,7 +890,7 @@ describe('CloudSyncService', () => {
   it('stores the complete sync base in IndexedDB metadata instead of localStorage', async () => {
     const storage = new MemoryStorage()
     vi.spyOn(storage, 'setItem').mockImplementation((key: string, value: string) => {
-      if (key.startsWith('ai_gist_cloud_sync_state:')) throw new Error('localStorage quota')
+      if (key.startsWith('xiaoma_guohe_cloud_sync_state:')) throw new Error('localStorage quota')
       MemoryStorage.prototype.setItem.call(storage, key, value)
     })
     const metadata = new Map<string, any>()
@@ -906,9 +906,9 @@ describe('CloudSyncService', () => {
     const result = await service.syncNow('cfg-1')
 
     expect(result.success).toBe(true)
-    const savedState = metadata.get('ai_gist_cloud_sync_state:cfg-1')
+    const savedState = metadata.get('xiaoma_guohe_cloud_sync_state:cfg-1')
     expect(savedState.baseSnapshot.revision).toBe(result.remoteRevision)
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toBeNull()
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toBeNull()
   })
 
   it('keeps the sync base when the upload fails after remote changes were written locally (#484)', async () => {
@@ -973,7 +973,7 @@ describe('CloudSyncService', () => {
     expect(failed.success).toBe(false)
     expect(localData.prompts.map((prompt: any) => prompt.title)).toEqual(['Remote edit 1', 'Local edit 2'])
     expect(database.replaceAllData).toHaveBeenCalledWith(expect.anything(), { preserveSyncMetadata: true })
-    expect(metadata.get('ai_gist_cloud_sync_state:cfg-1')?.baseSnapshot).toBeTruthy()
+    expect(metadata.get('xiaoma_guohe_cloud_sync_state:cfg-1')?.baseSnapshot).toBeTruthy()
 
     // 恢复后再同步：两条改动各来自一边，按三方合并直接上传，不弹冲突
     failUploads = false
@@ -1053,7 +1053,7 @@ describe('CloudSyncService', () => {
       ...baseData,
       prompts: [{ ...baseData.prompts[0], title: 'Local edit', updatedAt: '2026-01-02T00:00:00.000Z' }]
     }, cloudManifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -1089,7 +1089,7 @@ describe('CloudSyncService', () => {
     expect(result.error).toContain('云同步 manifest 保存后校验失败')
     expect(result.error).not.toContain('其他设备')
     expect(cloudClient.saveCloudSyncManifest).toHaveBeenCalledTimes(2)
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toBeNull()
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toBeNull()
   })
 
   it('retries a falsely successful manifest save until the manifest pointer is published', async () => {
@@ -1114,7 +1114,7 @@ describe('CloudSyncService', () => {
     expect(result.action).toBe('uploaded')
     expect(result.error).toBeUndefined()
     expect(cloudClient.saveCloudSyncManifest).toHaveBeenCalledTimes(2)
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain(cloudManifest.latestSnapshot.revision)
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain(cloudManifest.latestSnapshot.revision)
   })
 
   it('accepts a reported manifest save failure when the submitted manifest is already readable', async () => {
@@ -1140,7 +1140,7 @@ describe('CloudSyncService', () => {
     expect(result.action).toBe('uploaded')
     expect(result.error).toBeUndefined()
     expect(cloudClient.saveCloudSyncManifest).toHaveBeenCalledTimes(1)
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain(savedManifest.latestSnapshot.revision)
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain(savedManifest.latestSnapshot.revision)
   })
 
   it('waits out stale read-after-write responses instead of treating them as another device', async () => {
@@ -1163,7 +1163,7 @@ describe('CloudSyncService', () => {
     expect(result.success).toBe(true)
     expect(result.error).toBeUndefined()
     expect(cloudClient.saveCloudSyncManifest).toHaveBeenCalledTimes(1)
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain(savedManifest.latestSnapshot.revision)
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain(savedManifest.latestSnapshot.revision)
   })
 
   it('does not mention other devices for local read-after-write consistency failures', () => {
@@ -1358,7 +1358,7 @@ describe('CloudSyncService', () => {
 
     expect(result.success).toBe(false)
     expect(result.error).toContain('云同步 manifest 保存后数据校验失败')
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toBeNull()
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toBeNull()
   })
 
   it('repairs remote snapshot checksum drift before merging', async () => {
@@ -1406,7 +1406,7 @@ describe('CloudSyncService', () => {
     expect(savedManifest.latestSnapshot.dataChecksum).toBe(
       createCloudSyncDataChecksum(savedManifest.latestSnapshot.data)
     )
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain('rev-remote')
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain('rev-remote')
   })
 
   it('rebuilds the cloud manifest from local data when both cloud copies are unreadable', async () => {
@@ -1451,7 +1451,7 @@ describe('CloudSyncService', () => {
       expect(cloudClient.saveCloudSyncManifest).toHaveBeenCalledTimes(1)
       expect(cloudManifest.latestSnapshot.data.prompts).toEqual(baseData.prompts)
       expect(database.replaceAllData).not.toHaveBeenCalled()
-      expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain(cloudManifest.latestSnapshot.revision)
+      expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain(cloudManifest.latestSnapshot.revision)
     } finally {
       warnSpy.mockRestore()
     }
@@ -1470,7 +1470,7 @@ describe('CloudSyncService', () => {
       baseSnapshot
     }
     const { service, cloudClient, database, storage } = createService(baseData, manifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -1486,7 +1486,7 @@ describe('CloudSyncService', () => {
       prompts: [expect.objectContaining({ title: 'Remote edit' })]
     }), { preserveSyncMetadata: true })
     expect(cloudClient.saveCloudSyncManifest).not.toHaveBeenCalled()
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain('rev-remote')
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain('rev-remote')
   })
 
   it('treats a device without local sync state as a new device and pulls remote data', async () => {
@@ -1577,7 +1577,7 @@ describe('CloudSyncService', () => {
       baseSnapshot
     }
     const { service, cloudClient, database, storage } = createService(localData, initialManifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -1803,7 +1803,7 @@ describe('CloudSyncService', () => {
       baseSnapshot
     }
     const { service, cloudClient, database, storage } = createService(localData, manifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -1832,7 +1832,7 @@ describe('CloudSyncService', () => {
       prompts: expect.arrayContaining([expect.objectContaining({ title: 'Local edit' })])
     }), { preserveSyncMetadata: true })
     expect(cloudClient.saveCloudSyncManifest).not.toHaveBeenCalled()
-    expect(storage.getItem('ai_gist_cloud_sync_state:cfg-1')).toContain('rev-base')
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_state:cfg-1')).toContain('rev-base')
   })
 
   it('repairs business-unique collisions before publishing a merged snapshot', async () => {
@@ -1857,7 +1857,7 @@ describe('CloudSyncService', () => {
       baseSnapshot
     }
     const { service, cloudClient, database, storage } = createService(baseData, manifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -1904,7 +1904,7 @@ describe('CloudSyncService', () => {
       baseSnapshot
     }
     const { service, database, storage } = createService(baseData, manifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -1951,7 +1951,7 @@ describe('CloudSyncService', () => {
       latestSnapshot: remoteSnapshot,
       baseSnapshot
     })
-    created.storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    created.storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2015,7 +2015,7 @@ describe('CloudSyncService', () => {
       baseSnapshot
     }
     const { service, database, storage } = createService(baseData, manifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2104,7 +2104,7 @@ describe('CloudSyncService', () => {
       replaceAllData: vi.fn(async () => ({ success: true, atomic: true, message: 'ok' }))
     }
     const storage = new MemoryStorage()
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2166,7 +2166,7 @@ describe('CloudSyncService', () => {
     const { service, cloudClient, database, storage } = createService(localData, manifest)
     const corruptBaseSnapshot = createCloudSyncSnapshot(baseData, 'device-a', 'rev-base')
     corruptBaseSnapshot.data = localData
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2207,7 +2207,7 @@ describe('CloudSyncService', () => {
       baseSnapshot: remoteSnapshot
     }
     const { service, cloudClient, database, storage } = createService(localData, manifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2252,7 +2252,7 @@ describe('CloudSyncService', () => {
       baseSnapshot
     }
     const { service, storage } = createService(localData, manifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2304,7 +2304,7 @@ describe('CloudSyncService', () => {
         baseSnapshot
       }
       const created = createService(localData, manifest, { conflictMode: 'ask' })
-      created.storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+      created.storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
         storageId: 'cfg-1',
         deviceId: 'device-a',
         lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2425,7 +2425,7 @@ describe('CloudSyncService', () => {
       baseSnapshot
     }
     const { service, cloudClient, storage } = createService(localData, manifest)
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2458,7 +2458,7 @@ describe('CloudSyncService', () => {
 
   it('reads conflict audit logs written in the old full-record format without failing (#489)', () => {
     const { service, storage } = createService(baseData, createEmptyCloudSyncManifest('2026-01-02T00:00:00.000Z'))
-    storage.setItem('ai_gist_cloud_sync_conflict_log', JSON.stringify([{
+    storage.setItem('xiaoma_guohe_cloud_sync_conflict_log', JSON.stringify([{
       id: 'old-entry',
       storageId: 'cfg-1',
       detectedAt: '2026-01-02T00:00:00.000Z',
@@ -2506,14 +2506,14 @@ describe('CloudSyncService', () => {
     const storage = new MemoryStorage()
     const storageSetSpy = vi.spyOn(storage, 'setItem')
       .mockImplementation((key: string, value: string) => {
-        if (key === 'ai_gist_cloud_sync_conflict_log') {
+        if (key === 'xiaoma_guohe_cloud_sync_conflict_log') {
           throw new Error('QuotaExceededError')
         }
         MemoryStorage.prototype.setItem.call(storage, key, value)
       })
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const { service } = createService(localData, manifest, { storage })
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',
@@ -2538,7 +2538,7 @@ describe('CloudSyncService', () => {
 
   it('does not throw when clearing conflict audit log storage is unavailable', async () => {
     const storage = new MemoryStorage()
-    storage.setItem('ai_gist_cloud_sync_conflict_log', JSON.stringify([{
+    storage.setItem('xiaoma_guohe_cloud_sync_conflict_log', JSON.stringify([{
       id: 'entry-1',
       storageId: 'cfg-1',
       detectedAt: '2026-01-01T00:00:00.000Z',
@@ -2553,7 +2553,7 @@ describe('CloudSyncService', () => {
 
     try {
       expect(() => service.clearConflictLog()).not.toThrow()
-      expect(removeSpy).toHaveBeenCalledWith('ai_gist_cloud_sync_conflict_log')
+      expect(removeSpy).toHaveBeenCalledWith('xiaoma_guohe_cloud_sync_conflict_log')
       expect(warnSpy).toHaveBeenCalledWith(
         '清空同步冲突审计记录失败:',
         expect.any(Error)
@@ -3520,13 +3520,13 @@ describe('CloudSyncService', () => {
     })
 
     expect(service.hasPendingChanges()).toBe(true)
-    expect(storage.getItem('ai_gist_cloud_sync_pending_change')).toContain('changedAt')
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_pending_change')).toContain('changedAt')
 
     const result = await service.flushPendingSync({ reason: 'shutdown', timeoutMs: 1000 })
 
     expect(result).toMatchObject({ success: true, skipped: false, timedOut: false })
     expect(service.hasPendingChanges()).toBe(false)
-    expect(storage.getItem('ai_gist_cloud_sync_pending_change')).toBeNull()
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_pending_change')).toBeNull()
     service.stopAutoSync()
   })
 
@@ -3690,7 +3690,7 @@ describe('CloudSyncService', () => {
 
     expect(result).toMatchObject({ success: false, timedOut: true })
     expect(service.hasPendingChanges()).toBe(true)
-    expect(storage.getItem('ai_gist_cloud_sync_pending_change')).not.toBeNull()
+    expect(storage.getItem('xiaoma_guohe_cloud_sync_pending_change')).not.toBeNull()
 
     database.exportAllDataForSync.mockResolvedValue({
       success: true,
@@ -3895,7 +3895,7 @@ describe('pending conflict previews (#447)', () => {
       baseSnapshot
     }
     const { service, storage } = createService(localData, manifest, { conflictMode: 'ask' })
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-a',
       lastSyncAt: '2026-01-01T00:00:00.000Z',

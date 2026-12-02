@@ -27,7 +27,7 @@ describe('ICloudProvider', () => {
   let tempHome: string
 
   beforeEach(async () => {
-    tempHome = await fsp.mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'ai-gist-icloud-'))
+    tempHome = await fsp.mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'xiaoma-guohe-icloud-'))
     mockOs.homeDir = tempHome
     await fsp.mkdir(path.join(tempHome, 'Library/Mobile Documents/com~apple~CloudDocs'), { recursive: true })
   })
@@ -66,7 +66,7 @@ function createICloudConfig() {
     name: 'iCloud Test',
     type: 'icloud' as const,
     enabled: true,
-    path: 'AI-Gist-Test',
+    path: '小马过河Ai-ToolBox-Test',
     createdAt: '2026-06-12T00:00:00.000Z',
     updatedAt: '2026-06-12T00:00:00.000Z'
   }

@@ -93,9 +93,9 @@ function register(program) {
     .addHelpText(
       'after',
       '\nExamples:\n' +
-        '  $ ai-gist prompt list\n' +
-        '  $ ai-gist prompt list --category Writing --favorite\n' +
-        '  $ ai-gist prompt list --search "release notes" --json\n'
+        '  $ xiaoma-guohe prompt list\n' +
+        '  $ xiaoma-guohe prompt list --category Writing --favorite\n' +
+        '  $ xiaoma-guohe prompt list --search "release notes" --json\n'
     )
     .action(
       handler(options => ({
@@ -138,11 +138,11 @@ function register(program) {
     .addHelpText(
       'after',
       '\nExample ("挖空" workflow — mark a placeholder, then define it):\n' +
-        '  $ ai-gist prompt create --title "Release notes" \\\n' +
+        '  $ xiaoma-guohe prompt create --title "Release notes" \\\n' +
         '      --content "Summarize the changes for {{product}} version {{version}}." \\\n' +
         '      --category Writing --tags "release,writing"\n' +
-        '  $ ai-gist prompt variable sync <id-from-above>\n' +
-        '  $ ai-gist prompt fill <id-from-above> --var product="AI Gist" --var version=2.1.0\n'
+        '  $ xiaoma-guohe prompt variable sync <id-from-above>\n' +
+        '  $ xiaoma-guohe prompt fill <id-from-above> --var product="小马过河Ai-ToolBox" --var version=2.1.0\n'
     )
     .action(
       handler(async options => {
@@ -212,7 +212,7 @@ function register(program) {
     .command('fill <ref>')
     .description('Render a prompt by substituting its {{variable}} placeholders with real values')
     .option('--var <name=value>', 'A variable assignment, repeatable', collect, [])
-    .addHelpText('after', '\nExample:\n  $ ai-gist prompt fill 12 --var topic="Q3 roadmap" --var tone=formal\n')
+    .addHelpText('after', '\nExample:\n  $ xiaoma-guohe prompt fill 12 --var topic="Q3 roadmap" --var tone=formal\n')
     .action(
       handler((ref, options) => ({
         action: 'prompt.fill',

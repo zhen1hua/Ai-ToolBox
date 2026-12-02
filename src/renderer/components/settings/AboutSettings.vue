@@ -149,7 +149,7 @@ const handleOpenDownloadPage = async () => {
 
 // 打开 GitHub 仓库
 const openGitHub = async () => {
-    const result = await openExternalUrl('https://github.com/yarin-zhang/AI-Gist');
+    const result = await openExternalUrl('https://github.com/yarin-zhang/xiaoma-guohe');
     if (!result.success) {
         message.error(t('about.openPageFailed'));
     }
@@ -157,7 +157,7 @@ const openGitHub = async () => {
 
 // 打开问题报告页面
 const openIssues = async () => {
-    const result = await openExternalUrl('https://github.com/yarin-zhang/AI-Gist/issues');
+    const result = await openExternalUrl('https://github.com/yarin-zhang/xiaoma-guohe/issues');
     if (!result.success) {
         message.error(t('about.openPageFailed'));
     }
@@ -165,7 +165,7 @@ const openIssues = async () => {
 
 // 打开功能建议页面
 const openFeatureRequest = async () => {
-    const result = await openExternalUrl('https://github.com/yarin-zhang/AI-Gist/issues/new?template=feature_request.md');
+    const result = await openExternalUrl('https://github.com/yarin-zhang/xiaoma-guohe/issues/new?template=feature_request.md');
     if (!result.success) {
         message.error(t('about.openPageFailed'));
     }

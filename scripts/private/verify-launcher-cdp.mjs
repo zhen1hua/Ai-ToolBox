@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 
 const port = Number(process.argv[2] || 9222);
-const screenshotPath = process.argv[3] || '/tmp/ai-gist-launcher.png';
+const screenshotPath = process.argv[3] || '/tmp/xiaoma-guohe-launcher.png';
 const seedCount = Number(process.argv[4] || 0);
 const endpoint = `http://127.0.0.1:${port}`;
 

@@ -39,11 +39,11 @@ const baseInput = {
   host: 'db.example.com',
   port: 3306,
   user: 'sync',
-  database: 'aigist',
+  database: 'xiaoma',
   ssl: true,
   allowSelfSigned: false,
   workspaceId: 'team-a',
-  tablePrefix: 'aigist_',
+  tablePrefix: 'xiaoma_',
   enabled: true
 }
 
@@ -151,7 +151,7 @@ describe('MysqlSyncConfigStore', () => {
   })
 
   it('缺少主机 / 用户名 / 数据库名时视为未配置', async () => {
-    await fs.writeFile(configPath, JSON.stringify({ host: '', user: 'sync', database: 'aigist' }), 'utf-8')
+    await fs.writeFile(configPath, JSON.stringify({ host: '', user: 'sync', database: 'xiaoma' }), 'utf-8')
     const { store } = createStore()
     await expect(store.load()).resolves.toMatchObject({ config: null })
   })

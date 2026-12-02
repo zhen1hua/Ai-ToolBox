@@ -79,7 +79,7 @@ const RESTORABLE_DATA_FIELDS = [
   ...EXTRA_RESTORABLE_DATA_FIELDS
 ];
 
-const DATABASE_DEBUG_STORAGE_KEY = 'ai-gist.debug.database';
+const DATABASE_DEBUG_STORAGE_KEY = 'xiaoma-guohe.debug.database';
 
 const RESTORE_STORE_BY_COLLECTION: Record<string, string> = {
   categories: 'categories',

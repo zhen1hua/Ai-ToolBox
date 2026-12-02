@@ -10,7 +10,7 @@ import {
   validateCloudSyncSnapshot
 } from './cloud-sync-engine';
 
-export const CLOUD_SYNC_MANIFEST_KIND = 'ai-gist-cloud-sync-manifest';
+export const CLOUD_SYNC_MANIFEST_KIND = 'xiaoma-guohe-cloud-sync-manifest';
 export const CLOUD_SYNC_MANIFEST_SCHEMA_VERSION = 1;
 export const CLOUD_SYNC_MANIFEST_REPAIR_METADATA_KEY = '__cloudSyncManifestRepair';
 const MAX_CONFLICT_METADATA_KEY_LENGTH = 512;

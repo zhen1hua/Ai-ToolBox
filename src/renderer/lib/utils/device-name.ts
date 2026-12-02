@@ -2,8 +2,8 @@
  * 云同步写进 manifest `devices` 里的设备名。
  *
  * 以前直接写整串 User-Agent（`Mozilla/5.0 … Electron/32.3.3 …`），用户认不出是哪台设备 (#489)。
- * 现在桌面端用主机名，取不到主机名、或者在手机和网页上，按平台生成「Mac 上的 AI Gist」
- * 「iPhone 上的 AI Gist」「Chrome 上的 AI Gist」这类名字。
+ * 现在桌面端用主机名，取不到主机名、或者在手机和网页上，按平台生成「Mac 上的 小马过河Ai-ToolBox」
+ * 「iPhone 上的 小马过河Ai-ToolBox」「Chrome 上的 小马过河Ai-ToolBox」这类名字。
  */
 import { PlatformDetector, type Platform } from '@shared/platform'
 import i18n from '../../i18n'
@@ -63,8 +63,8 @@ const getPlatformLabel = ({ platform, userAgent, maxTouchPoints }: DeviceNameEnv
 /** 按平台生成的设备名，不需要异步，手机端和兜底都用它 */
 export function getPlatformDeviceName(environment: DeviceNameEnvironment = readEnvironment()): string {
   const label = getPlatformLabel(environment)
-  if (!label) return translate('dataSync.deviceNameWeb', {}, '网页版 AI Gist')
-  return translate('dataSync.deviceNameOnPlatform', { platform: label }, `${label} 上的 AI Gist`)
+  if (!label) return translate('dataSync.deviceNameWeb', {}, '网页版 小马过河Ai-ToolBox')
+  return translate('dataSync.deviceNameOnPlatform', { platform: label }, `${label} 上的 小马过河Ai-ToolBox`)
 }
 
 /** 主机名去掉 `.local`、`.lan` 这类局域网后缀；空白或只有后缀时返回空字符串 */

@@ -45,7 +45,7 @@ export interface UpdateCheckOptions {
 }
 
 /** 拿不到具体版本的 Release 地址时，打开最新版本的 Release 页 */
-export const LATEST_RELEASE_URL = 'https://github.com/yarin-zhang/AI-Gist/releases/latest';
+export const LATEST_RELEASE_URL = 'https://github.com/yarin-zhang/xiaoma-guohe/releases/latest';
 
 /** 启动后等数据库初始化和首次同步跑完再检查 */
 export const AUTO_CHECK_DELAY = 10 * 1000;
@@ -66,7 +66,7 @@ let nextAutoCheckAt = 0;
 export function useUpdate() {
   // 私有属性
   const repoOwner = 'yarin-zhang';
-  const repoName = 'AI-Gist';
+  const repoName = '小马过河Ai-ToolBox';
   const githubApiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/releases/latest`;
 
   /**

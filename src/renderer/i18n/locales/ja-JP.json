@@ -1,7 +1,7 @@
 {
   "about": {
     "appDescription": "ローカルファーストの AI プロンプト管理ツール",
-    "appName": "AI Gist",
+    "appName": "小马过河Ai-ToolBox",
     "checkForUpdates": "更新を確認",
     "autoCheckUpdates": "自動で更新を確認",
     "autoCheckUpdatesTip": "新しいバージョンがあるとステータスバーに表示します",
@@ -12,7 +12,7 @@
     "featureRequest": "機能リクエスト",
     "feedbackSupport": "フィードバック・サポート",
     "github": "GitHub",
-    "githubRepo": "yarin-zhang/AI-Gist",
+    "githubRepo": "yarin-zhang/小马过河Ai-ToolBox",
     "hasUpdate": "更新があります",
     "hideReleaseNotes": "リリースノートを非表示",
     "isLatest": "最新版です",
@@ -231,7 +231,7 @@
     "statusRunning": "実行中 · ポート {port}",
     "statusStopped": "停止中",
     "toggleFailed": "ローカル CLI ブリッジの切り替えに失敗しました",
-    "tryItHintAgentExample": "AI Gist の CLI でどんなプロンプトがあるか見せて",
+    "tryItHintAgentExample": "小马过河Ai-ToolBox の CLI でどんなプロンプトがあるか見せて",
     "copyPhrase": "この文をコピー",
     "tryItAgentLabel": "AI に話しかける",
     "tryItTerminalLabel": "またはターミナルで実行",
@@ -398,9 +398,9 @@
     "importErrors": {
       "cancelled": "ファイルが選択されなかったため、インポートを中止しました",
       "readFailed": "このファイルを読み込めなかったため、インポートしていません。このデバイスのデータは変更されていません。",
-      "invalidJson": "有効な JSON ファイルではありません。破損しているか AI Gist のバックアップではない可能性があるため、インポートしていません。このデバイスのデータは変更されていません。",
-      "notBackup": "AI Gist からエクスポートした完全バックアップではないため、インポートしていません。このデバイスのデータは変更されていません。",
-      "unsupportedVersion": "このバックアップの形式バージョン（{version}）にはまだ対応していません。新しいバージョンの AI Gist で作成された可能性があります。アップデートしてからもう一度インポートしてください。このデバイスのデータは変更されていません。",
+      "invalidJson": "有効な JSON ファイルではありません。破損しているか 小马过河Ai-ToolBox のバックアップではない可能性があるため、インポートしていません。このデバイスのデータは変更されていません。",
+      "notBackup": "小马过河Ai-ToolBox からエクスポートした完全バックアップではないため、インポートしていません。このデバイスのデータは変更されていません。",
+      "unsupportedVersion": "このバックアップの形式バージョン（{version}）にはまだ対応していません。新しいバージョンの 小马过河Ai-ToolBox で作成された可能性があります。アップデートしてからもう一度インポートしてください。このデバイスのデータは変更されていません。",
       "corrupted": "バックアップの整合性チェックに失敗しました。ファイルが破損しているか、ダウンロードが完了していない可能性があるため、インポートしていません。このデバイスのデータは変更されていません。",
       "backupFailed": "インポート前に現在のデータをバックアップできなかったため、インポートしていません。このデバイスのデータは変更されていません。",
       "importFailed": "インポートを完了できませんでした。このデバイスのデータは元のままです。",
@@ -619,8 +619,8 @@
       },
       "localApply": {
         "title": "同期したデータをこの端末に保存できませんでした",
-        "message": "既存のデータは変わっていません。AI Gist を再起動してからもう一度同期すると、たいてい解決します。",
-        "step1": "AI Gist を再起動してから「今すぐ同期」をクリックしてください",
+        "message": "既存のデータは変わっていません。小马过河Ai-ToolBox を再起動してからもう一度同期すると、たいてい解決します。",
+        "step1": "小马过河Ai-ToolBox を再起動してから「今すぐ同期」をクリックしてください",
         "step2": "繰り返し起きる場合は、詳細をコピーしてお知らせください"
       },
       "restoreDecision": {
@@ -637,7 +637,7 @@
       "instability": {
         "title": "クラウドの同期ファイルが変わり続けています",
         "message": "同期中にクラウドの同期ファイルが何度か続けて変更されました。アプリは自動で再試行を続けます。この端末のデータには影響ありません。",
-        "step1": "ほかのアプリや古いバージョンの AI Gist が同じ同期フォルダーを変更していないか確認してください",
+        "step1": "ほかのアプリや古いバージョンの 小马过河Ai-ToolBox が同じ同期フォルダーを変更していないか確認してください",
         "step2": "「今すぐ同期」でもう一度お試しください",
         "step3": "続く場合は、詳細をコピーしてお知らせください"
       },
@@ -679,7 +679,7 @@
       "unknownError": "不明なエラー"
     },
     "diagnosisReport": {
-      "heading": "AI-Gist クラウド同期エラー診断",
+      "heading": "小马过河Ai-ToolBox クラウド同期エラー診断",
       "time": "日時",
       "platform": "プラットフォーム",
       "title": "タイトル",
@@ -808,23 +808,23 @@
       "icon": "アイコン",
       "parentUuid": "親カテゴリ"
     },
-    "deviceNameOnPlatform": "{platform} の AI Gist",
-    "deviceNameWeb": "Web 版 AI Gist"
+    "deviceNameOnPlatform": "{platform} の 小马过河Ai-ToolBox",
+    "deviceNameWeb": "Web 版 小马过河Ai-ToolBox"
   },
   "databaseStatus": {
     "connectionError": "データを読み込めませんでした",
     "hide": "非表示",
     "retry": "再試行",
     "retrying": "再試行中...",
-    "retryHint": "「再試行」をクリックしてください。解決しない場合は AI Gist を再起動してください。",
-    "upgradeBlockedHint": "AI Gist が別のウィンドウまたはブラウザのタブで開いています。閉じてから「再試行」をクリックしてください。",
+    "retryHint": "「再試行」をクリックしてください。解決しない場合は 小马过河Ai-ToolBox を再起動してください。",
+    "upgradeBlockedHint": "小马过河Ai-ToolBox が別のウィンドウまたはブラウザのタブで開いています。閉じてから「再試行」をクリックしてください。",
     "detailLabel": "技術的な詳細"
   },
   "icloudAvailability": {
     "driveOff": "この Mac では iCloud Drive がオフになっています。システム設定で Apple アカウントにサインインして iCloud Drive をオンにしてから、このページを開き直してください。",
-    "windowsMissing": "iCloud Drive が見つかりません。Windows 用 iCloud をインストールして iCloud Drive をオンにしてから、AI Gist を再起動してください。",
+    "windowsMissing": "iCloud Drive が見つかりません。Windows 用 iCloud をインストールして iCloud Drive をオンにしてから、小马过河Ai-ToolBox を再起動してください。",
     "unsupported": "このシステムでは iCloud Drive を使えません。WebDAV を使ってください。",
-    "checkFailed": "iCloud Drive を確認できませんでした。このページを開き直してもう一度お試しください。繰り返す場合は AI Gist を再起動してください。"
+    "checkFailed": "iCloud Drive を確認できませんでした。このページを開き直してもう一度お試しください。繰り返す場合は 小马过河Ai-ToolBox を再起動してください。"
   },
   "language": {
     "selectLanguage": "言語を選択",
@@ -900,7 +900,7 @@
     },
     "entries": {
       "dataSyncDescription": "複数のデバイス間でデータを自動的に一致させます",
-      "about": "AI Gist について"
+      "about": "小马过河Ai-ToolBox について"
     },
     "groups": {
       "data": "データ",
@@ -1257,7 +1257,7 @@
         "title": "ショートカットキー設定"
       },
       "startup-behavior": {
-        "description": "AI Gist をいつ起動するか、起動時にウィンドウを表示するか",
+        "description": "小马过河Ai-ToolBox をいつ起動するか、起動時にウィンドウを表示するか",
         "title": "起動時の動作設定"
       },
       "general": {
@@ -1334,7 +1334,7 @@
     "behavior": "呼び出し動作",
     "commandManage": "ショートカットを管理",
     "commandNewPrompt": "新規プロンプト",
-    "commandOpenApp": "AI Gist を開く",
+    "commandOpenApp": "小马过河Ai-ToolBox を開く",
     "conflict": "競合",
     "copyAndPaste": "コピーして貼り付け",
     "defaultAction": "ランチャーの既定のアクション",
@@ -1380,7 +1380,7 @@
       "empty": "先にショートカットキーを押してください。",
       "modifierRequired": "修飾キー（Ctrl・Alt・Shift・⌘）を含めてください。F1〜F24 は単独でも使えます。",
       "reservedKey": "Esc・Enter・Tab は単独では使えません。修飾キーを組み合わせてください。",
-      "duplicate": "この組み合わせは AI Gist の別のショートカットで使われています。別の組み合わせを選んでください。",
+      "duplicate": "この組み合わせは 小马过河Ai-ToolBox の別のショートカットで使われています。別の組み合わせを選んでください。",
       "inUse": "この組み合わせは他のアプリまたはシステムで使われています。別の組み合わせを選んでください。",
       "saveFailed": "ショートカットを保存できませんでした。もう一度お試しください。"
     },
@@ -1959,7 +1959,7 @@
     }
   },
   "appInit": {
-    "loading": "AI Gist を開いています…",
+    "loading": "小马过河Ai-ToolBox を開いています…",
     "failedTitle": "データを読み込めませんでした",
     "continue": "このまま続ける（一部の機能は使えません）"
   },

@@ -188,7 +188,7 @@ const handleExport = async () => {
       const backupId = createBackupId()
       const payload = createBackupPayload({
         id: backupId,
-        name: `ai-gist-backup-${createdAt.split('T')[0]}-${backupId.slice(0, 8)}`,
+        name: `xiaoma-guohe-backup-${createdAt.split('T')[0]}-${backupId.slice(0, 8)}`,
         description: t('dataManagement.exportFullBackup'),
         createdAt,
         data: result.data,

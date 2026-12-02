@@ -3,7 +3,14 @@
  * Keep WebDAV, iCloud, desktop, and mobile code on one directory convention.
  */
 
-export const CLOUD_BACKUP_DIR = 'AI-Gist-Backup';
+/**
+ * 云盘上的备份目录名。必须是纯 ASCII：中文会被 URL percent-encode，
+ * 与「URL 已指向备份目录」的判断对不上，而且部分 WebDAV 服务器对中文路径支持参差。
+ * 改名前云盘上已有的旧目录由 LEGACY_CLOUD_BACKUP_DIR 兼容读取。
+ */
+export const CLOUD_BACKUP_DIR = 'xiaoma-guohe-Backup';
+/** 产品改名前的云备份目录：已升级用户的旧备份都在这里，读取时一并搜索。 */
+export const LEGACY_CLOUD_BACKUP_DIR = 'AI-Gist-Backup';
 export const CLOUD_BACKUP_MANIFEST_FILE = 'backup-manifest.json';
 export const CLOUD_SYNC_MANIFEST_FILE = 'sync-manifest.json';
 export const CLOUD_SYNC_MANIFEST_BACKUP_FILE = 'sync-manifest.backup.json';

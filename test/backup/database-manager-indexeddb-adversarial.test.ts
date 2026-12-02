@@ -317,7 +317,7 @@ describe('DatabaseServiceManager full restore against IndexedDB constraints', ()
   })
 
   describe('同步基线 syncMetadata (#484)', () => {
-    const syncState = { key: 'ai_gist_cloud_sync_state:cfg-1', value: { lastKnownRevision: 'rev-1' }, updatedAt: T0 }
+    const syncState = { key: 'xiaoma_guohe_cloud_sync_state:cfg-1', value: { lastKnownRevision: 'rev-1' }, updatedAt: T0 }
 
     beforeEach(() => {
       indexedDb = createTransactionalIndexedDB({

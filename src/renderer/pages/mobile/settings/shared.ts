@@ -89,7 +89,7 @@ export const formatSize = (size?: number) => {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`
 }
 
-/** 写进云端的设备名：「iPhone 上的 AI Gist」这类用户认得出的名字，不再是「ios-zh-CN」(#489) */
+/** 写进云端的设备名：「iPhone 上的 小马过河Ai-ToolBox」这类用户认得出的名字，不再是「ios-zh-CN」(#489) */
 export const getDeviceLabel = () => getPlatformDeviceName()
 
 /**

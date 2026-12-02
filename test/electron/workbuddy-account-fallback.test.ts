@@ -15,8 +15,8 @@ import path from 'node:path';
  *  3) 切换账号会把偏好写盘（不存在时拒绝）。
  */
 
-const home = path.join(os.tmpdir(), `aigist-acc-home-${process.pid}`);
-const userData = path.join(os.tmpdir(), `aigist-acc-data-${process.pid}`);
+const home = path.join(os.tmpdir(), `xiaoma-acc-home-${process.pid}`);
+const userData = path.join(os.tmpdir(), `xiaoma-acc-data-${process.pid}`);
 
 const now = Date.now();
 const accounts = [

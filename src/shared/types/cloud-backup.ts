@@ -36,7 +36,7 @@ export interface WebDAVConfig extends CloudStorageConfig {
 /**
  * iCloud Drive 用不了的原因（桌面端主进程检测），由渲染进程翻译成用户能照着做的话：
  * - icloud-drive-off：macOS 上没打开 iCloud 云盘
- * - icloud-for-windows-missing：Windows 上没装 iCloud for Windows（或装了还没重启 AI Gist）
+ * - icloud-for-windows-missing：Windows 上没装 iCloud for Windows（或装了还没重启 小马过河Ai-ToolBox）
  * - unsupported-platform：这个系统没有 iCloud Drive（Linux 等）
  * - check-failed：检测本身出错
  */

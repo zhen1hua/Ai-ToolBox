@@ -36,7 +36,7 @@ export interface DataChangeEventPayload {
 
 type DataChangeListener = (change: DataChangeEventPayload) => void;
 
-const CHANNEL_NAME = 'ai-gist-data-changes';
+const CHANNEL_NAME = 'xiaoma-guohe-data-changes';
 const sourceId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
 const listeners = new Set<DataChangeListener>();
 let broadcastChannel: BroadcastChannel | null | undefined;

@@ -1,6 +1,6 @@
 /**
  * 技能商店数据服务
- * 继承 BaseDatabaseService，对齐 AI Gist 现有服务模式
+ * 继承 BaseDatabaseService，对齐 小马过河Ai-ToolBox 现有服务模式
  * 管理：已安装技能 / 商店源 / 远端缓存
  * 核心设计：远端源默认不自动加载，需手动同步
  */

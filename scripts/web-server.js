@@ -5,18 +5,18 @@ const Path = require('path');
 const { URL } = require('url');
 
 const PORT = Number(process.env.PORT || 8080);
-const WEB_ROOT = process.env.AI_GIST_WEB_ROOT || Path.join(__dirname, '..', 'build', 'web');
+const WEB_ROOT = process.env.XIAOMA_GUOHE_WEB_ROOT || Path.join(__dirname, '..', 'build', 'web');
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 
-const CLOUD_BACKUP_DIR = 'AI-Gist-Backup';
+const CLOUD_BACKUP_DIR = 'xiaoma-guohe-Backup';
 const CLOUD_SYNC_MANIFEST_FILE = 'sync-manifest.json';
 const CLOUD_SYNC_MANIFEST_BACKUP_FILE = 'sync-manifest.backup.json';
 /** get-sync-manifest 条件读取的返回结构标记，前端据此区分新旧版后端 (#487) */
-const CLOUD_SYNC_MANIFEST_READ_KIND = 'ai-gist-cloud-sync-manifest-read';
+const CLOUD_SYNC_MANIFEST_READ_KIND = 'xiaoma-guohe-cloud-sync-manifest-read';
 const CLOUD_SYNC_DIR = 'sync';
 const CLOUD_SYNC_SNAPSHOTS_DIR = 'snapshots';
 const CLOUD_SYNC_SNAPSHOT_FILE_EXTENSION = '.json';
-const CLOUD_SYNC_SNAPSHOT_FILE_KIND = 'ai-gist-cloud-sync-snapshot';
+const CLOUD_SYNC_SNAPSHOT_FILE_KIND = 'xiaoma-guohe-cloud-sync-snapshot';
 const CLOUD_SYNC_V2_RELATIVE_ROOT = `${CLOUD_BACKUP_DIR}/sync-v2`;
 const MAX_SYNC_V2_LIST_OBJECTS = 100000;
 const MAX_SYNC_V2_LIST_DEPTH = 16;
@@ -398,7 +398,7 @@ function getCloudSyncSnapshotPath(revision) {
 function createEmptyCloudSyncManifest() {
   const now = new Date().toISOString();
   return {
-    kind: 'ai-gist-cloud-sync-manifest',
+    kind: 'xiaoma-guohe-cloud-sync-manifest',
     schemaVersion: 1,
     updatedAt: now,
     devices: {},
@@ -412,7 +412,7 @@ function normalizeCloudSyncManifest(input) {
   }
 
   return {
-    kind: 'ai-gist-cloud-sync-manifest',
+    kind: 'xiaoma-guohe-cloud-sync-manifest',
     schemaVersion: 1,
     updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : new Date().toISOString(),
     latestSnapshot: isValidCloudSyncSnapshot(input.latestSnapshot) ? input.latestSnapshot : undefined,
@@ -427,7 +427,7 @@ function assertValidCloudSyncManifest(input) {
     throw new Error('manifest must be an object');
   }
 
-  if (input.kind !== undefined && input.kind !== 'ai-gist-cloud-sync-manifest') {
+  if (input.kind !== undefined && input.kind !== 'xiaoma-guohe-cloud-sync-manifest') {
     throw new Error('manifest kind is invalid');
   }
 
@@ -1407,8 +1407,8 @@ function buildOpenAIHeaders(config) {
     headers.Authorization = `Bearer ${config.apiKey}`;
   }
   if (getProviderType(config) === 'openrouter') {
-    headers['HTTP-Referer'] = 'https://getaigist.com';
-    headers['X-Title'] = 'AI Gist';
+    headers['HTTP-Referer'] = 'https://github.com/yarin-zhang/xiaoma-guohe';
+    headers['X-Title'] = '小马过河Ai-ToolBox';
   }
   return headers;
 }
@@ -2095,7 +2095,7 @@ function createWebServer(options = {}) {
 if (require.main === module) {
   const server = createWebServer();
   server.listen(PORT, () => {
-    console.log(`[web] AI Gist Web server listening on http://0.0.0.0:${PORT}`);
+    console.log(`[web] 小马过河Ai-ToolBox Web server listening on http://0.0.0.0:${PORT}`);
     console.log(`[web] Serving static assets from ${WEB_ROOT}`);
   });
 }

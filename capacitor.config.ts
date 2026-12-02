@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.getaigist.app',
-  appName: 'AI Gist',
+  appId: 'com.xiaoma.guohe.app',
+  appName: '小马过河Ai-ToolBox',
   webDir: 'build/renderer',
   android: {
     // 原生底栏（@rdlabo/capacitor-native-ui + 折叠屏状态）只在 iOS 上加载（见

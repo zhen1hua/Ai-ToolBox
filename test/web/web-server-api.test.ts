@@ -95,7 +95,7 @@ describe('web server API handler', () => {
     const data = createWebSyncDataSet()
     const snapshot = createCloudSyncSnapshot(data, 'web-device-a', 'web-proxy-rev-1')
     const manifest = {
-      kind: 'ai-gist-cloud-sync-manifest',
+      kind: 'xiaoma-guohe-cloud-sync-manifest',
       schemaVersion: 1,
       updatedAt: '2026-06-13T20:01:00.000Z',
       latestSnapshot: snapshot,
@@ -132,7 +132,7 @@ describe('web server API handler', () => {
         data: {
           id: backupPayload.id,
           checksum: backupPayload.checksum,
-          cloudPath: '/AI-Gist-Backup/backup-web-proxy-backup-1.json'
+          cloudPath: '/xiaoma-guohe-Backup/backup-web-proxy-backup-1.json'
         }
       }
     })
@@ -142,7 +142,7 @@ describe('web server API handler', () => {
     expect(emptyManifest.payload).toMatchObject({
       success: true,
       data: {
-        kind: 'ai-gist-cloud-sync-manifest',
+        kind: 'xiaoma-guohe-cloud-sync-manifest',
         schemaVersion: 1
       }
     })
@@ -214,11 +214,11 @@ describe('web server API handler', () => {
     ]))
 
     const manifestFile = JSON.parse(await fsp.readFile(
-      path.join(webdavServer.rootDir, 'web-proxy-sync-e2e', 'AI-Gist-Backup', 'sync-manifest.json'),
+      path.join(webdavServer.rootDir, 'web-proxy-sync-e2e', 'xiaoma-guohe-Backup', 'sync-manifest.json'),
       'utf-8'
     ))
     const backupManifestFile = JSON.parse(await fsp.readFile(
-      path.join(webdavServer.rootDir, 'web-proxy-sync-e2e', 'AI-Gist-Backup', 'sync-manifest.backup.json'),
+      path.join(webdavServer.rootDir, 'web-proxy-sync-e2e', 'xiaoma-guohe-Backup', 'sync-manifest.backup.json'),
       'utf-8'
     ))
     const snapshotFile = JSON.parse(await fsp.readFile(
@@ -227,7 +227,7 @@ describe('web server API handler', () => {
     ))
     expect(manifestFile.latestSnapshot.revision).toBe(snapshot.revision)
     expect(backupManifestFile.latestSnapshot.revision).toBe(snapshot.revision)
-    expect(snapshotFile.kind).toBe('ai-gist-cloud-sync-snapshot')
+    expect(snapshotFile.kind).toBe('xiaoma-guohe-cloud-sync-snapshot')
     expect(snapshotFile.snapshot.data.prompts[0].imageBlobs).toEqual([WEB_IMAGE])
 
     const deletedSnapshot = await postApi(apiBaseUrl, '/api/cloud/webdav/delete-sync-snapshot', {
@@ -274,7 +274,7 @@ describe('web server API handler', () => {
     const address = server.address() as AddressInfo
     const apiBaseUrl = `http://127.0.0.1:${address.port}`
     const storageDir = path.join(webdavServer.rootDir, 'web-proxy-newer-backup')
-    const backupDir = path.join(storageDir, 'AI-Gist-Backup')
+    const backupDir = path.join(storageDir, 'xiaoma-guohe-Backup')
     const config = {
       id: 'web-proxy-newer-backup',
       name: 'Web Proxy Newer Backup',
@@ -460,11 +460,11 @@ describe('web server API handler', () => {
     })])
 
     for (const unsafePath of [
-      '/AI-Gist-Backup/sync-v2/manifest.json',
-      'AI-Gist-Backup/sync-v2/../sync-manifest.json',
-      'AI-Gist-Backup/sync-v2/%2e%2e/sync-manifest.json',
-      'AI-Gist-Backup/other/manifest.json',
-      'C:\\AI-Gist-Backup\\sync-v2\\manifest.json'
+      '/xiaoma-guohe-Backup/sync-v2/manifest.json',
+      'xiaoma-guohe-Backup/sync-v2/../sync-manifest.json',
+      'xiaoma-guohe-Backup/sync-v2/%2e%2e/sync-manifest.json',
+      'xiaoma-guohe-Backup/other/manifest.json',
+      'C:\\xiaoma-guohe-Backup\\sync-v2\\manifest.json'
     ]) {
       const response = await postApi(apiBaseUrl, '/api/cloud/webdav/sync-v2/read', {
         config,
@@ -482,7 +482,7 @@ describe('web server API handler', () => {
     await expect(fsp.stat(path.join(
       webdavServer.rootDir,
       'web-proxy-sync-v2',
-      'AI-Gist-Backup',
+      'xiaoma-guohe-Backup',
       'sync-manifest.json'
     ))).rejects.toThrow()
   })
@@ -562,7 +562,7 @@ function createWebManifest(
   options: { updatedAt: string; deviceId: string }
 ) {
   return {
-    kind: 'ai-gist-cloud-sync-manifest',
+    kind: 'xiaoma-guohe-cloud-sync-manifest',
     schemaVersion: 1,
     updatedAt: options.updatedAt,
     latestSnapshot: snapshot,

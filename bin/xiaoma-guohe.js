@@ -12,14 +12,14 @@ const statsCommand = require('./lib/commands/stats');
 const program = new Command();
 
 program
-  .name('ai-gist')
+  .name('xiaoma-guohe')
   .description(
-    'Local CLI for AI Gist — create, read, update, and "挖空" (fill-in-the-blank) prompts ' +
+    'Local CLI for 小马过河Ai-ToolBox — create, read, update, and "挖空" (fill-in-the-blank) prompts ' +
       'from the terminal, for use by coding agents (e.g. Claude Code) or shell scripts.\n\n' +
-      'AI Gist stores data only inside its desktop app, so this CLI talks to a running copy ' +
+      '小马过河Ai-ToolBox stores data only inside its desktop app, so this CLI talks to a running copy ' +
       'of the app over a local, token-authenticated loopback connection. That connection is ' +
-      'OFF by default — turn it on once in AI Gist under Settings → Local CLI → ' +
-      '"Enable local CLI access", then run "ai-gist status" to verify.'
+      'OFF by default — turn it on once in 小马过河Ai-ToolBox under Settings → Local CLI → ' +
+      '"Enable local CLI access", then run "xiaoma-guohe status" to verify.'
   )
   .version(pkg.version)
   .option('--json', 'Output machine-readable JSON instead of human-readable text');
@@ -29,16 +29,16 @@ program.addHelpText(
   '\n' +
     'The "挖空" workflow (turning a plain prompt into a fill-in-the-blank template):\n' +
     '  1. Write {{name}} placeholders directly in the prompt content.\n' +
-    '  2. Run "ai-gist prompt variable sync <id>" to auto-create a variable for each placeholder,\n' +
-    '     or "ai-gist prompt variable add <id> --name <name> ..." to define one with a specific type.\n' +
-    '  3. Run "ai-gist prompt fill <id> --var name=value" to render the final text.\n\n' +
+    '  2. Run "xiaoma-guohe prompt variable sync <id>" to auto-create a variable for each placeholder,\n' +
+    '     or "xiaoma-guohe prompt variable add <id> --name <name> ..." to define one with a specific type.\n' +
+    '  3. Run "xiaoma-guohe prompt fill <id> --var name=value" to render the final text.\n\n' +
     'Getting started:\n' +
-    '  $ ai-gist status\n' +
-    '  $ ai-gist prompt list\n' +
-    '  $ ai-gist prompt create --title "Bug report" --content "Summarize: {{topic}}"\n' +
-    '  $ ai-gist --help                 # this overview\n' +
-    '  $ ai-gist prompt --help          # prompt subcommands\n' +
-    '  $ ai-gist prompt create --help   # flags + examples for one subcommand\n'
+    '  $ xiaoma-guohe status\n' +
+    '  $ xiaoma-guohe prompt list\n' +
+    '  $ xiaoma-guohe prompt create --title "Bug report" --content "Summarize: {{topic}}"\n' +
+    '  $ xiaoma-guohe --help                 # this overview\n' +
+    '  $ xiaoma-guohe prompt --help          # prompt subcommands\n' +
+    '  $ xiaoma-guohe prompt create --help   # flags + examples for one subcommand\n'
 );
 
 statusCommand.register(program);

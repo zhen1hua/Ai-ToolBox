@@ -108,7 +108,7 @@ export class FSService {
    * Windows 上 fs.access(W_OK) 判断不准，实际写一次最可靠。
    */
   async isWritable(dirPath: string): Promise<boolean> {
-    const probe = `${dirPath}/.ai-gist-write-probe-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const probe = `${dirPath}/.xiaoma-guohe-write-probe-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
       await fs.mkdir(dirPath, { recursive: true });
       await fs.writeFile(probe, 'ok', 'utf-8');

@@ -77,7 +77,7 @@ describe('isUntrustedCertificateError', () => {
 
 describe('normalizeTablePrefix', () => {
   it('保留字母数字下划线', () => {
-    expect(normalizeTablePrefix('aigist_')).toBe('aigist_')
+    expect(normalizeTablePrefix('xiaoma_')).toBe('xiaoma_')
     expect(normalizeTablePrefix('sync2_')).toBe('sync2_')
   })
 
@@ -86,7 +86,7 @@ describe('normalizeTablePrefix', () => {
   })
 
   it('空值回落到默认前缀', () => {
-    expect(normalizeTablePrefix('')).toBe('aigist_')
-    expect(normalizeTablePrefix(undefined)).toBe('aigist_')
+    expect(normalizeTablePrefix('')).toBe('xiaoma_')
+    expect(normalizeTablePrefix(undefined)).toBe('xiaoma_')
   })
 })

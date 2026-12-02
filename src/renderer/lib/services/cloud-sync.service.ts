@@ -85,12 +85,12 @@ import { resolveQuickOptimizationBuiltinKey } from './quick-optimization-default
 
 export type { CloudSyncJoinPreview } from '@shared/cloud-sync-join-preview';
 
-const DEVICE_ID_STORAGE_KEY = 'ai_gist_cloud_sync_device_id';
-const LOCAL_STATE_STORAGE_PREFIX = 'ai_gist_cloud_sync_state';
-const LAST_AUTO_ATTEMPT_STORAGE_KEY = 'ai_gist_cloud_sync_last_auto_attempt_at';
-const PENDING_CHANGE_STORAGE_KEY = 'ai_gist_cloud_sync_pending_change';
-const CONFLICT_LOG_STORAGE_KEY = 'ai_gist_cloud_sync_conflict_log';
-const RESTORE_SUSPENSIONS_STORAGE_KEY = 'ai_gist_cloud_sync_restore_suspensions';
+const DEVICE_ID_STORAGE_KEY = 'xiaoma_guohe_cloud_sync_device_id';
+const LOCAL_STATE_STORAGE_PREFIX = 'xiaoma_guohe_cloud_sync_state';
+const LAST_AUTO_ATTEMPT_STORAGE_KEY = 'xiaoma_guohe_cloud_sync_last_auto_attempt_at';
+const PENDING_CHANGE_STORAGE_KEY = 'xiaoma_guohe_cloud_sync_pending_change';
+const CONFLICT_LOG_STORAGE_KEY = 'xiaoma_guohe_cloud_sync_conflict_log';
+const RESTORE_SUSPENSIONS_STORAGE_KEY = 'xiaoma_guohe_cloud_sync_restore_suspensions';
 const MAX_CONFLICT_LOG_ENTRIES = 50;
 export const CLOUD_SYNC_INTERVAL_SETTING_KEY = 'cloud.sync.intervalMinutes';
 export const CLOUD_SYNC_ENABLED_SETTING_KEY = 'cloud.sync.enabled';
@@ -3300,7 +3300,7 @@ function getBrowserStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'
 }
 
 /**
- * 调用方没给设备名时的兜底：按平台生成「Mac 上的 AI Gist」这类名字，不再写整串 User-Agent (#489)。
+ * 调用方没给设备名时的兜底：按平台生成「Mac 上的 小马过河Ai-ToolBox」这类名字，不再写整串 User-Agent (#489)。
  * 桌面端启动自动同步时会先经主进程取主机名传进来。
  */
 function getDefaultDeviceName(): string {

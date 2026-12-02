@@ -431,7 +431,7 @@ async function wbRequestOnce<T>(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${auth.access_token}`,
           'X-Domain': String(auth.domain),
-          'User-Agent': 'AI-Gist/1.0',
+          'User-Agent': '小马过河Ai-ToolBox/1.0',
         },
         body: JSON.stringify(body),
         signal: controller.signal,

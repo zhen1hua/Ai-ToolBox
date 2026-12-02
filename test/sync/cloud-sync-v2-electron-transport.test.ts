@@ -46,7 +46,7 @@ describe('Electron cloud sync v2 object transport', () => {
       name: 'test',
       type: 'webdav',
       enabled: true,
-      url: 'https://dav.example.test/remote.php/dav/files/user/AI-Gist-Backup',
+      url: 'https://dav.example.test/remote.php/dav/files/user/xiaoma-guohe-Backup',
       username: 'user',
       password: 'secret',
       createdAt: '2026-07-12T00:00:00.000Z',
@@ -114,7 +114,7 @@ describe('Electron cloud sync v2 object transport', () => {
     const internal = manager as any
     internal.getStorageConfig = () => ({
       id: 'storage-1', name: 'iCloud', type: 'icloud', enabled: true,
-      path: 'AI-Gist-Backup', createdAt: '2026-07-12T00:00:00.000Z', updatedAt: '2026-07-12T00:00:00.000Z'
+      path: 'xiaoma-guohe-Backup', createdAt: '2026-07-12T00:00:00.000Z', updatedAt: '2026-07-12T00:00:00.000Z'
     })
 
     await expect(internal.writeCloudSyncV2Object(
@@ -145,14 +145,14 @@ describe('Electron cloud sync v2 object transport', () => {
   })
 
   it.each([
-    '/AI-Gist-Backup/sync-v2/../sync-manifest.json',
-    '/AI-Gist-Backup/sync-v2/%2e%2e/sync-manifest.json',
-    '/AI-Gist-Backup/sync-v2/%252e%252e/sync-manifest.json',
-    '/AI-Gist-Backup/sync-v2\\..\\sync-manifest.json',
-    '/AI-Gist-Backup/sync-v2//manifest.json',
-    '/AI-Gist-Backup/sync-v20/manifest.json',
-    '/AI-Gist-Backup/sync-manifest.json',
-    'AI-Gist-Backup/sync-v2/manifest.json'
+    '/xiaoma-guohe-Backup/sync-v2/../sync-manifest.json',
+    '/xiaoma-guohe-Backup/sync-v2/%2e%2e/sync-manifest.json',
+    '/xiaoma-guohe-Backup/sync-v2/%252e%252e/sync-manifest.json',
+    '/xiaoma-guohe-Backup/sync-v2\\..\\sync-manifest.json',
+    '/xiaoma-guohe-Backup/sync-v2//manifest.json',
+    '/xiaoma-guohe-Backup/sync-v20/manifest.json',
+    '/xiaoma-guohe-Backup/sync-manifest.json',
+    'xiaoma-guohe-Backup/sync-v2/manifest.json'
   ])('rejects namespace and traversal path %s before provider access', async attackPath => {
     const internal = manager as any
 

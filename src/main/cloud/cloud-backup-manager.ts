@@ -24,6 +24,8 @@ import {
   CloudConnectionCheckResult
 } from '@shared/types/cloud-backup';
 import {
+  CLOUD_BACKUP_DIR,
+  LEGACY_CLOUD_BACKUP_DIR,
   CLOUD_SYNC_MANIFEST_BACKUP_FILE,
   CLOUD_SYNC_MANIFEST_FILE,
   CLOUD_BACKUP_FILE_EXTENSION,
@@ -102,7 +104,7 @@ function normalizeEtagValue(etag: string): string {
 
 const CONSTANTS = {
   CONFIG_FILE: 'cloud-config.json',
-  CONFIG_DIR: '.ai-gist',
+  CONFIG_DIR: '.xiaoma-guohe',
   BACKUP_FILE_EXTENSION: CLOUD_BACKUP_FILE_EXTENSION,
   BACKUP_FILE_PREFIX: CLOUD_BACKUP_FILE_PREFIX,
   ERROR_MESSAGES: {
@@ -216,7 +218,7 @@ export class CloudBackupManager {
   private buildBackupDir(): string {
     const userDataPath = process.env.APPDATA || 
       (process.platform === 'darwin' ? process.env.HOME + '/Library/Application Support' : process.env.HOME + '/.config');
-    return path.join(userDataPath, 'ai-gist', 'backups');
+    return path.join(userDataPath, 'xiaoma-guohe', 'backups');
   }
 
   // ==================== IPC 处理器设置 ====================
@@ -790,7 +792,8 @@ export class CloudBackupManager {
 
   /**
    * 列出可能包含备份文件的位置。
-   * WebDAV 新版本统一使用 /AI-Gist-Backup，旧版本曾直接写入配置 URL 根目录。
+   * WebDAV 新版本统一使用 /xiaoma-guohe-Backup；改名前的 /AI-Gist-Backup
+   * 与更旧版本的「直接写入配置 URL 根目录」都还在搜索范围内。
    */
   private async listBackupCandidateFiles(provider: any, config: CloudStorageConfig): Promise<any[]> {
     const backupFiles: any[] = [];
@@ -1885,7 +1888,10 @@ export class CloudBackupManager {
     const backupDir = typeof provider.getDefaultBackupDirectory === 'function'
       ? provider.getDefaultBackupDirectory()
       : getCloudBackupDirectoryPath();
-    const paths = [backupDir, ''].filter((searchPath): searchPath is string => typeof searchPath === 'string');
+    // 改名前的云盘目录也要搜：已升级用户的旧备份都在那里，只读不写
+    const paths = [backupDir, LEGACY_CLOUD_BACKUP_DIR, ''].filter(
+      (searchPath): searchPath is string => typeof searchPath === 'string'
+    );
     return paths.filter((searchPath, index) => paths.indexOf(searchPath) === index);
   }
 
@@ -1899,9 +1905,13 @@ export class CloudBackupManager {
 
   private isWebDAVUrlAtBackupDir(url: string): boolean {
     try {
-      const directoryName = getCloudBackupDirectoryPath().split('/').filter(Boolean).pop();
+      const validNames = new Set([CLOUD_BACKUP_DIR, LEGACY_CLOUD_BACKUP_DIR]);
       const pathname = new URL(url).pathname.replace(/\/+$/, '');
-      return pathname.split('/').filter(Boolean).pop() === directoryName;
+      const lastSegment = pathname.split('/').filter(Boolean).pop() ?? '';
+      // new URL 会把中文 percent-encode，所以这里对 pathname 做解码后再比
+      let decoded = lastSegment;
+      try { decoded = decodeURIComponent(lastSegment); } catch { /* 保留原样 */ }
+      return validNames.has(lastSegment) || validNames.has(decoded);
     } catch {
       return false;
     }
@@ -2041,8 +2051,8 @@ export class CloudBackupManager {
   }
 
   private isDebugLoggingEnabled(): boolean {
-    return process.env.AI_GIST_DEBUG_CLOUD === '1' ||
-      (process.env.DEBUG || '').split(',').some(scope => scope.trim() === 'ai-gist:cloud');
+    return process.env.XIAOMA_GUOHE_DEBUG_CLOUD === '1' ||
+      (process.env.DEBUG || '').split(',').some(scope => scope.trim() === 'xiaoma-guohe:cloud');
   }
 
   private formatErrorMessage(error: unknown): string {

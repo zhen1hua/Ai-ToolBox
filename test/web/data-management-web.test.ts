@@ -13,8 +13,8 @@ describe('DataManagementAPI Web file fallback', () => {
   })
 
   it('uses a browser download token when Electron save dialogs are unavailable', async () => {
-    const filePath = await DataManagementAPI.selectExportPath('ai-gist-export.json')
-    expect(filePath).toBe('web-download:ai-gist-export.json')
+    const filePath = await DataManagementAPI.selectExportPath('xiaoma-guohe-export.json')
+    expect(filePath).toBe('web-download:xiaoma-guohe-export.json')
   })
 
   it('downloads JSON content from Web export tokens', async () => {
@@ -30,7 +30,7 @@ describe('DataManagementAPI Web file fallback', () => {
 
     const result = await DataManagementAPI.exportDataToFile(
       { categories: [], prompts: [], aiConfigs: [] },
-      'web-download:ai-gist-export.json',
+      'web-download:xiaoma-guohe-export.json',
       'json'
     )
 

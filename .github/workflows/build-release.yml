@@ -39,7 +39,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-store-packages
-          path: dist/AI-Gist-*-Windows-Store-*.appx
+          path: dist/小马过河Ai-ToolBox-*-Windows-Store-*.appx
           if-no-files-found: error
 
   build-mac-store:
@@ -98,7 +98,7 @@ jobs:
           printf '%s' "$MAS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$MAS_PROVISIONING_PROFILE_PATH"
           security cms -D -i "$MAS_PROVISIONING_PROFILE_PATH" > "$RUNNER_TEMP/mas-profile.plist"
           PROFILE_APP_ID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$RUNNER_TEMP/mas-profile.plist")
-          if [[ "$PROFILE_APP_ID" != '9T93J5B7N6.com.getaigist.app' ]]; then
+          if [[ "$PROFILE_APP_ID" != '9T93J5B7N6.com.xiaoma.guohe.app' ]]; then
             echo "::error::Unexpected Mac App Store provisioning profile: $PROFILE_APP_ID"
             exit 1
           fi
@@ -123,7 +123,7 @@ jobs:
             --config.mas.provisioningProfile="$MAS_PROVISIONING_PROFILE_PATH" \
             --config.buildVersion="$BUILD_NUMBER"
 
-          PKG_PATH=$(find dist -type f -name 'AI-Gist-*-Mac-App-Store-*.pkg' -print -quit)
+          PKG_PATH=$(find dist -type f -name '小马过河Ai-ToolBox-*-Mac-App-Store-*.pkg' -print -quit)
           if [[ -z "$PKG_PATH" ]]; then
             echo '::error::Mac App Store package was not produced.'
             exit 1
@@ -135,7 +135,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: mac-app-store-package
-          path: dist/**/AI-Gist-*-Mac-App-Store-*.pkg
+          path: dist/**/小马过河Ai-ToolBox-*-Mac-App-Store-*.pkg
           if-no-files-found: error
 
       - name: Upload to App Store Connect
@@ -183,7 +183,7 @@ jobs:
         id: snap
         shell: bash
         run: |
-          SNAP_PATH=$(find dist -maxdepth 1 -type f -name 'AI-Gist-*-Linux-Snap-amd64.snap' -print -quit)
+          SNAP_PATH=$(find dist -maxdepth 1 -type f -name '小马过河Ai-ToolBox-*-Linux-Snap-amd64.snap' -print -quit)
           if [[ -z "$SNAP_PATH" ]]; then
             echo '::error::Snap package was not produced.'
             exit 1
@@ -307,7 +307,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.get_version.outputs.version }}
-          name: AI Gist ${{ steps.get_version.outputs.version }}
+          name: 小马过河Ai-ToolBox ${{ steps.get_version.outputs.version }}
           draft: true
           prerelease: false
           generate_release_notes: true
@@ -415,7 +415,7 @@ jobs:
           node scripts/build.js
           yarn electron-builder --config config/electron-builder.json --mac --${{ matrix.arch }} --publish never \
             --config.afterSign=scripts/adhoc-sign-mac.js \
-            --config.mac.artifactName='AI-Gist-${version}-macOS-${arch}-unsigned.${ext}'
+            --config.mac.artifactName='小马过河Ai-ToolBox-${version}-macOS-${arch}-unsigned.${ext}'
 
       - name: Upload macOS installer if missing
         env:
@@ -423,7 +423,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           shopt -s nullglob
-          ARTIFACTS=(dist/AI-Gist-*.dmg)
+          ARTIFACTS=(dist/小马过河Ai-ToolBox-*.dmg)
           if (( ${#ARTIFACTS[@]} == 0 )); then
             echo '::error::No macOS installer was produced.'
             exit 1
@@ -508,7 +508,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: unsigned-windows-installer
-          path: dist/AI-Gist-*-Windows-Setup.exe
+          path: dist/小马过河Ai-ToolBox-*-Windows-Setup.exe
           if-no-files-found: error
 
       - name: Submit Windows installer to SignPath
@@ -532,7 +532,7 @@ jobs:
           SIGNED: ${{ steps.signpath.outputs.available }}
         run: |
           if ($env:SIGNED -eq 'true') {
-            $installer = Get-ChildItem -Path dist/signed -Filter 'AI-Gist-*-Windows-Setup.exe' -Recurse | Select-Object -First 1
+            $installer = Get-ChildItem -Path dist/signed -Filter '小马过河Ai-ToolBox-*-Windows-Setup.exe' -Recurse | Select-Object -First 1
             if (-not $installer) {
               throw 'Signed Windows installer was not found.'
             }
@@ -543,7 +543,7 @@ jobs:
             }
             ("- ✅ Authenticode 校验通过，签名者：``{0}``" -f $sig.SignerCertificate.Subject) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           } else {
-            $installer = Get-ChildItem -Path dist -Filter 'AI-Gist-*-Windows-Setup.exe' | Select-Object -First 1
+            $installer = Get-ChildItem -Path dist -Filter '小马过河Ai-ToolBox-*-Windows-Setup.exe' | Select-Object -First 1
             if (-not $installer) {
               throw 'Windows installer was not found.'
             }
@@ -598,7 +598,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           shopt -s nullglob
-          ARTIFACTS=(dist/AI-Gist-*-linux.AppImage)
+          ARTIFACTS=(dist/小马过河Ai-ToolBox-*-linux.AppImage)
           if (( ${#ARTIFACTS[@]} == 0 )); then
             echo '::error::No Linux AppImage was produced.'
             exit 1
@@ -685,14 +685,14 @@ jobs:
         run: |
           VERSION="${{ needs.create-release.outputs.version }}"
           APK=$(find android/app/build/outputs/apk -name "*.apk" | head -1)
-          cp "$APK" "AI-Gist-${VERSION}-android.apk"
+          cp "$APK" "小马过河Ai-ToolBox-${VERSION}-android.apk"
 
       - name: Upload APK to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="${{ needs.create-release.outputs.version }}"
-          APK_PATH="AI-Gist-${VERSION}-android.apk"
+          APK_PATH="小马过河Ai-ToolBox-${VERSION}-android.apk"
           EXISTING_ASSETS=$(gh release view "$VERSION" --repo "${{ github.repository }}" \
             --json assets --jq '.assets[].name')
           if grep -Fqx "$APK_PATH" <<< "$EXISTING_ASSETS"; then

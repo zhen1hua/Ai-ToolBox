@@ -100,8 +100,8 @@ jobs:
             APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -1)
             AAB=$(find android/app/build/outputs/bundle/debug -name "*.aab" | head -1)
           fi
-          cp "$APK" "AI-Gist-${TAG}.apk"
-          cp "$AAB" "AI-Gist-${TAG}.aab"
+          cp "$APK" "小马过河Ai-ToolBox-${TAG}.apk"
+          cp "$AAB" "小马过河Ai-ToolBox-${TAG}.aab"
 
       - name: Upload to release
         uses: softprops/action-gh-release@v3
@@ -109,10 +109,10 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.get_version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: "AI Gist ${{ steps.get_version.outputs.tag }}"
+          name: "小马过河Ai-ToolBox ${{ steps.get_version.outputs.tag }}"
           draft: true
           prerelease: false
           generate_release_notes: false
           files: |
-            AI-Gist-${{ steps.get_version.outputs.tag }}.apk
-            AI-Gist-${{ steps.get_version.outputs.tag }}.aab
+            小马过河Ai-ToolBox-${{ steps.get_version.outputs.tag }}.apk
+            小马过河Ai-ToolBox-${{ steps.get_version.outputs.tag }}.aab

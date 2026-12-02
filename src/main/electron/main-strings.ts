@@ -38,14 +38,14 @@ export interface MainStrings {
 export const MAIN_STRINGS: Record<SupportedLocale, MainStrings> = {
   'zh-CN': {
     tray: {
-      tooltip: 'AI Gist',
-      showWindow: '打开 AI Gist',
+      tooltip: '小马过河Ai-ToolBox',
+      showWindow: '打开 小马过河Ai-ToolBox',
       quit: '退出',
     },
     closeDialog: {
-      title: 'AI Gist',
-      message: '退出 AI Gist，还是最小化到托盘？',
-      detail: '最小化到托盘后，AI Gist 会在后台继续运行，启动器和同步保持可用。',
+      title: '小马过河Ai-ToolBox',
+      message: '退出 小马过河Ai-ToolBox，还是最小化到托盘？',
+      detail: '最小化到托盘后，小马过河Ai-ToolBox 会在后台继续运行，启动器和同步保持可用。',
       quit: '退出应用',
       minimize: '最小化到托盘',
       cancel: '取消',
@@ -65,14 +65,14 @@ export const MAIN_STRINGS: Record<SupportedLocale, MainStrings> = {
   },
   'zh-TW': {
     tray: {
-      tooltip: 'AI Gist',
-      showWindow: '開啟 AI Gist',
+      tooltip: '小马过河Ai-ToolBox',
+      showWindow: '開啟 小马过河Ai-ToolBox',
       quit: '結束',
     },
     closeDialog: {
-      title: 'AI Gist',
-      message: '結束 AI Gist，還是最小化到系統匣？',
-      detail: '最小化到系統匣後，AI Gist 會在背景繼續執行，啟動器和同步保持可用。',
+      title: '小马过河Ai-ToolBox',
+      message: '結束 小马过河Ai-ToolBox，還是最小化到系統匣？',
+      detail: '最小化到系統匣後，小马过河Ai-ToolBox 會在背景繼續執行，啟動器和同步保持可用。',
       quit: '結束應用程式',
       minimize: '最小化到系統匣',
       cancel: '取消',
@@ -92,14 +92,14 @@ export const MAIN_STRINGS: Record<SupportedLocale, MainStrings> = {
   },
   'en-US': {
     tray: {
-      tooltip: 'AI Gist',
-      showWindow: 'Open AI Gist',
+      tooltip: '小马过河Ai-ToolBox',
+      showWindow: 'Open 小马过河Ai-ToolBox',
       quit: 'Quit',
     },
     closeDialog: {
-      title: 'AI Gist',
-      message: 'Quit AI Gist or minimize it to the tray?',
-      detail: 'In the tray, AI Gist keeps running in the background with the launcher and sync available.',
+      title: '小马过河Ai-ToolBox',
+      message: 'Quit 小马过河Ai-ToolBox or minimize it to the tray?',
+      detail: 'In the tray, 小马过河Ai-ToolBox keeps running in the background with the launcher and sync available.',
       quit: 'Quit app',
       minimize: 'Minimize to tray',
       cancel: 'Cancel',
@@ -119,14 +119,14 @@ export const MAIN_STRINGS: Record<SupportedLocale, MainStrings> = {
   },
   'ja-JP': {
     tray: {
-      tooltip: 'AI Gist',
-      showWindow: 'AI Gist を開く',
+      tooltip: '小马过河Ai-ToolBox',
+      showWindow: '小马过河Ai-ToolBox を開く',
       quit: '終了',
     },
     closeDialog: {
-      title: 'AI Gist',
-      message: 'AI Gist を終了しますか？それともトレイに最小化しますか？',
-      detail: 'トレイに最小化すると、AI Gist はバックグラウンドで動作を続け、ランチャーと同期も引き続き使えます。',
+      title: '小马过河Ai-ToolBox',
+      message: '小马过河Ai-ToolBox を終了しますか？それともトレイに最小化しますか？',
+      detail: 'トレイに最小化すると、小马过河Ai-ToolBox はバックグラウンドで動作を続け、ランチャーと同期も引き続き使えます。',
       quit: 'アプリケーションを終了',
       minimize: 'トレイに最小化',
       cancel: 'キャンセル',
@@ -146,14 +146,14 @@ export const MAIN_STRINGS: Record<SupportedLocale, MainStrings> = {
   },
   'it-IT': {
     tray: {
-      tooltip: 'AI Gist',
-      showWindow: 'Apri AI Gist',
+      tooltip: '小马过河Ai-ToolBox',
+      showWindow: 'Apri 小马过河Ai-ToolBox',
       quit: 'Esci',
     },
     closeDialog: {
-      title: 'AI Gist',
-      message: "Vuoi uscire da AI Gist o ridurlo nell'area di notifica?",
-      detail: "Nell'area di notifica AI Gist continua in background: launcher e sincronizzazione restano disponibili.",
+      title: '小马过河Ai-ToolBox',
+      message: "Vuoi uscire da 小马过河Ai-ToolBox o ridurlo nell'area di notifica?",
+      detail: "Nell'area di notifica 小马过河Ai-ToolBox continua in background: launcher e sincronizzazione restano disponibili.",
       quit: "Esci dall'applicazione",
       minimize: "Riduci nell'area di notifica",
       cancel: 'Annulla',

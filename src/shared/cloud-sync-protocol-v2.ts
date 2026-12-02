@@ -9,11 +9,11 @@
 export const CLOUD_SYNC_V2_NAMESPACE = 'sync-v2' as const;
 export const CLOUD_SYNC_V2_PROTOCOL_VERSION = 2 as const;
 
-export const CLOUD_SYNC_V2_MANIFEST_KIND = 'ai-gist-sync-v2-manifest' as const;
-export const CLOUD_SYNC_V2_COMMIT_KIND = 'ai-gist-sync-v2-commit' as const;
-export const CLOUD_SYNC_V2_CHECKPOINT_KIND = 'ai-gist-sync-v2-checkpoint' as const;
-export const CLOUD_SYNC_V2_DELTA_KIND = 'ai-gist-sync-v2-delta' as const;
-export const CLOUD_SYNC_V2_QUARANTINE_KIND = 'ai-gist-sync-v2-quarantine' as const;
+export const CLOUD_SYNC_V2_MANIFEST_KIND = 'xiaoma-guohe-sync-v2-manifest' as const;
+export const CLOUD_SYNC_V2_COMMIT_KIND = 'xiaoma-guohe-sync-v2-commit' as const;
+export const CLOUD_SYNC_V2_CHECKPOINT_KIND = 'xiaoma-guohe-sync-v2-checkpoint' as const;
+export const CLOUD_SYNC_V2_DELTA_KIND = 'xiaoma-guohe-sync-v2-delta' as const;
+export const CLOUD_SYNC_V2_QUARANTINE_KIND = 'xiaoma-guohe-sync-v2-quarantine' as const;
 
 export const CLOUD_SYNC_V2_DEFAULT_RECENT_COMMIT_COUNT = 50;
 export const CLOUD_SYNC_V2_DEFAULT_ACTIVE_DEVICE_DAYS = 90;

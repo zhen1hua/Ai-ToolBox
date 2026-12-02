@@ -193,9 +193,9 @@ describe('默认快速优化动作按内置标识归并 (#490)', () => {
       baseSnapshot: legacySnapshot
     })
     const deviceA = createDevice(structuredClone(legacyData), cloud, 'device-a')
-    deviceA.storage.setItem('ai_gist_cloud_sync_state:cfg-1', state('device-a'))
+    deviceA.storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', state('device-a'))
     const deviceC = createDevice(structuredClone(legacyData), cloud, 'device-c')
-    deviceC.storage.setItem('ai_gist_cloud_sync_state:cfg-1', state('device-c'))
+    deviceC.storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', state('device-c'))
 
     const first = await deviceA.service.syncNow('cfg-1', { reason: 'manual' })
     expect(first.success).toBe(true)

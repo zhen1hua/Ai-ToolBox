@@ -3,7 +3,7 @@
 // 覆盖 issue #149 里"CLI 桥接的存活状态必须和 closeAction 绑定成一个清晰、
 // 可测试的契约"这一半：只要应用真的要退出（不管是从哪条路径触发
 // quitFlushCoordinator.begin()），本地 CLI 桥接必须被停止，并且
-// ~/.ai-gist/cli-bridge.json 必须被清理干净，不给下一次 CLI 调用留下
+// ~/.xiaoma-guohe/cli-bridge.json 必须被清理干净，不给下一次 CLI 调用留下
 // 过期的端口/token 信息。另一半（closeAction === 'minimize' 时隐藏到
 // 托盘不应停止 CLI 桥接）见 test/electron/window-manager-close-behavior.test.ts。
 
@@ -22,7 +22,7 @@ vi.mock('electron', () => ({
     getPath: (name: string) => (name === 'userData' ? electronMock.userDataDir : os.tmpdir()),
     getAppPath: () => os.tmpdir(),
     getVersion: () => '0.0.0-test',
-    getName: () => 'ai-gist-test',
+    getName: () => 'xiaoma-guohe-test',
   },
   ipcMain: {
     on: (channel: string, listener: (...args: any[]) => any) => {
@@ -55,9 +55,9 @@ function runtimeFileExists(): boolean {
 }
 
 beforeAll(async () => {
-  electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-test-userdata-'))
-  runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-test-runtime-'))
-  process.env.AI_GIST_CLI_BRIDGE_DIR = runtimeDir
+  electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-test-userdata-'))
+  runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-test-runtime-'))
+  process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR = runtimeDir
   // 只有在真正的（哪怕是未打包的）Electron 进程里，process.resourcesPath 才会被
   // 自动填充；在这里用 vitest 跑纯 Node 环境时它是 undefined，会导致
   // window-manager.ts 间接引入的 utils.ts 在模块顶层 join() 时直接抛错。
@@ -77,7 +77,7 @@ afterAll(async () => {
   await cliBridgeManager.stop()
   fs.rmSync(electronMock.userDataDir, { recursive: true, force: true })
   fs.rmSync(runtimeDir, { recursive: true, force: true })
-  delete process.env.AI_GIST_CLI_BRIDGE_DIR
+  delete process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR
 })
 
 beforeEach(() => {

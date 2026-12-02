@@ -23,7 +23,7 @@ describe('backup-directory C 盘判定', () => {
 
   it('非 C 盘路径返回 false', () => {
     expect(isOnCDrive('D:\\backups')).toBe(false)
-    expect(isOnCDrive('E:/backup/ai-gist')).toBe(false)
+    expect(isOnCDrive('E:/backup/xiaoma-guohe')).toBe(false)
     expect(isOnCDrive('\\\\nas\\share\\backups')).toBe(false)
   })
 
@@ -48,7 +48,7 @@ describe('backup-directory 绝对路径判定', () => {
 
 describe('backup-directory 综合校验', () => {
   it('非 C 盘绝对路径合法', () => {
-    expect(checkBackupDirectoryPath('D:\\ai-gist-backups')).toEqual({ valid: true })
+    expect(checkBackupDirectoryPath('D:\\xiaoma-guohe-backups')).toEqual({ valid: true })
   })
 
   it('空路径给出 empty', () => {

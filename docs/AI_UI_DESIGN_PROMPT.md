@@ -1,12 +1,12 @@
-# AI Gist UI Design Prompt (3.0)
+# 小马过河Ai-ToolBox UI Design Prompt (3.0)
 
-Use this document as a mandatory system prompt whenever creating or modifying AI Gist UI under `src/renderer`, on desktop, desktop-Web and the Ionic mobile app.
+Use this document as a mandatory system prompt whenever creating or modifying 小马过河Ai-ToolBox UI under `src/renderer`, on desktop, desktop-Web and the Ionic mobile app.
 
-The visual reference is the "AI Gist 界面重设计" Claude Design canvas: page `V5（完整）` for screens and page `组件库` for foundations, controls, overlays, data display and business components. When this document and a board disagree, follow this document and raise the difference.
+The visual reference is the "小马过河Ai-ToolBox 界面重设计" Claude Design canvas: page `V5（完整）` for screens and page `组件库` for foundations, controls, overlays, data display and business components. When this document and a board disagree, follow this document and raise the difference.
 
 ## Product intent
 
-AI Gist is a local-first productivity tool. Its interface should feel calm, precise, durable, and easy to scan. Daily prompt use (fill variables, copy) is more important than editing or debugging. Keep complexity inside the implementation, not in the visible interface.
+小马过河Ai-ToolBox is a local-first productivity tool. Its interface should feel calm, precise, durable, and easy to scan. Daily prompt use (fill variables, copy) is more important than editing or debugging. Keep complexity inside the implementation, not in the visible interface.
 
 The desktop design language is **bordered panels on tinted surfaces, with shadows reserved for overlays**. Bright azure blue carries brand, actions and selection; amber is only an accent for the favorite star. Do not introduce a second visual language.
 

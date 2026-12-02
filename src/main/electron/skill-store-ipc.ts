@@ -54,7 +54,7 @@ async function fetchRemoteContent(raw: string): Promise<string> {
     const resp = await fetch(url.toString(), {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'AI-Gist/1.0',
+        'User-Agent': '小马过河Ai-ToolBox/1.0',
         Accept: 'text/plain, application/json, */*',
       },
     });
@@ -215,7 +215,7 @@ function safeSkillDir(name: string): string {
 }
 
 function buildSkillMarkdown(name: string, description: string, body: string): string {
-  const desc = String(description || name || 'AI Gist 技能').replace(/[\r\n]+/g, ' ').slice(0, 200);
+  const desc = String(description || name || '小马过河Ai-ToolBox 技能').replace(/[\r\n]+/g, ' ').slice(0, 200);
   const content = String(body || '').trim() || `Describe what this skill does and how to use it.\n`;
   return `---\nname: ${safeSkillDir(name)}\ndescription: ${desc}\n---\n\n# ${name}\n\n${content}\n`;
 }
@@ -258,7 +258,7 @@ export function registerSkillStoreIpcHandlers(): void {
       if (!['github.com', 'gitee.com', 'gitlab.com'].includes(parsed.host)) {
         throw new Error(`暂不支持该 Git 托管平台：${parsed.host}`);
       }
-      const tmp = path.join(app.getPath('temp'), `ai-gist-skill-${Date.now()}`);
+      const tmp = path.join(app.getPath('temp'), `xiaoma-guohe-skill-${Date.now()}`);
       const dirName = safeSkillDir(`${parsed.owner}-${parsed.repo}`);
       const target = path.join(skillsRoot(), dirName);
       try {

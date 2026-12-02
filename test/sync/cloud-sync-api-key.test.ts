@@ -136,7 +136,7 @@ describe('API Key 随同步走', () => {
     )
     const cloud = createMemoryCloud({ ...createEmptyCloudSyncManifest(T0), latestSnapshot: remote })
     const storage = new MemoryStorage()
-    storage.setItem('ai_gist_cloud_sync_state:cfg-1', JSON.stringify({
+    storage.setItem('xiaoma_guohe_cloud_sync_state:cfg-1', JSON.stringify({
       storageId: 'cfg-1',
       deviceId: 'device-new',
       lastSyncAt: T0,
@@ -240,7 +240,7 @@ describe('云端备份带着 API Key', () => {
       createdAt: T0,
       updatedAt: T0
     }
-    localStorage.setItem('ai-gist:web:cloud-storage-configs', JSON.stringify([webdavConfig]))
+    localStorage.setItem('xiaoma-guohe:web:cloud-storage-configs', JSON.stringify([webdavConfig]))
     let requestBody: any
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
       requestBody = JSON.parse(String(init?.body))
@@ -250,7 +250,7 @@ describe('云端备份带着 API Key', () => {
           id: requestBody.backupData.id,
           name: requestBody.backupData.name,
           createdAt: requestBody.backupData.createdAt,
-          cloudPath: `/AI-Gist-Backup/${requestBody.fileName}`,
+          cloudPath: `/xiaoma-guohe-Backup/${requestBody.fileName}`,
           storageId: webdavConfig.id,
           checksum: requestBody.backupData.checksum
         }

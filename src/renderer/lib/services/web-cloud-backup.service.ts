@@ -38,7 +38,7 @@ import type {
 } from '@shared/cloud-sync-v2-repository';
 import { DatabaseServiceManager } from './database-manager.service';
 
-const STORAGE_CONFIGS_KEY = 'ai-gist:web:cloud-storage-configs';
+const STORAGE_CONFIGS_KEY = 'xiaoma-guohe:web:cloud-storage-configs';
 const databaseService = DatabaseServiceManager.getInstance();
 
 interface ApiResponse<T> {
@@ -59,7 +59,7 @@ interface CloudSyncV2StatResponse extends CloudSyncV2StoredObjectInfo {
 }
 
 /** Web 后端 get-sync-manifest 条件读取的返回结构；旧版后端直接返回 manifest (#487) */
-const CLOUD_SYNC_MANIFEST_READ_KIND = 'ai-gist-cloud-sync-manifest-read';
+const CLOUD_SYNC_MANIFEST_READ_KIND = 'xiaoma-guohe-cloud-sync-manifest-read';
 
 interface CloudSyncManifestConditionalReadResponse {
   kind: typeof CLOUD_SYNC_MANIFEST_READ_KIND;
@@ -606,7 +606,7 @@ export class WebCloudBackupService {
     if (!response.ok || !payload?.success) {
       if (this.isMissingWebBackend(response, payload)) {
         throw new Error(
-          'Web 端 WebDAV 代理未启用：请使用 AI-Gist Web 后端启动 Web 版，或使用 yarn dev:web / yarn preview:web / yarn serve:web。'
+          'Web 端 WebDAV 代理未启用：请使用 小马过河Ai-ToolBox Web 后端启动 Web 版，或使用 yarn dev:web / yarn preview:web / yarn serve:web。'
         );
       }
       throw new Error(payload?.error || `Web 后端请求失败（HTTP ${response.status}）`);
@@ -648,7 +648,7 @@ export class WebCloudBackupService {
     }
     const segments = relative.split('/');
     if (segments.some(segment => !segment || segment === '.' || segment === '..') ||
-        segments[0] !== 'AI-Gist-Backup' || segments[1] !== 'sync-v2') {
+        segments[0] !== 'xiaoma-guohe-Backup' || segments[1] !== 'sync-v2') {
       throw new Error('sync-v2 对象路径超出允许的命名空间');
     }
     return segments.join('/');

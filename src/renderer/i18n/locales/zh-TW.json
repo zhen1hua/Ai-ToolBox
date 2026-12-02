@@ -1,7 +1,7 @@
 {
   "about": {
     "appDescription": "本機優先的 AI 提示詞管理工具",
-    "appName": "AI Gist",
+    "appName": "小马过河Ai-ToolBox",
     "checkForUpdates": "檢查更新",
     "autoCheckUpdates": "自動檢查更新",
     "autoCheckUpdatesTip": "有新版本時在狀態列提示",
@@ -12,7 +12,7 @@
     "featureRequest": "功能建議",
     "feedbackSupport": "意見回饋與支援",
     "github": "GitHub",
-    "githubRepo": "yarin-zhang/AI-Gist",
+    "githubRepo": "yarin-zhang/小马过河Ai-ToolBox",
     "hasUpdate": "有新版本",
     "hideReleaseNotes": "隱藏更新說明",
     "isLatest": "已是最新",
@@ -231,7 +231,7 @@
     "statusRunning": "運作中 · 連接埠 {port}",
     "statusStopped": "未運作",
     "toggleFailed": "切換本機 CLI 橋接狀態失敗",
-    "tryItHintAgentExample": "用 AI Gist 的 CLI 工具，看看裡面有哪些提示詞？",
+    "tryItHintAgentExample": "用 小马过河Ai-ToolBox 的 CLI 工具，看看裡面有哪些提示詞？",
     "copyPhrase": "複製這句話",
     "tryItAgentLabel": "跟 AI 說",
     "tryItTerminalLabel": "或者在終端機裡執行",
@@ -398,9 +398,9 @@
     "importErrors": {
       "cancelled": "未選擇檔案，已取消匯入",
       "readFailed": "無法讀取這個檔案，沒有匯入。本機資料沒有變動。",
-      "invalidJson": "這不是有效的 JSON 檔案，可能已損壞或不是 AI Gist 的備份，沒有匯入。本機資料沒有變動。",
-      "notBackup": "這不是 AI Gist 匯出的完整備份，沒有匯入。本機資料沒有變動。",
-      "unsupportedVersion": "這份備份的格式版本（{version}）目前的應用程式還不支援，可能來自較新版本的 AI Gist。請更新後再匯入。本機資料沒有變動。",
+      "invalidJson": "這不是有效的 JSON 檔案，可能已損壞或不是 小马过河Ai-ToolBox 的備份，沒有匯入。本機資料沒有變動。",
+      "notBackup": "這不是 小马过河Ai-ToolBox 匯出的完整備份，沒有匯入。本機資料沒有變動。",
+      "unsupportedVersion": "這份備份的格式版本（{version}）目前的應用程式還不支援，可能來自較新版本的 小马过河Ai-ToolBox。請更新後再匯入。本機資料沒有變動。",
       "corrupted": "備份資料驗證失敗：檔案可能已損壞或沒有完整下載，沒有匯入。本機資料沒有變動。",
       "backupFailed": "匯入前沒能先備份目前的資料，所以沒有匯入。本機資料沒有變動。",
       "importFailed": "匯入沒有完成，本機資料維持原樣。",
@@ -619,8 +619,8 @@
       },
       "localApply": {
         "title": "同步的資料沒能寫入本機",
-        "message": "本機原有的資料沒有變化。重新啟動 AI Gist 後再同步一次，通常就能恢復。",
-        "step1": "重新啟動 AI Gist 後點選「立即同步」",
+        "message": "本機原有的資料沒有變化。重新啟動 小马过河Ai-ToolBox 後再同步一次，通常就能恢復。",
+        "step1": "重新啟動 小马过河Ai-ToolBox 後點選「立即同步」",
         "step2": "如果一直這樣，複製詳情回報給我們"
       },
       "restoreDecision": {
@@ -637,7 +637,7 @@
       "instability": {
         "title": "雲端的同步檔案一直在變",
         "message": "同步時雲端的同步檔案連續幾次被改動，應用程式會繼續自動重試，本機資料不受影響。",
-        "step1": "確認沒有其他程式或舊版 AI Gist 在改同一個同步資料夾",
+        "step1": "確認沒有其他程式或舊版 小马过河Ai-ToolBox 在改同一個同步資料夾",
         "step2": "點選「立即同步」再試一次",
         "step3": "如果一直這樣，複製詳情回報給我們"
       },
@@ -679,7 +679,7 @@
       "unknownError": "未知錯誤"
     },
     "diagnosisReport": {
-      "heading": "AI-Gist 雲端同步錯誤診斷",
+      "heading": "小马过河Ai-ToolBox 雲端同步錯誤診斷",
       "time": "時間",
       "platform": "平台",
       "title": "標題",
@@ -808,23 +808,23 @@
       "icon": "圖示",
       "parentUuid": "上層分類"
     },
-    "deviceNameOnPlatform": "{platform} 上的 AI Gist",
-    "deviceNameWeb": "網頁版 AI Gist"
+    "deviceNameOnPlatform": "{platform} 上的 小马过河Ai-ToolBox",
+    "deviceNameWeb": "網頁版 小马过河Ai-ToolBox"
   },
   "databaseStatus": {
     "connectionError": "無法載入資料",
     "hide": "隱藏",
     "retry": "重試",
     "retrying": "重試中...",
-    "retryHint": "點「重試」；還是不行就重新啟動 AI Gist。",
-    "upgradeBlockedHint": "AI Gist 還在其他視窗或瀏覽器分頁中開著。關閉它們後點「重試」。",
+    "retryHint": "點「重試」；還是不行就重新啟動 小马过河Ai-ToolBox。",
+    "upgradeBlockedHint": "小马过河Ai-ToolBox 還在其他視窗或瀏覽器分頁中開著。關閉它們後點「重試」。",
     "detailLabel": "技術詳情"
   },
   "icloudAvailability": {
     "driveOff": "這台 Mac 沒有開啟 iCloud Drive。在系統設定中登入 Apple 帳號並開啟 iCloud Drive，然後重新開啟此頁面。",
-    "windowsMissing": "找不到 iCloud Drive。安裝 Windows 版 iCloud 並開啟 iCloud Drive，然後重新啟動 AI Gist。",
+    "windowsMissing": "找不到 iCloud Drive。安裝 Windows 版 iCloud 並開啟 iCloud Drive，然後重新啟動 小马过河Ai-ToolBox。",
     "unsupported": "這個系統上沒有 iCloud Drive，請改用 WebDAV。",
-    "checkFailed": "無法檢測 iCloud Drive。重新開啟此頁面再試；如果一直如此，請重新啟動 AI Gist。"
+    "checkFailed": "無法檢測 iCloud Drive。重新開啟此頁面再試；如果一直如此，請重新啟動 小马过河Ai-ToolBox。"
   },
   "language": {
     "selectLanguage": "選擇語言",
@@ -900,7 +900,7 @@
     },
     "entries": {
       "dataSyncDescription": "多裝置之間自動保持資料一致",
-      "about": "關於 AI Gist"
+      "about": "關於 小马过河Ai-ToolBox"
     },
     "groups": {
       "data": "資料",
@@ -1257,7 +1257,7 @@
         "title": "快速鍵設定"
       },
       "startup-behavior": {
-        "description": "AI Gist 什麼時候執行、啟動時是否顯示視窗",
+        "description": "小马过河Ai-ToolBox 什麼時候執行、啟動時是否顯示視窗",
         "title": "啟動行為設定"
       },
       "general": {
@@ -1334,7 +1334,7 @@
     "behavior": "呼叫行為",
     "commandManage": "管理快速鍵",
     "commandNewPrompt": "新增提示詞",
-    "commandOpenApp": "開啟 AI Gist",
+    "commandOpenApp": "開啟 小马过河Ai-ToolBox",
     "conflict": "快速鍵衝突",
     "copyAndPaste": "複製並貼上",
     "defaultAction": "啟動器預設動作",
@@ -1380,7 +1380,7 @@
       "empty": "先按下要使用的快速鍵。",
       "modifierRequired": "快速鍵需要包含修飾鍵（Ctrl、Alt、Shift 或 ⌘），F1–F24 可以單獨使用。",
       "reservedKey": "Esc、Enter、Tab 不能單獨作為快速鍵，加上修飾鍵再試。",
-      "duplicate": "AI Gist 裡已有其他快速鍵使用這個組合，換一個試試。",
+      "duplicate": "小马过河Ai-ToolBox 裡已有其他快速鍵使用這個組合，換一個試試。",
       "inUse": "這個組合已被其他應用程式或系統佔用，換一個試試。",
       "saveFailed": "無法儲存快速鍵，請再試一次。"
     },
@@ -1959,7 +1959,7 @@
     }
   },
   "appInit": {
-    "loading": "正在開啟 AI Gist…",
+    "loading": "正在開啟 小马过河Ai-ToolBox…",
     "failedTitle": "無法載入資料",
     "continue": "先繼續使用（部分功能無法使用）"
   },

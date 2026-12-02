@@ -439,7 +439,7 @@ describe('DataManagementAPI - 本地备份/恢复', () => {
       for (const content of ['{"foo":1}', '[1,2,3]', '"text"', '{"prompts":"not-an-array"}']) {
         const result = await importContent(content, { approve })
         expect(result).toMatchObject({ success: false, errorCode: 'notBackup' })
-        expect(result.message).toContain('不是 AI Gist 导出的完整备份')
+        expect(result.message).toContain('不是 小马过河Ai-ToolBox 导出的完整备份')
       }
       expect(approve).not.toHaveBeenCalled()
       expect((window as any).databaseAPI.replaceAllData).not.toHaveBeenCalled()

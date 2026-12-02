@@ -116,7 +116,7 @@ jobs:
           # 每跑一次流水线构建号就跳一大截。
           VERSION=$(node scripts/version.js --version)
           BUILD_NUMBER=$(node scripts/version.js --build)
-          ARCHIVE_PATH="$RUNNER_TEMP/AI-Gist.xcarchive"
+          ARCHIVE_PATH="$RUNNER_TEMP/小马过河Ai-ToolBox.xcarchive"
           EXPORT_PATH="$RUNNER_TEMP/export"
           EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
 
@@ -142,7 +142,7 @@ jobs:
             <string>app-store-connect</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>com.getaigist.app</key>
+              <key>com.xiaoma.guohe.app</key>
               <string>$PROVISIONING_PROFILE_NAME</string>
             </dict>
             <key>signingStyle</key>
@@ -182,7 +182,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v7
         with:
-          name: AI-Gist-iOS-${{ github.run_number }}
+          name: 小马过河Ai-ToolBox-iOS-${{ github.run_number }}
           path: ${{ env.IPA_PATH }}
           if-no-files-found: error
 

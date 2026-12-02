@@ -155,7 +155,7 @@ describe('CloudSyncV2Coordinator', () => {
       expect(result.status).toBe('published');
     }
 
-    const objects = await storage.list('/AI-Gist-Backup/sync-v2');
+    const objects = await storage.list('/xiaoma-guohe-Backup/sync-v2');
     expect(objects.filter(object => object.path.includes('/commits/'))).toHaveLength(2);
     expect(objects.filter(object => object.path.includes('/checkpoints/'))).toHaveLength(2);
     const state = await coordinator.getRolloutState('cfg');

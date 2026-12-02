@@ -137,9 +137,9 @@ describe('iOS 连群晖 WebDAV', () => {
 
     expect(result).toMatchObject({ success: true })
     const probeRead = httpRequest.mock.calls.find(([request]) => request.method === 'GET')?.[0]
-    expect(probeRead.url).toMatch(/\.ai-gist-mobile-probe-.+\.json$/)
+    expect(probeRead.url).toMatch(/\.xiaoma-guohe-mobile-probe-.+\.json$/)
     // 以前的探针是普通文本：在这类服务器上读回来的只会是这句错误描述
-    expect(capacitorIOSBody('ai-gist-webdav-probe:2026', 'application/json')).toBe(CAPACITOR_JSON_PARSE_ERROR)
+    expect(capacitorIOSBody('xiaoma-guohe-webdav-probe:2026', 'application/json')).toBe(CAPACITOR_JSON_PARSE_ERROR)
   })
 
   it('条件读取时 iOS 拿缓存里的旧正文配上同一个 ETag 冒充 200：用自己确认过的那份，不用旧正文', async () => {
@@ -177,7 +177,7 @@ describe('iOS 连群晖 WebDAV', () => {
     httpRequest.mockResolvedValue({ status: 404, data: '<!DOCTYPE HTML><html><title>404 Not Found</title></html>', headers: {} })
     const transport = new MobileWebDAVTransport()
 
-    const response = await transport.request({ url: 'https://nas.example.com/AI-Gist-Backup/sync-manifest.json', method: 'GET', responseType: 'json' })
+    const response = await transport.request({ url: 'https://nas.example.com/xiaoma-guohe-Backup/sync-manifest.json', method: 'GET', responseType: 'json' })
 
     expect(response.status).toBe(404)
     expect(typeof response.data).toBe('string')

@@ -43,7 +43,7 @@
 ## 📋 项目结构
 
 ```
-AI-Gist/
+小马过河Ai-ToolBox/
 ├── src/
 │   ├── main/                      # Electron 主进程（桌面端专用）
 │   ├── renderer/                  # Vue 3 应用（共享）
@@ -150,7 +150,7 @@ yarn cap:android
 
 ## 🎉 总结
 
-已成功为 AI Gist 添加 Capacitor 移动端支持框架，包括：
+已成功为 小马过河Ai-ToolBox 添加 Capacitor 移动端支持框架，包括：
 - ✅ 完整的平台适配层
 - ✅ 移动端构建流程
 - ✅ iOS 和 Android 原生项目

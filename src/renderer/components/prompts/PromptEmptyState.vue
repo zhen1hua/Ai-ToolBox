@@ -2,7 +2,7 @@
   <section class="onboarding">
     <div class="onboarding__inner">
       <div class="onboarding__intro">
-        <img :src="appIcon" alt="AI Gist" class="onboarding__logo" />
+        <img :src="appIcon" alt="小马过河Ai-ToolBox" class="onboarding__logo" />
         <h1 class="ui-title-page">{{ t('promptOnboarding.title') }}</h1>
         <p class="onboarding__lead">{{ t('promptOnboarding.lead') }}</p>
       </div>
@@ -81,7 +81,7 @@ const emit = defineEmits<{
 
 // 三步引导已并入设置各子栏（连接模型 → 设置·模型；导入 → 设置·数据管理；同步 → 设置·数据同步），
 // 这里只保留一次性「从备份导入」跳板，关掉后不再出现
-const IMPORT_HINT_KEY = 'ai-gist:prompt-import-hint-dismissed'
+const IMPORT_HINT_KEY = 'xiaoma-guohe:prompt-import-hint-dismissed'
 const showImportHint = ref(false)
 onMounted(() => {
   try {

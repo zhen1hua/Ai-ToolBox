@@ -52,7 +52,7 @@ describe('cloud sync error diagnosis i18n (#418)', () => {
 
     expect(diagnosis.title).toBe('Cloud storage sign-in failed')
     expect(diagnosis.suggestedActions).toHaveLength(3)
-    expect(diagnosis.copyText).toContain('AI-Gist cloud sync error report')
+    expect(diagnosis.copyText).toContain('小马过河Ai-ToolBox cloud sync error report')
     expect(diagnosis.copyText).toContain('Storage configuration ID: cfg-1')
     expect(diagnosis.copyText).toContain('Consecutive failures: 2')
     expect(diagnosis.copyText).toContain('Retries automatically: No')
@@ -92,8 +92,8 @@ describe('WebDAV connection test diagnosis (#417)', () => {
     const cases: [string | undefined, string][] = [
       ['Invalid URL', '服务器地址格式不对'],
       ['Invalid response: 401 Unauthorized', '用户名或密码不对'],
-      ['request to https://nas.example.com/dav/AI-Gist-Backup/ failed, reason: getaddrinfo ENOTFOUND nas.example.com', '找不到这个服务器'],
-      ['request to http://192.168.1.20:5005/dav/AI-Gist-Backup/ failed, reason: socket hang up', '服务器没有响应'],
+      ['request to https://nas.example.com/dav/xiaoma-guohe-Backup/ failed, reason: getaddrinfo ENOTFOUND nas.example.com', '找不到这个服务器'],
+      ['request to http://192.168.1.20:5005/dav/xiaoma-guohe-Backup/ failed, reason: socket hang up', '服务器没有响应'],
       ['connect ECONNREFUSED 192.168.1.20:4010', '服务器拒绝连接'],
       ['Invalid response: 404 Not Found', '这个地址下没有 WebDAV 服务'],
       ['self signed certificate', '安全连接失败'],

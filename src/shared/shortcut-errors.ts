@@ -12,7 +12,7 @@ export const SHORTCUT_ERROR_CODES = [
   'modifier-required',
   /** Esc / Enter / Tab 这类单键不能做全局快捷键 */
   'reserved-key',
-  /** AI Gist 里已经有别的功能用了这个组合 */
+  /** 小马过河Ai-ToolBox 里已经有别的功能用了这个组合 */
   'duplicate',
   /** 被其他应用或系统占用 */
   'in-use',

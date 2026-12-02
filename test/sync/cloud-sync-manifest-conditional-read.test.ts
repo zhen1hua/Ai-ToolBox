@@ -38,8 +38,8 @@ vi.mock('electron', () => ({
 import { CloudBackupManager } from '../../src/main/cloud/cloud-backup-manager'
 import { WebDAVProvider } from '../../src/main/cloud/webdav-provider'
 
-const MANIFEST_PATH = '/AI-Gist-Backup/sync-manifest.json'
-const BACKUP_PATH = '/AI-Gist-Backup/sync-manifest.backup.json'
+const MANIFEST_PATH = '/xiaoma-guohe-Backup/sync-manifest.json'
+const BACKUP_PATH = '/xiaoma-guohe-Backup/sync-manifest.backup.json'
 
 let server: TestWebDAVServer | null = null
 let config: WebDAVConfig
@@ -261,7 +261,7 @@ describe('desktop sync manifest conditional read (#487)', () => {
     await device.read()
 
     // 主文件被写坏：读到的是备份副本
-    const primaryFile = path.join(webdav.rootDir, storageDir, 'AI-Gist-Backup', 'sync-manifest.json')
+    const primaryFile = path.join(webdav.rootDir, storageDir, 'xiaoma-guohe-Backup', 'sync-manifest.json')
     await fsp.writeFile(primaryFile, '{"broken":')
     const fromBackup = await device.read()
     expect(getCloudSyncManifestRevision(fromBackup.manifest)).toBe('rev-1')

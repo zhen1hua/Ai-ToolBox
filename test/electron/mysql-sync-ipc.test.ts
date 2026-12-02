@@ -37,11 +37,11 @@ const formConfig = {
   host: 'db.example.com',
   port: 3306,
   user: 'sync',
-  database: 'aigist',
+  database: 'xiaoma',
   ssl: true,
   allowSelfSigned: false,
   workspaceId: 'team-a',
-  tablePrefix: 'aigist_',
+  tablePrefix: 'xiaoma_',
   enabled: true
 }
 
@@ -65,8 +65,8 @@ describe('MySQL 同步 IPC', () => {
     })
     client = {
       testConnection: vi.fn(async () => ({ success: true, serverVersion: '8.0.36' })),
-      listDatabases: vi.fn(async () => ({ success: true, databases: ['aigist'] })),
-      ensureSchema: vi.fn(async () => ({ success: true, tables: ['aigist_sync_meta'] }))
+      listDatabases: vi.fn(async () => ({ success: true, databases: ['xiaoma'] })),
+      ensureSchema: vi.fn(async () => ({ success: true, tables: ['xiaoma_sync_meta'] }))
     }
     repository = {
       pullRecords: vi.fn(async () => ({ success: true, records: [], cursor: 0, hasMore: false })),
@@ -162,7 +162,7 @@ describe('MySQL 同步 IPC', () => {
 
     expect(repository.pullRecords).toHaveBeenCalledWith(
       expect.objectContaining({ password: 'pw', host: 'db.example.com' }),
-      'aigist_',
+      'xiaoma_',
       'team-a',
       5,
       50
@@ -181,7 +181,7 @@ describe('MySQL 同步 IPC', () => {
 
     expect(repository.pushRecords).toHaveBeenCalledWith(
       expect.anything(),
-      'aigist_',
+      'xiaoma_',
       'team-a',
       expect.objectContaining({ deviceId: 'device-1' })
     )

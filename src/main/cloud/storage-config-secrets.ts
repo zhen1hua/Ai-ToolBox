@@ -1,5 +1,5 @@
 /**
- * 云存储配置文件（~/.ai-gist/cloud-config.json）里的 WebDAV 密码加密保存 (#491)。
+ * 云存储配置文件（~/.xiaoma-guohe/cloud-config.json）里的 WebDAV 密码加密保存 (#491)。
  *
  * 系统提供加密时（macOS 钥匙串、Windows DPAPI、Linux 的 libsecret / KWallet），文件里只存
  * Electron safeStorage 加密后的 base64（passwordEncrypted），不再存明文 password；

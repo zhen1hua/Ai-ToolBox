@@ -290,8 +290,8 @@ export class ICloudProvider implements CloudStorageProvider {
   }
 
   private static isDebugLoggingEnabled(): boolean {
-    return process.env.AI_GIST_DEBUG_CLOUD === '1' ||
-      (process.env.DEBUG || '').split(',').some(scope => scope.trim() === 'ai-gist:cloud');
+    return process.env.XIAOMA_GUOHE_DEBUG_CLOUD === '1' ||
+      (process.env.DEBUG || '').split(',').some(scope => scope.trim() === 'xiaoma-guohe:cloud');
   }
 
   private debugLog(...args: unknown[]): void {

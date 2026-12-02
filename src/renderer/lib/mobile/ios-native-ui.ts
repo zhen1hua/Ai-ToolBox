@@ -31,7 +31,7 @@ export const nativeUINavAnimation = withNativeUITransition(defaultTransition)
 
 const promptAccessory = defineNativeUI({
   // 名字必须和 ios/App/App/PromptAccessory.swift 里注册的一致
-  name: 'ai-gist.prompt-accessory',
+  name: 'xiaoma-guohe.prompt-accessory',
   selector: '[data-prompt-accessory]',
   read(element, context) {
     // 竖条里没有附件栏的位置：返回 null 让两个按钮按各自的 placement="rail" 进竖条

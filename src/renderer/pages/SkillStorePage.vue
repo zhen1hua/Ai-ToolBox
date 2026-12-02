@@ -334,7 +334,7 @@ const RATE_OPTIONS: Array<{ label: string; value: RatePreset }> = [
   { label: '均衡（约 5 次/秒）', value: 'balanced' },
   { label: '极速（约 10 次/秒）', value: 'fast' },
 ]
-const RATE_STORAGE_KEY = 'aiGist.skillDownloadRate'
+const RATE_STORAGE_KEY = 'xiaomaGuohe.skillDownloadRate'
 function readRatePreset(): RatePreset {
   try {
     const saved = localStorage.getItem(RATE_STORAGE_KEY)
@@ -545,7 +545,7 @@ async function loadWbPage(page = wbPage.value) {
   }
 }
 
-/** 把商城技能写入 AI Gist 自己的技能表（保留分类与正文） */
+/** 把商城技能写入 小马过河Ai-ToolBox 自己的技能表（保留分类与正文） */
 async function saveInstalledSkill(skill: WbSkillItem, dir: string, version: string) {
   const api = window.electronAPI?.workbuddy
   let content = ''
@@ -687,7 +687,7 @@ async function handleBatchInstall() {
   try {
     throttleHits.value = 0
     const res = await api.batchInstall(ids, undefined, 2, ratePreset.value)
-    // 为成功的技能写入 AI Gist 技能表（含真实分类与正文）
+    // 为成功的技能写入 小马过河Ai-ToolBox 技能表（含真实分类与正文）
     const byId = new Map(visibleWbSkills.value.map((s) => [s.skill_id, s]))
     for (const item of res.done) {
       const skill = byId.get(item.skillId)
@@ -1049,7 +1049,7 @@ async function openLocalDetail(entry: WbLocalSkillEntry) {
   }
 }
 
-/** 把本地技能导入到 AI Gist 技能列表（读取 SKILL.md 内容） */
+/** 把本地技能导入到 小马过河Ai-ToolBox 技能列表（读取 SKILL.md 内容） */
 async function importLocalSkill(entry: WbLocalSkillEntry) {
   localImporting.value = entry.dir
   try {
@@ -1738,7 +1738,7 @@ onMounted(async () => {
             @click="localDetailEntry && importLocalSkill(localDetailEntry)"
           >
             <template #icon><NIcon :component="Download" /></template>
-            导入到 AI Gist
+            导入到 小马过河Ai-ToolBox
           </NButton>
         </div>
       </template>

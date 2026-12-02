@@ -33,9 +33,9 @@ let resourcesCleaned = false;
  *
  * 关掉 GPU 进程沙箱可让 GPU 进程正常拉起（实测 --disable-gpu / swiftshader 都无效，
  * 只有放行沙箱有效）。本应用只渲染本地页面、不加载外部网页，关闭这项沙箱的风险可控。
- * 如需恢复默认安全策略，设置环境变量 AI_GIST_KEEP_GPU_SANDBOX=1。
+ * 如需恢复默认安全策略，设置环境变量 XIAOMA_GUOHE_KEEP_GPU_SANDBOX=1。
  */
-if (process.platform === 'win32' && process.env.AI_GIST_KEEP_GPU_SANDBOX !== '1') {
+if (process.platform === 'win32' && process.env.XIAOMA_GUOHE_KEEP_GPU_SANDBOX !== '1') {
   app.commandLine.appendSwitch('disable-gpu-sandbox');
 }
 
@@ -45,9 +45,9 @@ if (process.platform === 'win32' && process.env.AI_GIST_KEEP_GPU_SANDBOX !== '1'
  * 实测（本机 3.1.7 打包版，后台只剩托盘时）：GPU 进程 107MB → 56MB，
  * 后台常驻总量 288MB → 235MB。代价是界面动画与滚动改由 CPU 合成；
  * 远程桌面 / 虚拟机这类本来就没有 GPU 加速的环境看不出差别，
- * 有独显想换回硬件加速可以设 AI_GIST_ENABLE_GPU=1。
+ * 有独显想换回硬件加速可以设 XIAOMA_GUOHE_ENABLE_GPU=1。
  */
-if (process.env.AI_GIST_ENABLE_GPU !== '1') {
+if (process.env.XIAOMA_GUOHE_ENABLE_GPU !== '1') {
   app.disableHardwareAcceleration();
 }
 
@@ -60,12 +60,43 @@ if (process.env.AI_GIST_ENABLE_GPU !== '1') {
  *
  * 策略：默认不动沙箱；只有「上一次启动时渲染进程确实崩过」才写入标记文件，
  * 之后启动自动加 --no-sandbox。这样正常机器不受影响，出问题的机器第二次启动就好了。
- * 需要恢复沙箱：删除 userData/no-sandbox.flag 或设 AI_GIST_KEEP_SANDBOX=1。
+ * 需要恢复沙箱：删除 userData/no-sandbox.flag 或设 XIAOMA_GUOHE_KEEP_SANDBOX=1。
  */
+/**
+ * 产品改名（旧名 → 小马过河Ai-ToolBox）后的用户数据迁移。
+ *
+ * userData 目录名跟随 productName，改名后 Electron 会指向新目录；
+ * 首次启动若旧目录还在而新目录还没有，就把旧目录整个改名过去：
+ * 同盘 rename 是原子操作，模型文件再大也不需要拷贝时间。
+ * 若新目录已存在（比如运行过新版本），旧目录保持原样不动，不做合并。
+ */
+function migrateLegacyUserData(): void {
+  try {
+    const newDataDir = app.getPath('userData');
+    const legacyDataDir = path.join(app.getPath('appData'), '小马过河Ai-ToolBox');
+    if (!fs.existsSync(legacyDataDir)) return;
+    if (!fs.existsSync(newDataDir)) {
+      fs.renameSync(legacyDataDir, newDataDir);
+      console.warn('[启动] 已将旧版数据目录迁移为：', newDataDir);
+      return;
+    }
+    // 新目录已存在但为空：腾出位置再改名
+    const entries = fs.readdirSync(newDataDir);
+    if (entries.length === 0) {
+      fs.rmdirSync(newDataDir);
+      fs.renameSync(legacyDataDir, newDataDir);
+      console.warn('[启动] 已将旧版数据目录迁移为：', newDataDir);
+    }
+  } catch (error) {
+    console.warn('[启动] 旧数据目录迁移失败（将沿用新目录）:', error instanceof Error ? error.message : error);
+  }
+}
+migrateLegacyUserData();
+
 const noSandboxFlagFile = path.join(app.getPath('userData'), 'no-sandbox.flag');
 const sandboxForcedOff =
-  process.env.AI_GIST_NO_SANDBOX === '1' ||
-  (process.env.AI_GIST_KEEP_SANDBOX !== '1' && fs.existsSync(noSandboxFlagFile));
+  process.env.XIAOMA_GUOHE_NO_SANDBOX === '1' ||
+  (process.env.XIAOMA_GUOHE_KEEP_SANDBOX !== '1' && fs.existsSync(noSandboxFlagFile));
 
 if (process.platform === 'win32' && sandboxForcedOff) {
   app.commandLine.appendSwitch('no-sandbox');
@@ -85,7 +116,7 @@ function cleanupResources(): void {
  * 触发一次"优雅退出"：不管是从哪条路径调用（窗口关闭选择彻底退出、托盘退出、
  * 系统关机、非 macOS 无托盘时的 window-all-closed），都统一交给
  * quitFlushCoordinator 处理——它会并行刷新渲染进程数据、停止本地 CLI 桥接
- * （并清理 ~/.ai-gist/cli-bridge.json），完成后才真正调用 app.quit()。
+ * （并清理 ~/.xiaoma-guohe/cli-bridge.json），完成后才真正调用 app.quit()。
  * 这样"应用真的要退出时必须停止 CLI 桥接"这条契约只需要维护在一个地方，
  * 不需要每条退出路径各自记得去调用 cliBridgeManager.stop()。
  */

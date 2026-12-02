@@ -14,7 +14,7 @@
  */
 import { readonly, ref } from 'vue'
 
-export const NATIVE_TAB_BAR_CLASS = 'ai-gist-native-tabs'
+export const NATIVE_TAB_BAR_CLASS = 'xiaoma-guohe-native-tabs'
 
 const verticalBarsActive = ref(false)
 

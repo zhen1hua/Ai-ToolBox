@@ -234,7 +234,7 @@ export function useDataManagement() {
       
       // 3. 选择导出路径
       const timestamp = new Date().toISOString().split('T')[0];
-      const defaultName = `ai-gist-selected-${timestamp}.${format}`;
+      const defaultName = `xiaoma-guohe-selected-${timestamp}.${format}`;
       const filePath = await DataManagementAPI.selectExportPath(defaultName);
       
       // 在保存对话框里点了取消，不算失败，和完整备份导出一样不提示

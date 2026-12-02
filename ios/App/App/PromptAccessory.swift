@@ -4,11 +4,11 @@ import NativeUIPlugin
 /// 提示词页底栏上方的附件栏：左边「AI 生成」或「新建提示词」，右边一个圆按钮。
 ///
 /// 网页源元素和读取器在 src/renderer/lib/mobile/ios-native-ui.ts（扩展名
-/// ai-gist.prompt-accessory），这里只负责画：系统底栏是单独的 UITabBar，没有
+/// xiaoma-guohe.prompt-accessory），这里只负责画：系统底栏是单独的 UITabBar，没有
 /// tabViewBottomAccessory 可用，所以在网页附件栏的位置画一个同样的 Liquid Glass
 /// 胶囊。文字、图标和颜色都来自网页按钮，点击后由网页按钮自己的处理函数响应。
 enum PromptAccessory {
-    static let name = "ai-gist.prompt-accessory"
+    static let name = "xiaoma-guohe.prompt-accessory"
 
     @MainActor static func register() throws {
         try NativeUI.register(name) { (props: PromptAccessoryProps, actions: NativeUIActions) in

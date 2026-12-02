@@ -154,15 +154,15 @@ describe('prompt usage helpers', () => {
   it('returns the last used values and counts today\'s copies', () => {
     const now = new Date(2026, 9, 27, 12);
     localStorage.setItem('prompt_history_1', JSON.stringify([
-      { date: new Date(2026, 9, 27, 10).toISOString(), content: 'a', variables: { 项目: 'AI Gist 2.2' } },
-      { date: new Date(2026, 9, 20, 10).toISOString(), content: 'b', variables: { 项目: 'AI Gist 2.1' } },
+      { date: new Date(2026, 9, 27, 10).toISOString(), content: 'a', variables: { 项目: '小马过河Ai-ToolBox 2.2' } },
+      { date: new Date(2026, 9, 20, 10).toISOString(), content: 'b', variables: { 项目: '小马过河Ai-ToolBox 2.1' } },
     ]));
     localStorage.setItem('prompt_history_2', JSON.stringify([
       { date: new Date(2026, 9, 27, 8).toISOString(), content: 'c', variables: {} },
     ]));
     localStorage.setItem('unrelated', '[]');
 
-    expect(getLastUsedValues(1)).toEqual({ 项目: 'AI Gist 2.2' });
+    expect(getLastUsedValues(1)).toEqual({ 项目: '小马过河Ai-ToolBox 2.2' });
     expect(getLastUsedValues(3)).toEqual({});
     expect(countPromptUsageToday(now)).toBe(2);
   });

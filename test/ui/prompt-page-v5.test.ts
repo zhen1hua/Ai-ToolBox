@@ -71,7 +71,7 @@ describe('V5 prompt page components', () => {
         { name: '项目名称', type: 'text', required: true },
         { name: '受众', type: 'text', required: false, defaultValue: '部门负责人' },
       ],
-      values: { 项目名称: 'AI Gist 2.2', 受众: '部门负责人' },
+      values: { 项目名称: '小马过河Ai-ToolBox 2.2', 受众: '部门负责人' },
       sources: { 项目名称: 'last', 受众: 'default' },
     });
     const metas = [...root.querySelectorAll('.field__meta')].map(node => node.textContent);
@@ -89,11 +89,11 @@ describe('V5 prompt page components', () => {
         { name: '备注', type: 'text', required: false },
       ],
     } as unknown as PromptWithRelations;
-    const root = await mount(PromptFillBody, { prompt, values: { 项目名称: 'AI Gist', 语气: '', 备注: '' } });
+    const root = await mount(PromptFillBody, { prompt, values: { 项目名称: '小马过河Ai-ToolBox', 语气: '', 备注: '' } });
     const chips = [...root.querySelectorAll('button.ui-var')];
 
     expect(chips).toHaveLength(3);
-    expect(chips[0].textContent).toContain('AI Gist');
+    expect(chips[0].textContent).toContain('小马过河Ai-ToolBox');
     expect(chips[0].querySelector('.ui-var__label')?.textContent).toBe('项目名称');
     expect(chips[1].classList.contains('ui-var--missing')).toBe(true);
     expect(chips[2].classList.contains('ui-var--name')).toBe(true);

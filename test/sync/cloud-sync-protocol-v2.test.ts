@@ -304,7 +304,7 @@ describe('cloud sync protocol v2', () => {
       kind: 'commit', id: hexId('commit', 1), revision: 'rev-parent', sha256: artifactHash(1), byteLength: 1
     } satisfies CloudSyncV2CommitRef;
     const invalid = {
-      kind: 'ai-gist-sync-v2-commit', protocolVersion: 2, commitId: hexId('commit', 9),
+      kind: 'xiaoma-guohe-sync-v2-commit', protocolVersion: 2, commitId: hexId('commit', 9),
       revision: 'rev-new', parents: [parent], createdAt: NOW, deviceId: 'device-a', epoch: 1,
       minWriterProtocol: 2, checkpoint: await createCloudSyncV2CheckpointRef(checkpoint),
       deltas: [await createCloudSyncV2DeltaRef(delta)], blobs: [], quarantine: []

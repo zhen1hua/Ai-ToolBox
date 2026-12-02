@@ -14,7 +14,7 @@ import {
 export { buildDefaultQuickOptimizationConfigs } from './quick-optimization-defaults';
 
 /** 本机是否已经预置过默认动作；用户删光后不再自动加回来 */
-const DEFAULTS_SEEDED_KEY = 'ai-gist:quick-optimization-defaults-seeded';
+const DEFAULTS_SEEDED_KEY = 'xiaoma-guohe:quick-optimization-defaults-seeded';
 
 /** 用户改了这几项，默认动作就成了用户自己的动作 */
 const CONTENT_FIELDS = ['name', 'description', 'prompt'] as const;

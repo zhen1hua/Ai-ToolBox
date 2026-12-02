@@ -65,7 +65,7 @@ describe('default quick optimizations (#430)', () => {
       stored = [{ id: 1, name: 'Mine', prompt: '{{content}}', enabled: true, sortOrder: 1 }]
       await service.ensureDefaultConfigs()
       expect(stored).toHaveLength(1)
-      expect(localStorage.getItem('ai-gist:quick-optimization-defaults-seeded')).toBe('1')
+      expect(localStorage.getItem('xiaoma-guohe:quick-optimization-defaults-seeded')).toBe('1')
     })
   })
 

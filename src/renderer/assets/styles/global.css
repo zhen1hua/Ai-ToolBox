@@ -180,21 +180,21 @@ html, body, #app {
   background-color: var(--surface-body, #f2f5f9);
 }
 
-html.ai-gist-launcher,
-html.ai-gist-launcher.light,
-html.ai-gist-launcher.dark,
-body.ai-gist-launcher,
-body.ai-gist-launcher.light,
-body.ai-gist-launcher.dark,
-body.ai-gist-launcher #app {
+html.xiaoma-guohe-launcher,
+html.xiaoma-guohe-launcher.light,
+html.xiaoma-guohe-launcher.dark,
+body.xiaoma-guohe-launcher,
+body.xiaoma-guohe-launcher.light,
+body.xiaoma-guohe-launcher.dark,
+body.xiaoma-guohe-launcher #app {
   background: var(--surface-body, #f2f5f9) !important;
 }
 
-body.ai-gist-launcher #initial-loading {
+body.xiaoma-guohe-launcher #initial-loading {
   display: none;
 }
 
-body.ai-gist-launcher {
+body.xiaoma-guohe-launcher {
   transition: none !important;
 }
 

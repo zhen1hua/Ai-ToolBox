@@ -51,7 +51,7 @@ function normalizeInput(raw: unknown): MysqlSyncConfigInput | null {
     ssl: raw.ssl !== false,
     allowSelfSigned: raw.allowSelfSigned === true,
     workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : 'default',
-    tablePrefix: typeof raw.tablePrefix === 'string' ? raw.tablePrefix : 'aigist_',
+    tablePrefix: typeof raw.tablePrefix === 'string' ? raw.tablePrefix : 'xiaoma_',
     enabled: raw.enabled !== false,
   };
   // 只有显式传了 password 才用它，包括空串（表示改成空密码）
@@ -97,7 +97,7 @@ async function resolveSettings(
     ok: true,
     value: {
       settings,
-      tablePrefix: input.tablePrefix || base?.tablePrefix || 'aigist_',
+      tablePrefix: input.tablePrefix || base?.tablePrefix || 'xiaoma_',
     },
   };
 }

@@ -6,7 +6,7 @@ import {
   validateCloudSyncSnapshot
 } from './cloud-sync-engine';
 
-export const CLOUD_SYNC_SNAPSHOT_FILE_KIND = 'ai-gist-cloud-sync-snapshot';
+export const CLOUD_SYNC_SNAPSHOT_FILE_KIND = 'xiaoma-guohe-cloud-sync-snapshot';
 export const CLOUD_SYNC_SNAPSHOT_FILE_SCHEMA_VERSION = 1;
 
 export interface CloudSyncSnapshotFile {

@@ -252,7 +252,7 @@ async function createWebBackendCloudSyncClient(config: any) {
   const previousLocalStorage = (globalThis as any).localStorage
   const previousFetch = globalThis.fetch
   const storage = new MemoryStorage()
-  storage.setItem('ai-gist:web:cloud-storage-configs', JSON.stringify([config]))
+  storage.setItem('xiaoma-guohe:web:cloud-storage-configs', JSON.stringify([config]))
 
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -791,16 +791,16 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
           }
           const desktop = new WebDAVProvider(config)
           const otherDevice = new WebDAVProvider(config)
-          const filePath = '/AI-Gist-Backup/sync-v2/conditional.json'
+          const filePath = '/xiaoma-guohe-Backup/sync-v2/conditional.json'
           await desktop.initializeDirectories()
-          await desktop.createDirectory('/AI-Gist-Backup/sync-v2')
+          await desktop.createDirectory('/xiaoma-guohe-Backup/sync-v2')
           const first = await desktop.writeFile(filePath, Buffer.from('first'), { ifNoneMatch: true })
           expect(first.etag).toBeTruthy()
           expect(first.etag!.startsWith('"')).toBe(etagFormat === 'quoted')
 
           const info = await otherDevice.getFileInfo(filePath)
           expect(info).toMatchObject({ path: filePath, name: 'conditional.json', size: 5, etag: first.etag })
-          expect(await desktop.listFiles('/AI-Gist-Backup/sync-v2')).toEqual(expect.arrayContaining([
+          expect(await desktop.listFiles('/xiaoma-guohe-Backup/sync-v2')).toEqual(expect.arrayContaining([
             expect.objectContaining({ path: filePath, etag: first.etag }),
           ]))
 
@@ -855,8 +855,8 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
 
       await expect(provider.testConnection()).resolves.toBe(true)
 
-      const files = await provider.listFiles('/AI-Gist-Backup')
-      expect(files.some(file => file.name.startsWith('.ai-gist-webdav-test-'))).toBe(false)
+      const files = await provider.listFiles('/xiaoma-guohe-Backup')
+      expect(files.some(file => file.name.startsWith('.xiaoma-guohe-webdav-test-'))).toBe(false)
     })
 
     it('错误凭据连接失败', async () => {
@@ -943,23 +943,23 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
 
       await provider.initializeDirectories()
 
-      const filePath = '/AI-Gist-Backup/backup-desktop-provider.json'
+      const filePath = '/xiaoma-guohe-Backup/backup-desktop-provider.json'
       const payload = Buffer.from(JSON.stringify(makeBackupPayload('desktop-provider-001')), 'utf-8')
 
       await provider.writeFile(filePath, payload)
 
-      const files = await provider.listFiles('/AI-Gist-Backup')
-      expect(files.some(file => file.path.endsWith('/AI-Gist-Backup/backup-desktop-provider.json'))).toBe(true)
+      const files = await provider.listFiles('/xiaoma-guohe-Backup')
+      expect(files.some(file => file.path.endsWith('/xiaoma-guohe-Backup/backup-desktop-provider.json'))).toBe(true)
 
       const remoteData = await provider.readFile(filePath)
       expect(JSON.parse(remoteData.toString('utf-8')).id).toBe('desktop-provider-001')
 
       await provider.deleteFile(filePath)
-      const filesAfterDelete = await provider.listFiles('/AI-Gist-Backup')
+      const filesAfterDelete = await provider.listFiles('/xiaoma-guohe-Backup')
       expect(filesAfterDelete.some(file => file.name === 'backup-desktop-provider.json')).toBe(false)
     })
 
-    it('URL 已指向 AI-Gist-Backup 时不会重复追加备份目录', async () => {
+    it('URL 已指向 xiaoma-guohe-Backup 时不会重复追加备份目录', async () => {
       const providerForRoot = new WebDAVProvider({
         id: 'desktop-root',
         name: 'Desktop Root WebDAV',
@@ -971,14 +971,14 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       })
-      await providerForRoot.createDirectory('/AI-Gist-Backup')
+      await providerForRoot.createDirectory('/xiaoma-guohe-Backup')
 
       const provider = new WebDAVProvider({
         id: 'desktop-subdir',
         name: 'Desktop Subdir WebDAV',
         type: 'webdav',
         enabled: true,
-        url: `${server.baseUrl}/AI-Gist-Backup`,
+        url: `${server.baseUrl}/xiaoma-guohe-Backup`,
         username: USERNAME,
         password: PASSWORD,
         createdAt: new Date().toISOString(),
@@ -1226,7 +1226,7 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
       expect(saveResult.success).toBe(true)
 
       const loaded = await service.getCloudSyncManifest('cfg-real')
-      expect(loaded.kind).toBe('ai-gist-cloud-sync-manifest')
+      expect(loaded.kind).toBe('xiaoma-guohe-cloud-sync-manifest')
       expect(loaded.latestSnapshot?.revision).toBe('rev-1')
       expect(loaded.latestSnapshot?.data.prompts).toHaveLength(1)
     })
@@ -1249,7 +1249,7 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
       const saveResult = await service.saveCloudSyncManifest('cfg-real', manifest)
       expect(saveResult.success).toBe(true)
       await fsp.writeFile(
-        path.join(server.rootDir, 'AI-Gist-Backup', 'sync-manifest.json'),
+        path.join(server.rootDir, 'xiaoma-guohe-Backup', 'sync-manifest.json'),
         '{"kind":',
         'utf-8'
       )
@@ -1277,7 +1277,7 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
 
       const saveResult = await service.saveCloudSyncManifest('cfg-real', manifest)
       expect(saveResult.success).toBe(true)
-      await fsp.unlink(path.join(server.rootDir, 'AI-Gist-Backup', 'sync-manifest.json'))
+      await fsp.unlink(path.join(server.rootDir, 'xiaoma-guohe-Backup', 'sync-manifest.json'))
 
       const loaded = await service.getCloudSyncManifest('cfg-real')
 
@@ -1309,8 +1309,8 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
       })).success).toBe(true)
 
       const brokenContent = JSON.stringify(brokenManifest, null, 2)
-      await fsp.writeFile(path.join(server.rootDir, 'AI-Gist-Backup', 'sync-manifest.json'), brokenContent, 'utf-8')
-      await fsp.writeFile(path.join(server.rootDir, 'AI-Gist-Backup', 'sync-manifest.backup.json'), brokenContent, 'utf-8')
+      await fsp.writeFile(path.join(server.rootDir, 'xiaoma-guohe-Backup', 'sync-manifest.json'), brokenContent, 'utf-8')
+      await fsp.writeFile(path.join(server.rootDir, 'xiaoma-guohe-Backup', 'sync-manifest.backup.json'), brokenContent, 'utf-8')
 
       const loaded = await service.getCloudSyncManifest('cfg-real')
 
@@ -2075,12 +2075,12 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
       expect((await service.saveCloudSyncSnapshot(storageId, remoteSnapshot)).success).toBe(true)
       const remoteRoot = path.join(server.rootDir, new URL(remoteBaseUrl).pathname)
       await expect(fsp.stat(
-        path.join(remoteRoot, 'AI-Gist-Backup', 'sync', 'snapshots', 'rev-webdav-file.json')
+        path.join(remoteRoot, 'xiaoma-guohe-Backup', 'sync', 'snapshots', 'rev-webdav-file.json')
       )).resolves.toBeTruthy()
 
-      await fsp.mkdir(path.join(remoteRoot, 'AI-Gist-Backup'), { recursive: true })
-      await fsp.writeFile(path.join(remoteRoot, 'AI-Gist-Backup', 'sync-manifest.json'), '{"kind":', 'utf-8')
-      await fsp.writeFile(path.join(remoteRoot, 'AI-Gist-Backup', 'sync-manifest.backup.json'), '{"kind":', 'utf-8')
+      await fsp.mkdir(path.join(remoteRoot, 'xiaoma-guohe-Backup'), { recursive: true })
+      await fsp.writeFile(path.join(remoteRoot, 'xiaoma-guohe-Backup', 'sync-manifest.json'), '{"kind":', 'utf-8')
+      await fsp.writeFile(path.join(remoteRoot, 'xiaoma-guohe-Backup', 'sync-manifest.backup.json'), '{"kind":', 'utf-8')
 
       const deviceDatabase = {
         exportAllDataForSync: vi.fn().mockResolvedValue({
@@ -2129,9 +2129,9 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
     it('两个 WebDAV manifest 副本损坏时会自动重建并完成同步', async () => {
       const service = MobileCloudBackupService.getInstance()
       await saveConfig(service)
-      await fsp.mkdir(path.join(server.rootDir, 'AI-Gist-Backup'), { recursive: true })
-      await fsp.writeFile(path.join(server.rootDir, 'AI-Gist-Backup', 'sync-manifest.json'), '{"kind":', 'utf-8')
-      await fsp.writeFile(path.join(server.rootDir, 'AI-Gist-Backup', 'sync-manifest.backup.json'), '{"kind":', 'utf-8')
+      await fsp.mkdir(path.join(server.rootDir, 'xiaoma-guohe-Backup'), { recursive: true })
+      await fsp.writeFile(path.join(server.rootDir, 'xiaoma-guohe-Backup', 'sync-manifest.json'), '{"kind":', 'utf-8')
+      await fsp.writeFile(path.join(server.rootDir, 'xiaoma-guohe-Backup', 'sync-manifest.backup.json'), '{"kind":', 'utf-8')
 
       const syncData = {
         ...mockExportData,
@@ -2262,7 +2262,7 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
         const firstBackupPath = path.join(
           server.rootDir,
           subDir,
-          'AI-Gist-Backup',
+          'xiaoma-guohe-Backup',
           path.basename(firstCreate.backupInfo!.cloudPath!)
         )
         const firstPayload = parseBackupPayload(JSON.parse(await fsp.readFile(firstBackupPath, 'utf-8')))
@@ -2290,7 +2290,7 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
         const secondBackupPath = path.join(
           server.rootDir,
           subDir,
-          'AI-Gist-Backup',
+          'xiaoma-guohe-Backup',
           path.basename(secondCreate.backupInfo!.cloudPath!)
         )
         const secondPayload = parseBackupPayload(JSON.parse(await fsp.readFile(secondBackupPath, 'utf-8')))
@@ -2369,7 +2369,7 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
         const backupPath = path.join(
           server.rootDir,
           subDir,
-          'AI-Gist-Backup',
+          'xiaoma-guohe-Backup',
           path.basename(createResult.backupInfo!.cloudPath!)
         )
         const rawPayload = JSON.parse(await fsp.readFile(backupPath, 'utf-8'))

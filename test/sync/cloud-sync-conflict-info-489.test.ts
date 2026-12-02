@@ -381,19 +381,19 @@ describe('device names (#489)', () => {
     i18n.global.locale.value = 'zh-CN'
   })
 
-  const MAC_ELECTRON = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) ai-gist/3.0.0 Chrome/128.0.6613.186 Electron/32.3.3 Safari/537.36'
+  const MAC_ELECTRON = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) xiaoma-guohe/3.0.0 Chrome/128.0.6613.186 Electron/32.3.3 Safari/537.36'
 
   it('names a device by platform instead of the user agent', () => {
     i18n.global.locale.value = 'zh-CN'
-    expect(getPlatformDeviceName({ platform: 'electron', userAgent: MAC_ELECTRON, maxTouchPoints: 0 })).toBe('Mac 上的 AI Gist')
-    expect(getPlatformDeviceName({ platform: 'electron', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', maxTouchPoints: 0 })).toBe('Windows 上的 AI Gist')
-    expect(getPlatformDeviceName({ platform: 'ios', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', maxTouchPoints: 5 })).toBe('iPhone 上的 AI Gist')
-    expect(getPlatformDeviceName({ platform: 'ios', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', maxTouchPoints: 5 })).toBe('iPad 上的 AI Gist')
-    expect(getPlatformDeviceName({ platform: 'android', userAgent: 'Mozilla/5.0 (Linux; Android 15)', maxTouchPoints: 5 })).toBe('Android 上的 AI Gist')
-    expect(getPlatformDeviceName({ platform: 'web', userAgent: 'Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15', maxTouchPoints: 0 })).toBe('Safari 上的 AI Gist')
-    expect(getPlatformDeviceName({ platform: 'web', userAgent: 'jsdom', maxTouchPoints: 0 })).toBe('网页版 AI Gist')
+    expect(getPlatformDeviceName({ platform: 'electron', userAgent: MAC_ELECTRON, maxTouchPoints: 0 })).toBe('Mac 上的 小马过河Ai-ToolBox')
+    expect(getPlatformDeviceName({ platform: 'electron', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', maxTouchPoints: 0 })).toBe('Windows 上的 小马过河Ai-ToolBox')
+    expect(getPlatformDeviceName({ platform: 'ios', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', maxTouchPoints: 5 })).toBe('iPhone 上的 小马过河Ai-ToolBox')
+    expect(getPlatformDeviceName({ platform: 'ios', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', maxTouchPoints: 5 })).toBe('iPad 上的 小马过河Ai-ToolBox')
+    expect(getPlatformDeviceName({ platform: 'android', userAgent: 'Mozilla/5.0 (Linux; Android 15)', maxTouchPoints: 5 })).toBe('Android 上的 小马过河Ai-ToolBox')
+    expect(getPlatformDeviceName({ platform: 'web', userAgent: 'Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15', maxTouchPoints: 0 })).toBe('Safari 上的 小马过河Ai-ToolBox')
+    expect(getPlatformDeviceName({ platform: 'web', userAgent: 'jsdom', maxTouchPoints: 0 })).toBe('网页版 小马过河Ai-ToolBox')
     i18n.global.locale.value = 'en-US'
-    expect(getPlatformDeviceName({ platform: 'electron', userAgent: MAC_ELECTRON, maxTouchPoints: 0 })).toBe('AI Gist on Mac')
+    expect(getPlatformDeviceName({ platform: 'electron', userAgent: MAC_ELECTRON, maxTouchPoints: 0 })).toBe('小马过河Ai-ToolBox on Mac')
   })
 
   it('cleans up host names', () => {
@@ -412,6 +412,6 @@ describe('device names (#489)', () => {
     const name = cloud.read().devices['device-a'].deviceName
     expect(name).toBeTruthy()
     expect(name).not.toContain('Mozilla')
-    expect(name).toContain('AI Gist')
+    expect(name).toContain('小马过河Ai-ToolBox')
   })
 })

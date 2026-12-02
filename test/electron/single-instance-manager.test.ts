@@ -2,19 +2,19 @@
 
 // 回归测试：Gitea issue #149 "如果之前的 CLI 没关掉，再次打开时就会报错"。
 //
-// 根因之一：本地 CLI 桥接默认关闭，是绝大多数用户的开箱状态。只要 AI Gist
+// 根因之一：本地 CLI 桥接默认关闭，是绝大多数用户的开箱状态。只要 小马过河Ai-ToolBox
 // 应用本身已经在跑（不管前台还是隐藏在托盘），bin/lib/bridge-client.js 的
-// invoke() 都会因为读不到 ~/.ai-gist/cli-bridge.json 而认为"应用没在运行"，
-// 在 macOS 上执行 `open -a "AI Gist" --args --ai-gist-cli-autolaunch` 尝试
+// invoke() 都会因为读不到 ~/.xiaoma-guohe/cli-bridge.json 而认为"应用没在运行"，
+// 在 macOS 上执行 `open -a "小马过河Ai-ToolBox" --args --xiaoma-guohe-cli-autolaunch` 尝试
 // 自动拉起。因为应用其实已经在跑，这会短暂拉起一个新的 Electron 进程，它在
 // requestSingleInstanceLock() 时输给已运行的实例，把自己的命令行参数通过
-// 'second-instance' 事件转交过去——已运行的实例过去会弹出"AI-Gist 已在运行"
+// 'second-instance' 事件转交过去——已运行的实例过去会弹出"小马过河Ai-ToolBox 已在运行"
 // 的对话框，这个对话框和用户执行的 CLI 命令毫无关系。
 //
 // 修复：single-instance-manager.ts 的 handleSecondInstance() 在 commandLine
 // 里检测到这个标记时直接静默返回，不强制显示/聚焦主窗口。
 //
-// 之后又去掉了用户手动重复启动时的「AI-Gist 程序已经在运行了！」对话框（只有中文，
+// 之后又去掉了用户手动重复启动时的「小马过河Ai-ToolBox 程序已经在运行了！」对话框（只有中文，
 // 用户也没什么可处理的）：再次打开应用时只把现有窗口带到前台。
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -83,7 +83,7 @@ vi.mock('electron', () => ({
     getPath: (name: string) => (name === 'userData' ? electronMock.userDataDir : os.tmpdir()),
     getAppPath: () => os.tmpdir(),
     getVersion: () => '0.0.0-test',
-    getName: () => 'ai-gist-test',
+    getName: () => 'xiaoma-guohe-test',
     quit: electronMock.appQuit,
     focus: electronMock.appFocus,
     requestSingleInstanceLock: electronMock.requestSingleInstanceLock,
@@ -109,10 +109,10 @@ type WindowManagerModule = typeof import('../../src/main/electron/window-manager
 
 let singleInstanceManager: SingleInstanceManagerModule['singleInstanceManager']
 let windowManager: WindowManagerModule['windowManager']
-const CLI_AUTO_LAUNCH_MARKER = '--ai-gist-cli-autolaunch'
+const CLI_AUTO_LAUNCH_MARKER = '--xiaoma-guohe-cli-autolaunch'
 
 beforeAll(async () => {
-  electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-test-userdata-'))
+  electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-test-userdata-'))
   // 同其它 electron 单测：process.resourcesPath 只有真正的 Electron 进程才会
   // 自动填充，纯 Node 环境下跑 vitest 需要手动垫一个值。
   if (!process.resourcesPath) {
@@ -149,7 +149,7 @@ describe('singleInstanceManager — CLI auto-launch probe vs. a genuine second l
     windowManager.createMainWindow()
     const win = electronMock.FakeBrowserWindow.instances[electronMock.FakeBrowserWindow.instances.length - 1]
 
-    getSecondInstanceHandler()({}, ['/path/to/AI Gist', '--some-unrelated-flag'], '/tmp')
+    getSecondInstanceHandler()({}, ['/path/to/小马过河Ai-ToolBox', '--some-unrelated-flag'], '/tmp')
 
     expect(electronMock.showMessageBox).not.toHaveBeenCalled()
     expect(electronMock.showErrorBox).not.toHaveBeenCalled()
@@ -164,7 +164,7 @@ describe('singleInstanceManager — CLI auto-launch probe vs. a genuine second l
     const showCallsBefore = win.showCalls
     const focusCallsBefore = win.focusCalls
 
-    getSecondInstanceHandler()({}, ['/path/to/AI Gist', CLI_AUTO_LAUNCH_MARKER], '/tmp')
+    getSecondInstanceHandler()({}, ['/path/to/小马过河Ai-ToolBox', CLI_AUTO_LAUNCH_MARKER], '/tmp')
 
     expect(electronMock.showMessageBox).not.toHaveBeenCalled()
     expect(electronMock.showErrorBox).not.toHaveBeenCalled()
@@ -174,7 +174,7 @@ describe('singleInstanceManager — CLI auto-launch probe vs. a genuine second l
 
   it('also silently ignores a CLI auto-launch probe when there is no main window yet (system-level dialog suppressed too)', () => {
     // 不创建窗口，模拟 mainWindow 还不存在的极端情况。
-    getSecondInstanceHandler()({}, ['/path/to/AI Gist', CLI_AUTO_LAUNCH_MARKER], '/tmp')
+    getSecondInstanceHandler()({}, ['/path/to/小马过河Ai-ToolBox', CLI_AUTO_LAUNCH_MARKER], '/tmp')
 
     expect(electronMock.showMessageBox).not.toHaveBeenCalled()
     expect(electronMock.showErrorBox).not.toHaveBeenCalled()
@@ -183,7 +183,7 @@ describe('singleInstanceManager — CLI auto-launch probe vs. a genuine second l
   it('shows no system error box for a genuine second launch while the main window is not created yet', () => {
     windowManager.destroy()
 
-    getSecondInstanceHandler()({}, ['/path/to/AI Gist'], '/tmp')
+    getSecondInstanceHandler()({}, ['/path/to/小马过河Ai-ToolBox'], '/tmp')
 
     expect(electronMock.showMessageBox).not.toHaveBeenCalled()
     expect(electronMock.showErrorBox).not.toHaveBeenCalled()

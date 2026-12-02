@@ -151,16 +151,16 @@ describe('main-process UI locale', () => {
 
       expect(trayManager.createTray()).toBe(true)
       const tray = electronMock.tray!
-      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['打开 AI Gist', '退出'])
+      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['打开 小马过河Ai-ToolBox', '退出'])
 
       setUiLocale('en-US')
-      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['Open AI Gist', 'Quit'])
-      expect(tray.tooltips.at(-1)).toBe('AI Gist')
+      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['Open 小马过河Ai-ToolBox', 'Quit'])
+      expect(tray.tooltips.at(-1)).toBe('小马过河Ai-ToolBox')
 
       trayManager.destroy()
       setUiLocale('ja-JP')
       // 托盘销毁后不再响应语言切换
-      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['Open AI Gist', 'Quit'])
+      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['Open 小马过河Ai-ToolBox', 'Quit'])
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform })
     }
@@ -173,8 +173,8 @@ describe('main-process UI locale', () => {
 
     initMainLocale('en-US')
     await service.selectImportFile('json')
-    await service.selectExportPath('ai-gist-2026-10-29.csv')
-    await service.selectExportPath('ai-gist-2026-10-29')
+    await service.selectExportPath('xiaoma-guohe-2026-10-29.csv')
+    await service.selectExportPath('xiaoma-guohe-2026-10-29')
 
     expect(electronMock.openDialogOptions[0]).toMatchObject({
       title: 'Choose a file to import',

@@ -17,7 +17,7 @@ import { cliBridgeManager } from './cli-bridge-manager';
  *     CLI 桥接必须继续运行——这条路径完全不会走到这个协调器，见
  *     window-manager.ts 的 hideToTray()，它不会触碰 cliBridgeManager。
  *   - closeAction === 'quit'（关闭后彻底退出）：应用退出的同时，CLI 桥接
- *     必须停止并清理 ~/.ai-gist/cli-bridge.json，确保下一次打开是"干净状态"，
+ *     必须停止并清理 ~/.xiaoma-guohe/cli-bridge.json，确保下一次打开是"干净状态"，
  *     不会留下过期的端口/token 信息误导下一次 CLI 调用。
  *
  * 应用真正退出可能从好几条不同路径触发：窗口关闭时选择了"彻底退出"
@@ -78,7 +78,7 @@ class QuitFlushCoordinator {
 
   /**
    * 开始一次"优雅退出"流程：并行执行渲染进程数据刷新 + 停止本地 CLI 桥接
-   * （包含清理 ~/.ai-gist/cli-bridge.json），全部完成后调用 onDone()——
+   * （包含清理 ~/.xiaoma-guohe/cli-bridge.json），全部完成后调用 onDone()——
    * 调用方通常在 onDone 里真正执行 app.quit()。
    *
    * 幂等：如果已经完成过、或正在进行中，直接返回，不会重复执行（例如

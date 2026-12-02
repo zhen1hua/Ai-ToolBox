@@ -16,7 +16,7 @@ afterEach(() => {
 describe('desktop WebDAV connection test diagnosis', () => {
   it.each([
     ['Invalid response: 401 Unauthorized', 'auth'],
-    ['request to http://127.0.0.1:5005/dav/AI-Gist-Backup/ failed, reason: connect ECONNREFUSED 127.0.0.1:5005', 'refused'],
+    ['request to http://127.0.0.1:5005/dav/xiaoma-guohe-Backup/ failed, reason: connect ECONNREFUSED 127.0.0.1:5005', 'refused'],
     ['request to https://nas.example.com/dav/ failed, reason: getaddrinfo ENOTFOUND nas.example.com', 'hostNotFound'],
     ['WebDAV 客户端初始化失败: Invalid URL', 'invalidUrl'],
   ])('classifies the reason the main process now returns: %s', (error, kind) => {

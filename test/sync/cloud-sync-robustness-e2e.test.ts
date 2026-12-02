@@ -238,7 +238,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
     expect(deviceADatabase.data.prompts).toEqual(expect.arrayContaining([
       expect.objectContaining({ uuid: 'prompt-main', title: 'Newer remote edit from B' })
     ]))
-    expect(deviceAStorage.getItem('ai_gist_cloud_sync_conflict_log')).toContain('prompt-main')
+    expect(deviceAStorage.getItem('xiaoma_guohe_cloud_sync_conflict_log')).toContain('prompt-main')
   })
 
   it('图片提示词冲突时保留图片数据但冲突元数据只记录轻量摘要', async () => {
@@ -391,7 +391,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
       appliedLocal: true,
       conflicts: []
     })
-    expect(deviceAStorage.getItem('ai_gist_cloud_sync_conflict_log')).toBeNull()
+    expect(deviceAStorage.getItem('xiaoma_guohe_cloud_sync_conflict_log')).toBeNull()
     expect(deviceADatabase.data.prompts).toEqual(expect.arrayContaining([
       expect.objectContaining({
         uuid: 'prompt-main',
@@ -1583,7 +1583,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
 
     const corruptBaseSnapshot = createCloudSyncSnapshot(baseData, 'device-a', firstUpload.remoteRevision)
     corruptBaseSnapshot.data.prompts![0].title = '损坏 baseSnapshot 里的旧标题'
-    deviceAStorage.setItem(`ai_gist_cloud_sync_state:${storageId}`, JSON.stringify({
+    deviceAStorage.setItem(`xiaoma_guohe_cloud_sync_state:${storageId}`, JSON.stringify({
       storageId,
       deviceId: 'device-a',
       lastSyncAt: '2026-06-13T13:10:00.000Z',
@@ -2098,7 +2098,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
     expect(saveSnapshotSpy).not.toHaveBeenCalled()
     expect(await client.listCloudSyncSnapshots(storageId)).toHaveLength(0)
     expect((await client.getCloudSyncManifest(storageId)).latestSnapshot?.revision).toBe(failed.remoteRevision)
-    expect(storage.getItem(`ai_gist_cloud_sync_state:${storageId}`)).toContain(failed.remoteRevision)
+    expect(storage.getItem(`xiaoma_guohe_cloud_sync_state:${storageId}`)).toContain(failed.remoteRevision)
     expect(database.replaceAllData).not.toHaveBeenCalled()
 
     saveSnapshotSpy.mockRestore()
@@ -2128,7 +2128,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
         imageBlobs: [INITIAL_IMAGE]
       })
     ]))
-    expect(storage.getItem(`ai_gist_cloud_sync_state:${storageId}`))
+    expect(storage.getItem(`xiaoma_guohe_cloud_sync_state:${storageId}`))
       .toContain(retried.remoteRevision)
     expect(await client.listCloudSyncSnapshots(storageId)).toHaveLength(0)
 
@@ -2149,7 +2149,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
     let failLocalStateSave = true
     const storageSetSpy = vi.spyOn(storage, 'setItem')
       .mockImplementation((key: string, value: string) => {
-        if (failLocalStateSave && key.startsWith('ai_gist_cloud_sync_state:')) {
+        if (failLocalStateSave && key.startsWith('xiaoma_guohe_cloud_sync_state:')) {
           throw new Error('simulated app close before local sync state persisted')
         }
 
@@ -2171,7 +2171,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
         uploadedRemote: true,
         appliedLocal: false
       })
-      expect(storage.getItem(`ai_gist_cloud_sync_state:${storageId}`)).toBeNull()
+      expect(storage.getItem(`xiaoma_guohe_cloud_sync_state:${storageId}`)).toBeNull()
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('完整本地同步基线保存失败')
       )
@@ -2205,7 +2205,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
       appliedLocal: false
     })
     expect(database.replaceAllData).not.toHaveBeenCalled()
-    expect(storage.getItem(`ai_gist_cloud_sync_state:${storageId}`))
+    expect(storage.getItem(`xiaoma_guohe_cloud_sync_state:${storageId}`))
       .toContain(manifestAfterUpload.latestSnapshot?.revision)
     expect(await client.listCloudSyncSnapshots(storageId)).toHaveLength(snapshotsAfterUpload.length)
 
@@ -2856,7 +2856,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
     })
     expect(firstUpload.error).toBeUndefined()
     expect(primaryManifestWrites).toBe(1)
-    expect(storage.getItem(`ai_gist_cloud_sync_state:${storageId}`))
+    expect(storage.getItem(`xiaoma_guohe_cloud_sync_state:${storageId}`))
       .toContain(firstUpload.remoteRevision)
 
     const firstManifest = await createWebDAVSyncClient(storageId).getCloudSyncManifest(storageId)
@@ -3017,7 +3017,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
     })
     expect(firstUpload.error).toBeUndefined()
     expect(manifestSaveAttempts).toBe(2)
-    expect(storage.getItem(`ai_gist_cloud_sync_state:${storageId}`))
+    expect(storage.getItem(`xiaoma_guohe_cloud_sync_state:${storageId}`))
       .toContain(firstUpload.remoteRevision)
 
     const firstManifest = await createWebDAVSyncClient(storageId).getCloudSyncManifest(storageId)
@@ -3176,7 +3176,7 @@ describe('Cloud sync robustness E2E over WebDAV', () => {
     expect(deviceADatabase.data).toEqual(localBeforeFailedDownload)
     expect((await client.getCloudSyncManifest(storageId)).latestSnapshot?.revision)
       .toBe(remoteRevisionBeforeFailedDownload)
-    expect(deviceAStorage.getItem('ai_gist_cloud_sync_state:robust-local-apply-rollback'))
+    expect(deviceAStorage.getItem('xiaoma_guohe_cloud_sync_state:robust-local-apply-rollback'))
       .toContain(firstSync.remoteRevision)
 
     deviceADatabase.replaceAllData.mockImplementation(async (nextData: CloudSyncDataSet) => {

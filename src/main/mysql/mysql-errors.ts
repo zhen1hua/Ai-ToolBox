@@ -154,5 +154,5 @@ export function isUntrustedCertificateError(error: unknown): boolean {
 /** 把表名前缀规范化：只留字母数字下划线，避免拼接出非法标识符 */
 export function normalizeTablePrefix(prefix: string | undefined | null): string {
   const cleaned = (prefix || '').replace(/[^A-Za-z0-9_]/g, '');
-  return cleaned || 'aigist_';
+  return cleaned || 'xiaoma_';
 }

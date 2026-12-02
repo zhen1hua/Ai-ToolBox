@@ -8,8 +8,8 @@ import os from 'os';
 import crypto from 'crypto';
 import { dialog } from 'electron';
 
-/** 备份根目录：~/.aigist/spec-sync/backups/<linkId>/<时间戳>.md */
-const BACKUP_ROOT = path.join(os.homedir(), '.aigist', 'spec-sync', 'backups');
+/** 备份根目录：~/.xiaoma/spec-sync/backups/<linkId>/<时间戳>.md */
+const BACKUP_ROOT = path.join(os.homedir(), '.xiaoma', 'spec-sync', 'backups');
 
 /** 计算内容 SHA-256，用于「同步时自动检测原稿是否变化」 */
 export function contentHash(content: string): string {

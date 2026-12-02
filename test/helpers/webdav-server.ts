@@ -87,7 +87,7 @@ export class TestWebDAVServer {
     this.etagFormat = opts.etagFormat ?? 'quoted'
     this.conditionalGet = opts.conditionalGet ?? true
     this.weakEtagWindowMs = opts.weakEtagWindowMs ?? 0
-    this.rootDir  = opts.rootDir  ?? fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-webdav-'))
+    this.rootDir  = opts.rootDir  ?? fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-webdav-'))
     this.server   = this.createServer()
   }
 

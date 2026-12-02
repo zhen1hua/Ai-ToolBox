@@ -73,7 +73,7 @@ vi.mock('electron', () => ({
     getPath: (name: string) => (name === 'userData' ? electronMock.userDataDir : os.tmpdir()),
     getAppPath: () => os.tmpdir(),
     getVersion: () => '0.0.0-test',
-    getName: () => 'ai-gist-test',
+    getName: () => 'xiaoma-guohe-test',
     quit: electronMock.appQuit,
     focus: electronMock.appFocus,
   },
@@ -100,9 +100,9 @@ let cliBridgeManager: CliBridgeManagerModule['cliBridgeManager']
 let runtimeDir: string
 
 beforeAll(async () => {
-  electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-test-userdata-'))
-  runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-test-runtime-'))
-  process.env.AI_GIST_CLI_BRIDGE_DIR = runtimeDir
+  electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-test-userdata-'))
+  runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-test-runtime-'))
+  process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR = runtimeDir
   // 同 quit-flush-coordinator.test.ts：utils.ts 在模块顶层用到
   // process.resourcesPath，只有真正的 Electron 进程才会自动填充它。
   if (!process.resourcesPath) {
@@ -121,7 +121,7 @@ afterAll(async () => {
   await cliBridgeManager.stop()
   fs.rmSync(electronMock.userDataDir, { recursive: true, force: true })
   fs.rmSync(runtimeDir, { recursive: true, force: true })
-  delete process.env.AI_GIST_CLI_BRIDGE_DIR
+  delete process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR
 })
 
 beforeEach(() => {

@@ -7,7 +7,7 @@ vi.mock('~/components/common/CloudSyncStatusIndicator.vue', () => ({
   default: defineComponent({ render: () => null })
 }))
 
-const RELEASE_URL = 'https://github.com/yarin-zhang/AI-Gist/releases/tag/v9.0.0'
+const RELEASE_URL = 'https://github.com/yarin-zhang/xiaoma-guohe/releases/tag/v9.0.0'
 
 const release = (overrides: Record<string, unknown> = {}) => ({
   tag_name: 'v9.0.0', name: '9.0.0', body: '', html_url: RELEASE_URL, published_at: '2026-10-28T00:00:00Z',
@@ -229,7 +229,7 @@ describe('自动检查更新', () => {
 
       root.querySelector<HTMLButtonElement>('button.app-status-bar__update')!.click()
       await flush()
-      expect(openExternal).toHaveBeenCalledWith('https://github.com/yarin-zhang/AI-Gist/releases/latest')
+      expect(openExternal).toHaveBeenCalledWith('https://github.com/yarin-zhang/xiaoma-guohe/releases/latest')
     })
   })
 })

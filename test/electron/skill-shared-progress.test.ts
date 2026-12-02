@@ -17,7 +17,7 @@ import path from 'node:path';
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn(), on: vi.fn() },
   app: {
-    getPath: () => path.join(os.tmpdir(), 'aigist-test-appdata'),
+    getPath: () => path.join(os.tmpdir(), 'xiaoma-test-appdata'),
     getAppPath: () => process.cwd(),
     isPackaged: false,
   },

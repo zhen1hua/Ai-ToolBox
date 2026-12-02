@@ -23,12 +23,24 @@ const CONSTANTS = {
 } as const;
 
 /**
- * 运行时连接信息文件所在目录。固定为 ~/.ai-gist，与 Electron 的 userData 路径解耦，
+ * 运行时连接信息文件所在目录。固定为 ~/.xiaoma-guohe，与 Electron 的 userData 路径解耦，
  * 便于 CLI（一个独立的 Node 进程）用同样的规则找到它。支持通过环境变量覆盖，
  * 主要用于测试隔离，避免测试写到开发者真实的主目录。
+ * 产品改名后首次启动会把旧目录 ~/.xiaoma-guohe 整体改名过来（同盘 rename，零拷贝）。
  */
 function getRuntimeDir(): string {
-  return process.env.AI_GIST_CLI_BRIDGE_DIR || path.join(os.homedir(), '.ai-gist');
+  const preferred = process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR || path.join(os.homedir(), '.xiaoma-guohe');
+  if (!process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR) {
+    try {
+      const legacy = path.join(os.homedir(), '.xiaoma-guohe');
+      if (fs.existsSync(legacy) && !fs.existsSync(preferred)) {
+        fs.renameSync(legacy, preferred);
+      }
+    } catch {
+      // 迁移失败不致命：CLI 会拿到全新目录，重新启用一次桥接即可
+    }
+  }
+  return preferred;
 }
 
 function getRuntimeFilePath(): string {
@@ -43,8 +55,8 @@ interface PendingInvocation {
 /**
  * 本地 CLI 桥接管理器
  *
- * AI-Gist 的业务数据只存在于渲染进程的 IndexedDB 中，主进程本身无法读写。
- * 这个管理器在主进程里起一个只监听 127.0.0.1 的 HTTP 服务器，供本地 CLI（bin/ai-gist.js）
+ * 小马过河Ai-ToolBox 的业务数据只存在于渲染进程的 IndexedDB 中，主进程本身无法读写。
+ * 这个管理器在主进程里起一个只监听 127.0.0.1 的 HTTP 服务器，供本地 CLI（bin/xiaoma-guohe.js）
  * 调用；每个请求都会通过 IPC 转发给渲染进程执行（渲染进程侧由
  * cli-bridge-executor.service.ts 用白名单动作表处理，不允许任意代码执行），
  * 再把结果透传回 HTTP 响应。
@@ -336,7 +348,7 @@ class CliBridgeManager {
       return {
         id: '',
         ok: false,
-        error: { message: 'AI Gist window is not available', code: 'NO_WINDOW' },
+        error: { message: '小马过河Ai-ToolBox window is not available', code: 'NO_WINDOW' },
       };
     }
 

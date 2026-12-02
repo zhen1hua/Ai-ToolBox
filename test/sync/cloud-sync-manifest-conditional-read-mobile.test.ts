@@ -54,7 +54,7 @@ import {
   type CloudSyncManifest
 } from '@shared/cloud-sync-manifest'
 
-const MANIFEST_PATH = '/AI-Gist-Backup/sync-manifest.json'
+const MANIFEST_PATH = '/xiaoma-guohe-Backup/sync-manifest.json'
 
 let server: TestWebDAVServer | null = null
 
@@ -330,7 +330,7 @@ describe.each(['ios', 'android'])('mobile sync manifest conditional read on %s (
     await device.saveCloudSyncManifest(config.id, manifestAt('rev-1', 'First'))
     await device.getCloudSyncManifest(config.id)
 
-    await fsp.writeFile(path.join(server!.rootDir, 'AI-Gist-Backup', 'sync-manifest.json'), '{"broken":')
+    await fsp.writeFile(path.join(server!.rootDir, 'xiaoma-guohe-Backup', 'sync-manifest.json'), '{"broken":')
     expect(getCloudSyncManifestRevision(await device.getCloudSyncManifest(config.id))).toBe('rev-1')
     expect(device.canCheckSyncManifestCheaply(config.id)).toBe(false)
     clearRequests()

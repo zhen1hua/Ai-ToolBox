@@ -110,7 +110,7 @@ export interface FullBackupImportOptions {
 }
 
 /**
- * 导入失败的原因：界面据此告诉用户是文件坏了、不是 AI Gist 的备份，还是版本太新。
+ * 导入失败的原因：界面据此告诉用户是文件坏了、不是 小马过河Ai-ToolBox 的备份，还是版本太新。
  * 除 importFailed 外都发生在替换数据之前，本机数据没有被动过。
  */
 export type FullBackupImportErrorCode =
@@ -466,7 +466,7 @@ export class DataManagementAPI {
 
       // 2. 选择导出路径
       const timestamp = new Date().toISOString().split('T')[0];
-      const defaultName = `ai-gist-backup-${timestamp}.json`;
+      const defaultName = `xiaoma-guohe-backup-${timestamp}.json`;
       const filePath = await this.selectExportPath(defaultName);
 
       if (!filePath) {
@@ -536,7 +536,7 @@ export class DataManagementAPI {
   }
 
   /**
-   * 把备份文件的文本读成可以导入的数据：不是 JSON、不是 AI Gist 的完整备份、版本太新、校验不通过分开报。
+   * 把备份文件的文本读成可以导入的数据：不是 JSON、不是 小马过河Ai-ToolBox 的完整备份、版本太新、校验不通过分开报。
    * 桌面端导入和移动端「从文件导入」共用，失败时界面按错误码显示 dataBackup.importErrors.* 里的说明。
    */
   static parseFullBackupContent(content: string):
@@ -721,7 +721,7 @@ export class DataManagementAPI {
       // 2. 选择导出路径
       const timestamp = new Date().toISOString().split('T')[0];
       const format = options.format || 'json';
-      const defaultName = `ai-gist-export-${timestamp}.${format}`;
+      const defaultName = `xiaoma-guohe-export-${timestamp}.${format}`;
       const filePath = await this.selectExportPath(defaultName);
       
       if (!filePath) {

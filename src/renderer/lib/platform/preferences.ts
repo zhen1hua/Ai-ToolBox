@@ -1,7 +1,7 @@
 import { PlatformDetector } from '@shared/platform';
 import type { UserPreferences } from '@shared/types/preferences';
 
-const WEB_PREFERENCES_KEY = 'ai-gist:web:user-preferences';
+const WEB_PREFERENCES_KEY = 'xiaoma-guohe:web:user-preferences';
 
 export const defaultPreferences: UserPreferences = {
   theme: 'system',

@@ -1,5 +1,5 @@
 /**
- * MySQL 同步配置的持久化（~/.ai-gist/mysql-sync-config.json）。
+ * MySQL 同步配置的持久化（~/.xiaoma-guohe/mysql-sync-config.json）。
  *
  * 密码用 Electron safeStorage（Windows 走 DPAPI）加密后落盘，文件里只有 base64 密文；
  * 系统加密不可用时退回明文并记录原因，与 WebDAV 配置的处理保持一致。
@@ -20,13 +20,13 @@ import type {
 } from '../../shared/types/mysql-sync';
 import { normalizeTablePrefix } from './mysql-errors';
 
-const CONFIG_DIR = '.ai-gist';
+const CONFIG_DIR = '.xiaoma-guohe';
 const CONFIG_FILE = 'mysql-sync-config.json';
 const ENCRYPTED_PASSWORD_FIELD = 'passwordEncrypted';
 const CONFIG_VERSION = 1;
 
 export interface MysqlSyncConfigStoreOptions {
-  /** 配置文件绝对路径；默认 <APPDATA|HOME>/.ai-gist/mysql-sync-config.json */
+  /** 配置文件绝对路径；默认 <APPDATA|HOME>/.xiaoma-guohe/mysql-sync-config.json */
   configPath?: string;
   /** 测试注入；默认取 electron safeStorage */
   safeStorage?: SafeStorageLike | null;

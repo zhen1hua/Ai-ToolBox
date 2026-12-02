@@ -67,7 +67,7 @@ async function prepareWindowsElectron() {
     const electronVersion = require('electron/package.json').version;
     const runtimeDirectory = Path.join(
         localAppDataWsl,
-        'AI-Gist',
+        '小马过河Ai-ToolBox',
         'dev-runtime',
         `electron-v${electronVersion}-win32-x64`,
     );
@@ -204,7 +204,7 @@ async function startElectron() {
         };
     }
 
-    const remoteDebuggingPort = process.env.AI_GIST_REMOTE_DEBUGGING_PORT;
+    const remoteDebuggingPort = process.env.XIAOMA_GUOHE_REMOTE_DEBUGGING_PORT;
     if (remoteDebuggingPort && /^\d+$/.test(remoteDebuggingPort)) {
         args.push(`--remote-debugging-port=${remoteDebuggingPort}`);
     }
@@ -213,8 +213,8 @@ async function startElectron() {
     // 表现为 render-process-gone exitCode=5（ERROR_ACCESS_DENIED），窗口一片空白。
     // 开发模式直接放行沙箱：否则首次启动必崩，而主进程又不能自己 relaunch
     // （dev-server 会随 electron 退出而关闭 Vite，重启出的进程连不上渲染服务器）。
-    // 需要保留沙箱：设 AI_GIST_KEEP_SANDBOX=1。
-    if (process.platform === 'win32' && process.env.AI_GIST_KEEP_SANDBOX !== '1') {
+    // 需要保留沙箱：设 XIAOMA_GUOHE_KEEP_SANDBOX=1。
+    if (process.platform === 'win32' && process.env.XIAOMA_GUOHE_KEEP_SANDBOX !== '1') {
         args.push('--no-sandbox');
     }
 

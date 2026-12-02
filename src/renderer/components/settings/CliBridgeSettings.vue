@@ -51,7 +51,7 @@ import type { CliBridgeStatus } from '@shared/types';
 const { t } = useI18n();
 const message = useMessage();
 
-const STATUS_COMMAND = 'node bin/ai-gist.js status';
+const STATUS_COMMAND = 'node bin/xiaoma-guohe.js status';
 
 const enabled = ref(false);
 const loading = ref(false);

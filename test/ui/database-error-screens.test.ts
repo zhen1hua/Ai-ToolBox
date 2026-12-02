@@ -1,4 +1,4 @@
-// 数据库打不开时的启动页和横幅：以前直接显示「[DATABASE_OPEN_FAILED] 无法打开数据库 AIGistDB v12: …」
+// 数据库打不开时的启动页和横幅：以前直接显示「[DATABASE_OPEN_FAILED] 无法打开数据库 XiaomaGuoheDB v12: …」
 // 这类原始报错。现在只说用户能做的事（重试 / 重启，或者关掉占着旧连接的其他窗口），
 // 原始报错折叠在「技术详情」里。另外，单次数据库操作失败不能再把整个应用标成「数据没能加载」。
 
@@ -16,8 +16,8 @@ vi.mock('../../src/renderer/lib/db', () => ({
   databaseService: { waitForInitialization: () => dbMock.waitForInitialization() },
 }))
 
-const OPEN_FAILED = '[DATABASE_OPEN_FAILED] 无法打开数据库 AIGistDB v12: [DATABASE_STORE_KEY_PATH_MISMATCH] categories 主键路径错误'
-const UPGRADE_BLOCKED = '[DATABASE_UPGRADE_BLOCKED] 数据库 AIGistDB 从版本 11 升级到 12 被其他窗口或旧连接阻塞，请关闭其他应用窗口后重试'
+const OPEN_FAILED = '[DATABASE_OPEN_FAILED] 无法打开数据库 XiaomaGuoheDB v12: [DATABASE_STORE_KEY_PATH_MISMATCH] categories 主键路径错误'
+const UPGRADE_BLOCKED = '[DATABASE_UPGRADE_BLOCKED] 数据库 XiaomaGuoheDB 从版本 11 升级到 12 被其他窗口或旧连接阻塞，请关闭其他应用窗口后重试'
 
 const translate = (key: string) => (i18n.global.t as (key: string) => string)(key)
 
@@ -31,13 +31,13 @@ describe('database error classification', () => {
   it('tells the user what to do in plain words', () => {
     i18n.global.locale.value = 'zh-CN'
     expect(describeDatabaseError(classifyDatabaseError(new Error(OPEN_FAILED)), translate))
-      .toBe('点「重试」；还不行就重启 AI Gist。')
+      .toBe('点「重试」；还不行就重启 小马过河Ai-ToolBox。')
     expect(describeDatabaseError(classifyDatabaseError(new Error(UPGRADE_BLOCKED)), translate))
       .toContain('关掉它们后点「重试」')
 
     i18n.global.locale.value = 'en-US'
     expect(describeDatabaseError(classifyDatabaseError(new Error(OPEN_FAILED)), translate))
-      .toBe("Click “Retry”. If that doesn't help, restart AI Gist.")
+      .toBe("Click “Retry”. If that doesn't help, restart 小马过河Ai-ToolBox.")
     i18n.global.locale.value = 'zh-CN'
   })
 })
@@ -96,7 +96,7 @@ describe('database error screens', () => {
 
     const text = visibleText(root)
     expect(text).toContain('数据没能加载')
-    expect(text).toContain('点「重试」；还不行就重启 AI Gist。')
+    expect(text).toContain('点「重试」；还不行就重启 小马过河Ai-ToolBox。')
     expect(text).not.toMatch(/DATABASE_|IndexedDB|无法打开数据库|数据库没有打开/)
 
     const details = root.querySelector('details')
@@ -108,7 +108,7 @@ describe('database error screens', () => {
     const root = await showStartupFailure(UPGRADE_BLOCKED)
 
     const text = visibleText(root)
-    expect(text).toContain('AI Gist 还在其他窗口或浏览器标签页里开着。关掉它们后点「重试」。')
+    expect(text).toContain('小马过河Ai-ToolBox 还在其他窗口或浏览器标签页里开着。关掉它们后点「重试」。')
     expect(text).not.toContain('DATABASE_UPGRADE_BLOCKED')
   })
 

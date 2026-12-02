@@ -1,4 +1,4 @@
-package com.getaigist.app;
+package com.xiaoma.guohe.app;
 
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;

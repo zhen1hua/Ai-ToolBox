@@ -12,7 +12,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn(), on: vi.fn() },
   app: {
     getPath: () => 'C:\\Users\\Test\\AppData',
-    getAppPath: () => 'D:\\ai-gist',
+    getAppPath: () => 'D:\\xiaoma-guohe',
     isPackaged: false,
   },
 }));

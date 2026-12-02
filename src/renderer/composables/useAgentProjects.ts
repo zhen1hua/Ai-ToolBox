@@ -1,6 +1,6 @@
 /**
  * Agent 项目 composable
- * 对齐 AI Gist 现有模式：useDatabase().safeDbOperation + 服务类单例
+ * 对齐 小马过河Ai-ToolBox 现有模式：useDatabase().safeDbOperation + 服务类单例
  * 迁移自 PromptHub 的 useAgentProjectsStore + window.api.agentProjects.*
  */
 import { ref, computed, readonly } from "vue";

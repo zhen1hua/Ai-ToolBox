@@ -1,4 +1,4 @@
-package com.getaigist.app;
+package com.xiaoma.guohe.app;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;

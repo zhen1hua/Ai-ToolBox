@@ -242,7 +242,7 @@ function main() {
 
   if (errors.length) {
     const report = [
-      'AI Gist 启动前体检未通过，已阻止启动。',
+      '小马过河Ai-ToolBox 启动前体检未通过，已阻止启动。',
       '请在修复下列错误后重新启动（双击 start-dev.bat）。',
       '',
       ...errors,

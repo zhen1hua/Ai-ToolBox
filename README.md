@@ -2,26 +2,26 @@
 
 ![Logo](docs/images/logo.png)
 
-# AI Gist
+# 小马过河Ai-ToolBox
 
-![100% 本地数据](https://img.shields.io/badge/数据存储-100%25本地-success?style=flat&logo=database&logoColor=white) ![AI 支持](https://img.shields.io/badge/AI-支持多模型-blue?style=flat&logo=openai&logoColor=white)  [![GitHub all releases](https://img.shields.io/github/downloads/yarin-zhang/AI-Gist/total?style=flat)](https://github.com/yarin-zhang/AI-Gist/releases)
+![100% 本地数据](https://img.shields.io/badge/数据存储-100%25本地-success?style=flat&logo=database&logoColor=white) ![AI 支持](https://img.shields.io/badge/AI-支持多模型-blue?style=flat&logo=openai&logoColor=white)  [![GitHub all releases](https://img.shields.io/github/downloads/yarin-zhang/小马过河Ai-ToolBox/total?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases)
 
 ![桌面端](https://img.shields.io/badge/桌面端-Windows%20%7C%20macOS%20%7C%20Linux-purple?style=flat&logo=electron&logoColor=white) ![移动端](https://img.shields.io/badge/移动端-Android%20%7C%20iOS-00A98F?style=flat&logo=capacitor&logoColor=white) 
 
 
-✨ AI Gist 是一款隐私优先的 AI 提示词管理工具，致力于让个人收藏的 AI 提示词能够发挥最大价值。
+✨ 小马过河Ai-ToolBox 是一款隐私优先的 AI 提示词管理工具，致力于让个人收藏的 AI 提示词能够发挥最大价值。
 
 支持变量替换、Jinja 模板、AI 生成与调优、历史版本记录、云端备份等核心功能。
 
 ![主要截图](docs/images/image-main.png?v=202610290914)
 
-[🏠 访问官网](https://getaigist.com) | [🔗 GitHub 下载](https://github.com/yarin-zhang/AI-Gist/releases) | [🇬🇧 English README](docs/README.en.md)
+[🏠 访问官网](https://github.com/yarin-zhang/xiaoma-guohe) | [🔗 GitHub 下载](https://github.com/yarin-zhang/xiaoma-guohe/releases) | [🇬🇧 English README](docs/README.en.md)
 
 </div>
 
 ## 📌 特点
 
-AI Gist 提供基础的 AI 提示词管理功能，旨在帮助用户高效地创建、组织和使用 AI 提示词。支持 Jinja 模板。
+小马过河Ai-ToolBox 提供基础的 AI 提示词管理功能，旨在帮助用户高效地创建、组织和使用 AI 提示词。支持 Jinja 模板。
 
 * **变量填充**：调用模板时动态填入变量，结构清晰灵活，支持 Jinja 模板。
 * **多视图管理**：集中管理提示词模板，支持卡片视图、表格视图、分类视图。
@@ -30,7 +30,7 @@ AI Gist 提供基础的 AI 提示词管理功能，旨在帮助用户高效地�
 
 ![特点01](docs/images/image-main-dark.png?v=202610290914)
 
-AI Gist 还集成了 AI 模型，支持自动生成和调整提示词，提升管理效率。用之前，改一改。
+小马过河Ai-ToolBox 还集成了 AI 模型，支持自动生成和调整提示词，提升管理效率。用之前，改一改。
 
 * **接入多种 AI 模型**：支持接入多种 AI 模型（包括本地模型 Ollama、LM Studio，以及 OpenAI 等多种常见在线模型）。
 * **AI 生成**：使用 AI 快捷生成提示词，支持自定义系统提示词。
@@ -39,7 +39,7 @@ AI Gist 还集成了 AI 模型，支持自动生成和调整提示词，提升�
 
 ![特点02](docs/images/image-ai-generator.png?v=202610290914)
 
-AI Gist 关注隐私和数据安全，所有数据都存储在本地，并支持云备份功能，方便在不同设备间同步。
+小马过河Ai-ToolBox 关注隐私和数据安全，所有数据都存储在本地，并支持云备份功能，方便在不同设备间同步。
 
 * **本地优先**：所有数据存储在本地，默认情况无需联网，确保隐私和安全。
 * **掌控数据**：拥有完整的数据控制，支持完整导出和导入，通用格式 CSV 导出。
@@ -52,38 +52,38 @@ AI Gist 关注隐私和数据安全，所有数据都存储在本地，并支持
 
 ## ⬇️ 下载
 
-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/yarin-zhang/AI-Gist?style=flat)](https://github.com/yarin-zhang/AI-Gist/releases/latest) [![GitHub all releases](https://img.shields.io/github/downloads/yarin-zhang/AI-Gist/total?style=flat)](https://github.com/yarin-zhang/AI-Gist/releases)
+[![GitHub release (latest by date)](https://img.shields.io/github/v/release/yarin-zhang/小马过河Ai-ToolBox?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) [![GitHub all releases](https://img.shields.io/github/downloads/yarin-zhang/小马过河Ai-ToolBox/total?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases)
 
 | 平台 | 安装包 | 应用市场 | 说明 |
 |------|----------|----------|------|
-| ![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white) | [Windows Setup](https://github.com/yarin-zhang/AI-Gist/releases/latest) | [Microsoft Store](https://apps.microsoft.com/detail/9n6vb23vsk8k?hl=zh-CN&gl=US) | Windows 安装程序 |
-| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Apple Silicon)](https://github.com/yarin-zhang/AI-Gist/releases/latest) | [App Store](https://apps.apple.com/us/app/ai-gist/id6762559220) | 适用于 Apple 芯片 Mac |
-| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Intel)](https://github.com/yarin-zhang/AI-Gist/releases/latest) | [App Store](https://apps.apple.com/us/app/ai-gist/id6762559220) | 适用于 Intel 芯片 Mac |
-| ![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat&logo=linux&logoColor=black) | [Linux AppImage](https://github.com/yarin-zhang/AI-Gist/releases/latest) | [Snap Store](https://snapcraft.io/ai-gist) | 通用 Linux 应用 |
-| ![Android](https://img.shields.io/badge/Android-APK-3DDC84?style=flat&logo=android&logoColor=white) | [Android APK](https://github.com/yarin-zhang/AI-Gist/releases/latest) |  | APK 安装包 |
-| ![iOS](https://img.shields.io/badge/iOS-App%20Store-000000?style=flat&logo=apple&logoColor=white) | | [App Store](https://apps.apple.com/cn/app/ai-gist/id6762559220) | App Store |
+| ![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white) | [Windows Setup](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [Microsoft Store](https://apps.microsoft.com/detail/9n6vb23vsk8k?hl=zh-CN&gl=US) | Windows 安装程序 |
+| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Apple Silicon)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [App Store](https://apps.apple.com/us/app/xiaoma-guohe/id6762559220) | 适用于 Apple 芯片 Mac |
+| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Intel)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [App Store](https://apps.apple.com/us/app/xiaoma-guohe/id6762559220) | 适用于 Intel 芯片 Mac |
+| ![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat&logo=linux&logoColor=black) | [Linux AppImage](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [Snap Store](https://snapcraft.io/xiaoma-guohe) | 通用 Linux 应用 |
+| ![Android](https://img.shields.io/badge/Android-APK-3DDC84?style=flat&logo=android&logoColor=white) | [Android APK](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) |  | APK 安装包 |
+| ![iOS](https://img.shields.io/badge/iOS-App%20Store-000000?style=flat&logo=apple&logoColor=white) | | [App Store](https://apps.apple.com/cn/app/xiaoma-guohe/id6762559220) | App Store |
 
 如果 Github 下载较慢，可以尝试通过百度网盘、SourceForge 进行下载。
 
 | 镜像源 | 下载链接 | 说明 |
 |------|----------|------|
 | [<img src="https://img.shields.io/badge/百度网盘-下载-blue?logo=baidu&style=flat-square" alt="Baidu Download">](https://pan.baidu.com/s/10apxOpgNciADcKfhuli5sA?pwd=4321) | [百度网盘](https://pan.baidu.com/s/10apxOpgNciADcKfhuli5sA?pwd=4321) | 中国用户推荐 提取码：4321 |
-| [![Download AI-Gist](https://img.shields.io/badge/SourceForge-下载-green?logo=sourceforge&style=flat)](https://sourceforge.net/projects/ai-gist/files/latest/download) | [SourceForge](https://sourceforge.net/projects/ai-gist/files/latest/download) | 国际用户推荐 |
+| [![Download 小马过河Ai-ToolBox](https://img.shields.io/badge/SourceForge-下载-green?logo=sourceforge&style=flat)](https://sourceforge.net/projects/xiaoma-guohe/files/latest/download) | [SourceForge](https://sourceforge.net/projects/xiaoma-guohe/files/latest/download) | 国际用户推荐 |
 
 ## 🚀 安装说明
 
 - **Windows：** 下载 `.exe` 文件后双击运行安装
 - **macOS：** 下载 `.dmg` 文件后打开，将应用拖拽到应用程序文件夹。已签名并通过 Apple 公证的版本可直接启动；旧的未签名版本仍需在终端执行 `xattr -cr /Applications/AI\ Gist.app` 后启动。
-- **Linux：** 下载 `.AppImage` 文件后添加执行权限：`chmod +x ai-gist-linux.AppImage`
+- **Linux：** 下载 `.AppImage` 文件后添加执行权限：`chmod +x xiaoma-guohe-linux.AppImage`
 - **Android：** 下载 `.apk` 文件后，根据系统提示允许安装来自浏览器或文件管理器的应用。
-- **iOS：** 在 [App Store](https://apps.apple.com/cn/app/ai-gist/id6762559220) 中搜索或打开链接安装。
+- **iOS：** 在 [App Store](https://apps.apple.com/cn/app/xiaoma-guohe/id6762559220) 中搜索或打开链接安装。
 
 ## 📒 使用场景
 
 ### 管理提示词
 
 - 点击“新建提示词”
-- 输入提示词模板，用 `{{变量名}}` 来插入变量，AI Gist 会自动读取其中的变量。
+- 输入提示词模板，用 `{{变量名}}` 来插入变量，小马过河Ai-ToolBox 会自动读取其中的变量。
 - 使用时直接选择模板，输入变量值。
 - 点击“复制内容”，即可自动记录使用历史。
 

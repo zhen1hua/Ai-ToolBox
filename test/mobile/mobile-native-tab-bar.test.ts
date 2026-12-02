@@ -152,37 +152,37 @@ describe('系统底栏的样式约束', () => {
   }
 
   it('系统底栏模式下关闭标签栏、附件栏和搜索按钮的过渡', () => {
-    const match = styles.match(/(html\.ai-gist-mobile\.ai-gist-native-tabs ion-tab-bar,[^{]*)\{([^}]*)\}/)
+    const match = styles.match(/(html\.xiaoma-guohe-mobile\.xiaoma-guohe-native-tabs ion-tab-bar,[^{]*)\{([^}]*)\}/)
     const selectors = match?.[1] ?? ''
     expect(match?.[2] ?? '').toContain('transition: none')
     for (const target of ['.mobile-tab-accessory', '.mobile-tab-search']) {
-      expect(selectors).toContain(`html.ai-gist-mobile.ai-gist-native-tabs ${target}`)
+      expect(selectors).toContain(`html.xiaoma-guohe-mobile.xiaoma-guohe-native-tabs ${target}`)
     }
   })
 
   it('网页底栏的收起只认 data 属性', () => {
     expect(styles).toContain('ion-tabs > ion-tab-bar[data-nav-minimized] {')
-    expect(styles).toContain('html.ai-gist-mobile .mobile-tab-search[data-nav-minimized] {')
-    expect(styles).toContain('html.ai-gist-mobile .mobile-tab-accessory[data-nav-minimized] {')
+    expect(styles).toContain('html.xiaoma-guohe-mobile .mobile-tab-search[data-nav-minimized] {')
+    expect(styles).toContain('html.xiaoma-guohe-mobile .mobile-tab-accessory[data-nav-minimized] {')
     expect(styles).not.toContain('.mobile-floating-nav')
   })
 
   it('标签栏的定位只在非竖条模式下生效，不和 vertical-bars.css 的侧边竖条互相覆盖', () => {
-    const tabBar = rule('html.ai-gist-mobile ion-app:not(.ios-theme-vertical-bars) ion-tabs > ion-tab-bar')
+    const tabBar = rule('html.xiaoma-guohe-mobile ion-app:not(.ios-theme-vertical-bars) ion-tabs > ion-tab-bar')
     expect(tabBar).toContain('position: fixed;')
-    expect(styles).not.toMatch(/html\.ai-gist-mobile ion-tab-bar \{[^}]*position:/)
+    expect(styles).not.toMatch(/html\.xiaoma-guohe-mobile ion-tab-bar \{[^}]*position:/)
   })
 
   it('附件栏和「标签栏 + 搜索按钮」这一行左右卡在同一对 inset 上', () => {
-    const accessory = rule('html.ai-gist-mobile .mobile-tab-accessory')
+    const accessory = rule('html.xiaoma-guohe-mobile .mobile-tab-accessory')
     expect(accessory).toContain('left: var(--m-nav-inset-left);')
     expect(accessory).toContain('right: var(--m-nav-inset-right);')
 
-    const tabBar = rule('html.ai-gist-mobile ion-app:not(.ios-theme-vertical-bars) ion-tabs > ion-tab-bar')
+    const tabBar = rule('html.xiaoma-guohe-mobile ion-app:not(.ios-theme-vertical-bars) ion-tabs > ion-tab-bar')
     expect(tabBar).toContain('left: var(--m-nav-inset-left);')
     expect(tabBar).toContain('right: calc(var(--m-nav-inset-right) + var(--m-nav-row) + 8px);')
 
-    const search = rule('html.ai-gist-mobile .mobile-tab-search')
+    const search = rule('html.xiaoma-guohe-mobile .mobile-tab-search')
     expect(search).toContain('right: var(--m-nav-inset-right);')
     expect(search).toContain('width: var(--m-nav-row);')
   })

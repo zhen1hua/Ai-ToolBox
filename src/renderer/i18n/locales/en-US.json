@@ -1,7 +1,7 @@
 {
   "about": {
     "appDescription": "Local-first AI prompt management tool",
-    "appName": "AI Gist",
+    "appName": "XiaomaGuohe Ai-ToolBox",
     "checkForUpdates": "Check for updates",
     "autoCheckUpdates": "Check for updates automatically",
     "autoCheckUpdatesTip": "Shows new versions in the status bar",
@@ -12,7 +12,7 @@
     "featureRequest": "Feature request",
     "feedbackSupport": "Feedback and support",
     "github": "GitHub",
-    "githubRepo": "yarin-zhang/AI-Gist",
+    "githubRepo": "yarin-zhang/XiaomaGuohe Ai-ToolBox",
     "hasUpdate": "Update available",
     "hideReleaseNotes": "Hide release notes",
     "isLatest": "Up to date",
@@ -231,7 +231,7 @@
     "statusRunning": "Running · port {port}",
     "statusStopped": "Not running",
     "toggleFailed": "Couldn't turn the local CLI bridge on or off",
-    "tryItHintAgentExample": "Use AI Gist's CLI to show me what prompts I have.",
+    "tryItHintAgentExample": "Use XiaomaGuohe Ai-ToolBox's CLI to show me what prompts I have.",
     "copyPhrase": "Copy this sentence",
     "tryItAgentLabel": "Ask your AI",
     "tryItTerminalLabel": "Or run this in a terminal",
@@ -398,9 +398,9 @@
     "importErrors": {
       "cancelled": "No file selected. Import cancelled.",
       "readFailed": "This file couldn’t be read, so nothing was imported. Data on this device is unchanged.",
-      "invalidJson": "This isn’t a valid JSON file. It may be damaged or not an AI Gist backup, so nothing was imported. Data on this device is unchanged.",
-      "notBackup": "This isn’t a full backup exported from AI Gist, so nothing was imported. Data on this device is unchanged.",
-      "unsupportedVersion": "This backup uses format version {version}, which this app doesn’t support yet. It may come from a newer version of AI Gist; update the app and try again. Data on this device is unchanged.",
+      "invalidJson": "This isn’t a valid JSON file. It may be damaged or not an XiaomaGuohe Ai-ToolBox backup, so nothing was imported. Data on this device is unchanged.",
+      "notBackup": "This isn’t a full backup exported from XiaomaGuohe Ai-ToolBox, so nothing was imported. Data on this device is unchanged.",
+      "unsupportedVersion": "This backup uses format version {version}, which this app doesn’t support yet. It may come from a newer version of XiaomaGuohe Ai-ToolBox; update the app and try again. Data on this device is unchanged.",
       "corrupted": "The backup failed its integrity check. The file may be damaged or incompletely downloaded, so nothing was imported. Data on this device is unchanged.",
       "backupFailed": "The current data couldn’t be backed up first, so nothing was imported. Data on this device is unchanged.",
       "importFailed": "The import didn’t finish. Data on this device is unchanged.",
@@ -619,8 +619,8 @@
       },
       "localApply": {
         "title": "Couldn't save synced data on this device",
-        "message": "Your existing data hasn't changed. Restarting AI Gist and syncing again usually fixes this.",
-        "step1": "Restart AI Gist, then click “Sync now”",
+        "message": "Your existing data hasn't changed. Restarting XiaomaGuohe Ai-ToolBox and syncing again usually fixes this.",
+        "step1": "Restart XiaomaGuohe Ai-ToolBox, then click “Sync now”",
         "step2": "If it keeps happening, copy the details and send them to us"
       },
       "restoreDecision": {
@@ -637,7 +637,7 @@
       "instability": {
         "title": "The cloud sync file keeps changing",
         "message": "The sync file in the cloud changed during sync several times in a row. The app will keep retrying automatically, and the data on this device isn't affected.",
-        "step1": "Make sure no other app or older version of AI Gist is changing the same sync folder",
+        "step1": "Make sure no other app or older version of XiaomaGuohe Ai-ToolBox is changing the same sync folder",
         "step2": "Click “Sync now” to try again",
         "step3": "If it keeps happening, copy the details and send them to us"
       },
@@ -679,7 +679,7 @@
       "unknownError": "Unknown error"
     },
     "diagnosisReport": {
-      "heading": "AI-Gist cloud sync error report",
+      "heading": "XiaomaGuohe Ai-ToolBox cloud sync error report",
       "time": "Time",
       "platform": "Platform",
       "title": "Title",
@@ -808,23 +808,23 @@
       "icon": "icon",
       "parentUuid": "parent category"
     },
-    "deviceNameOnPlatform": "AI Gist on {platform}",
-    "deviceNameWeb": "AI Gist on the web"
+    "deviceNameOnPlatform": "XiaomaGuohe Ai-ToolBox on {platform}",
+    "deviceNameWeb": "XiaomaGuohe Ai-ToolBox on the web"
   },
   "databaseStatus": {
     "connectionError": "Couldn't load your data",
     "hide": "Hide",
     "retry": "Retry",
     "retrying": "Retrying…",
-    "retryHint": "Click “Retry”. If that doesn't help, restart AI Gist.",
-    "upgradeBlockedHint": "AI Gist is still open in another window or browser tab. Close it, then click “Retry”.",
+    "retryHint": "Click “Retry”. If that doesn't help, restart XiaomaGuohe Ai-ToolBox.",
+    "upgradeBlockedHint": "XiaomaGuohe Ai-ToolBox is still open in another window or browser tab. Close it, then click “Retry”.",
     "detailLabel": "Technical details"
   },
   "icloudAvailability": {
     "driveOff": "iCloud Drive is off on this Mac. Sign in to your Apple Account in System Settings, turn on iCloud Drive, then reopen this page.",
-    "windowsMissing": "iCloud Drive wasn't found. Install iCloud for Windows, turn on iCloud Drive, then restart AI Gist.",
+    "windowsMissing": "iCloud Drive wasn't found. Install iCloud for Windows, turn on iCloud Drive, then restart XiaomaGuohe Ai-ToolBox.",
     "unsupported": "iCloud Drive isn't available on this system. Use WebDAV instead.",
-    "checkFailed": "Couldn't check iCloud Drive. Reopen this page to try again, or restart AI Gist if it keeps happening."
+    "checkFailed": "Couldn't check iCloud Drive. Reopen this page to try again, or restart XiaomaGuohe Ai-ToolBox if it keeps happening."
   },
   "language": {
     "selectLanguage": "Select language",
@@ -900,7 +900,7 @@
     },
     "entries": {
       "dataSyncDescription": "Keep every device up to date automatically",
-      "about": "About AI Gist"
+      "about": "About XiaomaGuohe Ai-ToolBox"
     },
     "groups": {
       "data": "Data",
@@ -1257,7 +1257,7 @@
         "title": "Shortcut settings"
       },
       "startup-behavior": {
-        "description": "When AI Gist runs and whether it shows a window at startup",
+        "description": "When XiaomaGuohe Ai-ToolBox runs and whether it shows a window at startup",
         "title": "Startup behavior"
       },
       "general": {
@@ -1334,7 +1334,7 @@
     "behavior": "Invocation behavior",
     "commandManage": "Manage shortcuts",
     "commandNewPrompt": "New prompt",
-    "commandOpenApp": "Open AI Gist",
+    "commandOpenApp": "Open XiaomaGuohe Ai-ToolBox",
     "conflict": "Conflict",
     "copyAndPaste": "Copy and paste",
     "defaultAction": "Launcher default action",
@@ -1380,7 +1380,7 @@
       "empty": "Press a key combination first.",
       "modifierRequired": "Include a modifier key (Ctrl, Alt, Shift or ⌘). F1–F24 can be used alone.",
       "reservedKey": "Esc, Enter and Tab can't be used alone. Add a modifier key.",
-      "duplicate": "Another AI Gist shortcut already uses this combination. Choose a different one.",
+      "duplicate": "Another XiaomaGuohe Ai-ToolBox shortcut already uses this combination. Choose a different one.",
       "inUse": "Another app or the system is already using this combination. Choose a different one.",
       "saveFailed": "Couldn't save the shortcut. Try again."
     },
@@ -1959,7 +1959,7 @@
     }
   },
   "appInit": {
-    "loading": "Opening AI Gist…",
+    "loading": "Opening XiaomaGuohe Ai-ToolBox…",
     "failedTitle": "Couldn't load your data",
     "continue": "Continue anyway (some features unavailable)"
   },

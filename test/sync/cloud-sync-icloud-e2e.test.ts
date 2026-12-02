@@ -118,7 +118,7 @@ let tempHome: string
 
 describe('Cloud sync robustness E2E over iCloud Drive local provider', () => {
   beforeEach(async () => {
-    tempHome = await fsp.mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'ai-gist-icloud-sync-'))
+    tempHome = await fsp.mkdtemp(path.join(process.env.TMPDIR || '/tmp', 'xiaoma-guohe-icloud-sync-'))
     mockOs.homeDir = tempHome
     await fsp.mkdir(getFakeICloudRoot(), { recursive: true })
     vi.clearAllMocks()
@@ -796,7 +796,7 @@ function getFakeICloudRoot(): string {
 }
 
 function getICloudConfigPath(storageId: string): string {
-  return path.join('AI-Gist-iCloud-E2E', storageId)
+  return path.join('小马过河Ai-ToolBox-iCloud-E2E', storageId)
 }
 
 function getFakeICloudFilePath(storageId: string, cloudPath: string): string {

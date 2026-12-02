@@ -6,17 +6,17 @@ const { handler } = require('../action-runner');
 function register(program) {
   program
     .command('status')
-    .description('Check whether AI Gist is reachable through the local CLI bridge (run this first).')
+    .description('Check whether 小马过河Ai-ToolBox is reachable through the local CLI bridge (run this first).')
     .addHelpText(
       'after',
       '\nExamples:\n' +
-        '  $ ai-gist status\n' +
-        '  $ ai-gist status --json\n'
+        '  $ xiaoma-guohe status\n' +
+        '  $ xiaoma-guohe status --json\n'
     )
     .action(
       handler(() => ({
         action: 'system.ping',
-        humanFormatter: () => chalk.green('AI Gist is reachable.'),
+        humanFormatter: () => chalk.green('小马过河Ai-ToolBox is reachable.'),
       }))
     );
 }

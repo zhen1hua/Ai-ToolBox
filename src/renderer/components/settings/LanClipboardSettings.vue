@@ -1,7 +1,7 @@
 <template>
     <div class="lan-clipboard">
         <UiAlert v-if="unsupported" tone="warning">
-            当前版本没有桌面端剪贴板能力，局域网共享只在桌面版 AI Gist 里可用。
+            当前版本没有桌面端剪贴板能力，局域网共享只在桌面版 小马过河Ai-ToolBox 里可用。
         </UiAlert>
 
         <template v-else>

@@ -2,11 +2,11 @@
 
 // 回归测试：Gitea issue #149 "如果之前的 CLI 没关掉，再次打开时就会报错"。
 //
-// 根因（在 bin/lib/bridge-client.js 里确认到的）：~/.ai-gist/cli-bridge.json
+// 根因（在 bin/lib/bridge-client.js 里确认到的）：~/.xiaoma-guohe/cli-bridge.json
 // 只要文件存在，invoke() 就认为"应用在跑"，直接尝试连接，完全跳过自动拉起。
-// 但如果上一次 AI Gist 没有正常退出（崩溃、被强制杀死、断电），这份文件里的
+// 但如果上一次 小马过河Ai-ToolBox 没有正常退出（崩溃、被强制杀死、断电），这份文件里的
 // 端口早就没有进程在监听了——之前的实现在这种情况下只会报错，让用户"请重新
-// 打开 AI Gist"，而不会像"文件完全不存在"时那样自动拉起一个新实例。
+// 打开 小马过河Ai-ToolBox"，而不会像"文件完全不存在"时那样自动拉起一个新实例。
 //
 // 修复后：invoke() 在遇到 ECONNREFUSED 时，会先删除这份过期文件，再走一次和
 // "文件不存在"完全相同的自动拉起 + 等待流程，成功后用新端口重试原始请求。
@@ -42,7 +42,7 @@ function writeRuntimeFile(info: { port: number; token: string }) {
   fs.writeFileSync(runtimeFile, JSON.stringify({ pid: 1234, appVersion: '0.0.0-test', ...info }))
 }
 
-/** 起一个一次性的假 AI Gist 桥接服务器，返回端口和用于鉴权的 token。 */
+/** 起一个一次性的假 小马过河Ai-ToolBox 桥接服务器，返回端口和用于鉴权的 token。 */
 function startFakeBridgeServer(): Promise<{ port: number; token: string; close: () => Promise<void> }> {
   const token = 'fresh-token'
   return new Promise(resolve => {
@@ -82,9 +82,9 @@ function allocateDeadPort(): Promise<number> {
 }
 
 beforeEach(async () => {
-  runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-cli-test-'))
+  runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-cli-test-'))
   runtimeFile = path.join(runtimeDir, 'cli-bridge.json')
-  process.env.AI_GIST_CLI_BRIDGE_DIR = runtimeDir
+  process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR = runtimeDir
 
   originalSpawn = childProcess.spawn
   spawnMock = vi.fn(() => ({ unref: () => undefined }))
@@ -102,7 +102,7 @@ afterEach(() => {
   if (originalPlatform) {
     Object.defineProperty(process, 'platform', originalPlatform)
   }
-  delete process.env.AI_GIST_CLI_BRIDGE_DIR
+  delete process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR
   fs.rmSync(runtimeDir, { recursive: true, force: true })
 })
 
@@ -112,11 +112,11 @@ describe('bridge-client invoke() — stale runtime file recovery (issue #149)', 
     writeRuntimeFile({ port: deadPort, token: 'stale-token' })
 
     const freshServer = await startFakeBridgeServer()
-    // 模拟 `open -a "AI Gist"` 唤醒了一个新的应用实例：新实例启动后会覆盖
+    // 模拟 `open -a "小马过河Ai-ToolBox"` 唤醒了一个新的应用实例：新实例启动后会覆盖
     // 写入一份全新的、真正在监听的端口/token 信息。这里同步完成，让
     // waitForRuntimeInfo() 的第一次轮询就能读到，测试不需要真的等待。
     spawnMock.mockImplementation((_cmd: string, args: string[]) => {
-      expect(args).toEqual(['-a', 'AI Gist', '--args', bridgeClient.AUTO_LAUNCH_MARKER])
+      expect(args).toEqual(['-a', '小马过河Ai-ToolBox', '--args', bridgeClient.AUTO_LAUNCH_MARKER])
       writeRuntimeFile({ port: freshServer.port, token: freshServer.token })
       return { unref: () => undefined }
     })
@@ -139,7 +139,7 @@ describe('bridge-client invoke() — stale runtime file recovery (issue #149)', 
 
     const freshServer = await startFakeBridgeServer()
     spawnMock.mockImplementation((_cmd: string, args: string[]) => {
-      expect(args).toEqual(['-a', 'AI Gist', '--args', bridgeClient.AUTO_LAUNCH_MARKER])
+      expect(args).toEqual(['-a', '小马过河Ai-ToolBox', '--args', bridgeClient.AUTO_LAUNCH_MARKER])
       writeRuntimeFile({ port: freshServer.port, token: freshServer.token })
       return { unref: () => undefined }
     })

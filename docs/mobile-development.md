@@ -1,10 +1,10 @@
 # 移动端开发指南
 
-本文档介绍如何在 AI Gist 项目中进行移动端开发。
+本文档介绍如何在 小马过河Ai-ToolBox 项目中进行移动端开发。
 
 ## 架构说明
 
-AI Gist 采用混合架构：
+小马过河Ai-ToolBox 采用混合架构：
 - **桌面端**: Electron + Vue 3
 - **移动端**: Capacitor + Vue 3
 

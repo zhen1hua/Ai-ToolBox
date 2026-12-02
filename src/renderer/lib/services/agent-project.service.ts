@@ -1,6 +1,6 @@
 /**
  * Agent 项目数据服务
- * 继承 BaseDatabaseService，对齐 AI Gist 现有服务模式
+ * 继承 BaseDatabaseService，对齐 小马过河Ai-ToolBox 现有服务模式
  * 管理：本机 AI 开发项目的扫描结果和元数据
  * 迁移自 PromptHub 的 agent-projects SQLite
  */

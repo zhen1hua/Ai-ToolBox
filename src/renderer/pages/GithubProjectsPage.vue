@@ -1296,7 +1296,7 @@ onMounted(async () => {
           v-model:value="linkInput"
           type="textarea"
           :autosize="{ minRows: 4, maxRows: 10 }"
-          placeholder="每行一个链接，例如：&#10;https://github.com/yarin-zhang/AI-Gist&#10;facebook/react"
+          placeholder="每行一个链接，例如：&#10;https://github.com/yarin-zhang/xiaoma-guohe&#10;facebook/react"
         />
         <NSpace>
           <NButton type="primary" :loading="linkLoading" @click="doFetchLinks">

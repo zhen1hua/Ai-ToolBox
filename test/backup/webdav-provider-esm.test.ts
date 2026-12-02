@@ -7,17 +7,17 @@ import * as ts from 'typescript';
 import { WebDAVProvider } from '../../src/main/cloud/webdav-provider';
 
 type RuntimeImportGlobal = typeof globalThis & {
-  __AI_GIST_WEB_DAV_IMPORT__?: <T>(specifier: string) => Promise<T>;
+  __XIAOMA_GUOHE_WEB_DAV_IMPORT__?: <T>(specifier: string) => Promise<T>;
 };
 
-const originalRuntimeImport = (globalThis as RuntimeImportGlobal).__AI_GIST_WEB_DAV_IMPORT__;
+const originalRuntimeImport = (globalThis as RuntimeImportGlobal).__XIAOMA_GUOHE_WEB_DAV_IMPORT__;
 
 afterEach(() => {
   vi.restoreAllMocks();
   if (originalRuntimeImport) {
-    (globalThis as RuntimeImportGlobal).__AI_GIST_WEB_DAV_IMPORT__ = originalRuntimeImport;
+    (globalThis as RuntimeImportGlobal).__XIAOMA_GUOHE_WEB_DAV_IMPORT__ = originalRuntimeImport;
   } else {
-    delete (globalThis as RuntimeImportGlobal).__AI_GIST_WEB_DAV_IMPORT__;
+    delete (globalThis as RuntimeImportGlobal).__XIAOMA_GUOHE_WEB_DAV_IMPORT__;
   }
 });
 
@@ -41,7 +41,7 @@ describe('WebDAVProvider ESM module loading', () => {
   });
 
   it('does not write default console errors when the runtime webdav import fails', async () => {
-    (globalThis as RuntimeImportGlobal).__AI_GIST_WEB_DAV_IMPORT__ = async () => {
+    (globalThis as RuntimeImportGlobal).__XIAOMA_GUOHE_WEB_DAV_IMPORT__ = async () => {
       throw new Error('webdav module unavailable');
     };
 

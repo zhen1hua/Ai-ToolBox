@@ -94,8 +94,8 @@ describe('云存储配置文件里的 WebDAV 密码', () => {
     resetStorageConfigSecretWarnings()
     warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-cloud-config-'))
-    configPath = path.join(tempDir, '.ai-gist', 'cloud-config.json')
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-cloud-config-'))
+    configPath = path.join(tempDir, '.xiaoma-guohe', 'cloud-config.json')
     manager = new CloudBackupManager({} as any)
     const internal = manager as any
     internal.configPath = configPath
@@ -135,7 +135,7 @@ describe('云存储配置文件里的 WebDAV 密码', () => {
 
   it('旧版本的明文配置在读取时自动迁移成加密保存', async () => {
     fs.mkdirSync(path.dirname(configPath), { recursive: true })
-    writeRecords([webdavConfig(), { id: 'icloud-1', name: 'iCloud', type: 'icloud', enabled: true, path: 'AI-Gist' }])
+    writeRecords([webdavConfig(), { id: 'icloud-1', name: 'iCloud', type: 'icloud', enabled: true, path: '小马过河Ai-ToolBox' }])
 
     const configs = await invoke('cloud:get-storage-configs')
 
@@ -144,7 +144,7 @@ describe('云存储配置文件里的 WebDAV 密码', () => {
     const records = readRecords()
     expect(records[0]).toHaveProperty(ENCRYPTED_PASSWORD_FIELD)
     expect(records[0]).not.toHaveProperty('password')
-    expect(records[1]).toEqual({ id: 'icloud-1', name: 'iCloud', type: 'icloud', enabled: true, path: 'AI-Gist' })
+    expect(records[1]).toEqual({ id: 'icloud-1', name: 'iCloud', type: 'icloud', enabled: true, path: '小马过河Ai-ToolBox' })
   })
 
   it('safeStorage 不可用时退回明文保存并记录原因，读写和同步照常进行', async () => {

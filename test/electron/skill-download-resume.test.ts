@@ -17,7 +17,7 @@ import path from 'node:path';
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn(), on: vi.fn() },
   app: {
-    getPath: () => path.join(os.tmpdir(), 'aigist-test-appdata'),
+    getPath: () => path.join(os.tmpdir(), 'xiaoma-test-appdata'),
     getAppPath: () => process.cwd(),
     isPackaged: false,
   },
@@ -85,7 +85,7 @@ beforeAll(async () => {
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 0;
   baseUrl = `http://127.0.0.1:${port}/skill.zip`;
-  workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'aigist-resume-'));
+  workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'xiaoma-resume-'));
 });
 
 afterAll(async () => {

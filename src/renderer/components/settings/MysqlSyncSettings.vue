@@ -1,7 +1,7 @@
 <template>
     <div class="mysql-sync">
         <UiAlert v-if="unsupported" tone="warning">
-            当前版本没有桌面端数据库能力，MySQL 同步只在桌面版 AI Gist 里可用。
+            当前版本没有桌面端数据库能力，MySQL 同步只在桌面版 小马过河Ai-ToolBox 里可用。
         </UiAlert>
 
         <template v-else>
@@ -17,14 +17,14 @@
                             class="mysql-sync__mono" />
                     </NFormItem>
                     <NFormItem label="用户名" path="user">
-                        <NInput v-model:value="form.user" placeholder="ai_gist" class="mysql-sync__mono" />
+                        <NInput v-model:value="form.user" placeholder="xiaoma_guohe" class="mysql-sync__mono" />
                     </NFormItem>
                     <NFormItem label="密码" path="password">
                         <NInput v-model:value="form.password" type="password" show-password-on="click"
                             :placeholder="passwordPlaceholder" class="mysql-sync__mono" />
                     </NFormItem>
                     <NFormItem label="数据库名" path="database">
-                        <NInput v-model:value="form.database" placeholder="ai_gist" class="mysql-sync__mono" />
+                        <NInput v-model:value="form.database" placeholder="xiaoma_guohe" class="mysql-sync__mono" />
                         <template #feedback>
                             <div class="mysql-sync__dbhint">
                                 <NButton text size="tiny" :loading="busy === 'list'" :disabled="isBusy"
@@ -44,7 +44,7 @@
                         <NInput v-model:value="form.workspaceId" placeholder="default" class="mysql-sync__mono" />
                     </NFormItem>
                     <NFormItem label="表前缀" path="tablePrefix">
-                        <NInput v-model:value="form.tablePrefix" placeholder="aigist_" class="mysql-sync__mono" />
+                        <NInput v-model:value="form.tablePrefix" placeholder="xiaoma_" class="mysql-sync__mono" />
                     </NFormItem>
                 </NForm>
 

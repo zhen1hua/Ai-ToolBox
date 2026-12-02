@@ -93,7 +93,7 @@ export function usePromptActions(onChanged: (prompt?: PromptWithRelations) => vo
       const idSet = new Set(ids)
       const prompts = (result.data?.prompts || []).filter((prompt: PromptWithRelations) => prompt.id && idSet.has(prompt.id))
       const date = new Date().toISOString().split('T')[0]
-      const filePath = await DataManagementAPI.selectExportPath(`ai-gist-prompts-${date}.${format}`)
+      const filePath = await DataManagementAPI.selectExportPath(`xiaoma-guohe-prompts-${date}.${format}`)
       if (!filePath) return
       // CSV 里分类写名称，需要分类列表来对照
       const ok = await DataManagementAPI.exportDataToFile({ prompts }, filePath, format, { categories: result.data?.categories })

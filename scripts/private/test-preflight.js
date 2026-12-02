@@ -9,7 +9,7 @@
  *   3. 恢复文件后再次通过
  *
  * 不修改真实业务数据：测试用的临时改动写在临时文件，通过环境变量
- * AI_GIST_PREFLIGHT_TEST 让 preflight 指向测试副本。
+ * XIAOMA_GUOHE_PREFLIGHT_TEST 让 preflight 指向测试副本。
  */
 'use strict';
 

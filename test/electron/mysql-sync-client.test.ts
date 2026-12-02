@@ -22,7 +22,7 @@ const baseSettings = {
   port: 3306,
   user: 'sync',
   password: 'secret',
-  database: 'aigist',
+  database: 'xiaoma',
   ssl: true,
   allowSelfSigned: false
 }
@@ -59,7 +59,7 @@ describe('buildConnectionOptions', () => {
 
   it('includeDatabase=false 时不指定库，用来单独验证认证', () => {
     expect(buildConnectionOptions(baseSettings, { includeDatabase: false }).database).toBeUndefined()
-    expect(buildConnectionOptions(baseSettings).database).toBe('aigist')
+    expect(buildConnectionOptions(baseSettings).database).toBe('xiaoma')
   })
 })
 
@@ -72,7 +72,7 @@ describe('MysqlSyncClient.listDatabases', () => {
             { Database: 'mysql' },
             { Database: 'zhen1hua' },
             { Database: 'information_schema' },
-            { Database: 'ai_gist' },
+            { Database: 'xiaoma_guohe' },
             { Database: 'performance_schema' },
             { Database: 'sys' }
           ],
@@ -86,7 +86,7 @@ describe('MysqlSyncClient.listDatabases', () => {
     const result = await client.listDatabases(baseSettings)
 
     expect(result.success).toBe(true)
-    expect(result.databases).toEqual(['ai_gist', 'zhen1hua'])
+    expect(result.databases).toEqual(['xiaoma_guohe', 'zhen1hua'])
     expect(connection.end).toHaveBeenCalled()
   })
 
@@ -109,11 +109,11 @@ describe('MysqlSyncClient.listDatabases', () => {
 
 describe('buildSchemaStatements', () => {
   it('生成三张表并带上表前缀', () => {
-    const statements = buildSchemaStatements('aigist_')
+    const statements = buildSchemaStatements('xiaoma_')
     expect(statements.map(item => item.table)).toEqual([
-      'aigist_sync_meta',
-      'aigist_sync_devices',
-      'aigist_sync_records'
+      'xiaoma_sync_meta',
+      'xiaoma_sync_devices',
+      'xiaoma_sync_records'
     ])
     for (const item of statements) {
       expect(item.sql).toContain(`CREATE TABLE IF NOT EXISTS \`${item.table}\``)
@@ -145,7 +145,7 @@ describe('MysqlSyncClient.testConnection', () => {
       sqls.push(sql)
       if (/SELECT VERSION/i.test(sql)) return [[{ version: '8.0.36' }], []]
       if (/SHOW DATABASES/i.test(sql)) {
-        return [[{ Database: 'aigist' }, { Database: 'mysql' }], []]
+        return [[{ Database: 'xiaoma' }, { Database: 'mysql' }], []]
       }
       return [{}, []]
     })
@@ -155,8 +155,8 @@ describe('MysqlSyncClient.testConnection', () => {
 
     expect(result.success).toBe(true)
     expect(result.serverVersion).toBe('8.0.36')
-    expect(result.databases).toEqual(['aigist'])
-    expect(sqls.some(sql => sql.includes('USE `aigist`'))).toBe(true)
+    expect(result.databases).toEqual(['xiaoma'])
+    expect(sqls.some(sql => sql.includes('USE `xiaoma`'))).toBe(true)
     expect(connection.end).toHaveBeenCalled()
   })
 
@@ -187,7 +187,7 @@ describe('MysqlSyncClient.testConnection', () => {
   it('库存在但没有权限时归为 permission', async () => {
     const connection = createFakeConnection(async sql => {
       if (/SELECT VERSION/i.test(sql)) return [[{ version: '8.0.36' }], []]
-      if (/SHOW DATABASES/i.test(sql)) return [[{ Database: 'aigist' }], []]
+      if (/SHOW DATABASES/i.test(sql)) return [[{ Database: 'xiaoma' }], []]
       if (/USE /i.test(sql)) {
         throw Object.assign(new Error('SELECT command denied to user'), { errno: 1142 })
       }
@@ -287,12 +287,12 @@ describe('MysqlSyncClient.ensureSchema', () => {
     })
     const client = new MysqlSyncClient({ createConnection: async () => connection as any })
 
-    const result = await client.ensureSchema(baseSettings, 'aigist_')
+    const result = await client.ensureSchema(baseSettings, 'xiaoma_')
 
     expect(result.success).toBe(true)
-    expect(result.tables).toEqual(['aigist_sync_meta', 'aigist_sync_devices', 'aigist_sync_records'])
+    expect(result.tables).toEqual(['xiaoma_sync_meta', 'xiaoma_sync_devices', 'xiaoma_sync_records'])
     expect(executed).toHaveLength(3)
-    expect(executed[0]).toContain('aigist_sync_meta')
+    expect(executed[0]).toContain('xiaoma_sync_meta')
     expect(connection.end).toHaveBeenCalled()
   })
 
@@ -302,7 +302,7 @@ describe('MysqlSyncClient.ensureSchema', () => {
     })
     const client = new MysqlSyncClient({ createConnection: async () => connection as any })
 
-    const result = await client.ensureSchema(baseSettings, 'aigist_')
+    const result = await client.ensureSchema(baseSettings, 'xiaoma_')
 
     expect(result.success).toBe(false)
     expect(result.errorCode).toBe('permission')
@@ -314,7 +314,7 @@ describe('MysqlSyncClient.ensureSchema', () => {
     })
     const client = new MysqlSyncClient({ createConnection: async () => connection as any })
 
-    const result = await client.ensureSchema(baseSettings, 'aigist_')
+    const result = await client.ensureSchema(baseSettings, 'xiaoma_')
 
     expect(result.success).toBe(false)
     expect(result.errorCode).toBe('schema')

@@ -1,10 +1,10 @@
 {
-  "name": "ai-gist",
+  "name": "xiaoma-guohe",
   "version": "3.1.8",
   "buildRevision": 1,
   "description": "本地优先的 AI 提示词管理工具，能够管理 AI 提示词 + 变量填充 + 分类标签。",
   "main": "./main/main.js",
-  "bin": "./bin/ai-gist.js",
+  "bin": "./bin/xiaoma-guohe.js",
   "scripts": {
     "dev": "node scripts/dev-server.js",
     "dev:win": "node scripts/dev-server.js --windows",
@@ -39,7 +39,7 @@
     "version": "node scripts/sync-version.js && git add -A",
     "postversion": "git push && git push --tags"
   },
-  "repository": "https://github.com/yarin-zhang/ai-gist",
+  "repository": "https://github.com/yarin-zhang/xiaoma-guohe",
   "author": {
     "name": "Yarin Zhang",
     "url": "https://github.com/yarin-zhang"

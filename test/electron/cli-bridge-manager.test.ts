@@ -15,7 +15,7 @@ vi.mock('electron', () => ({
   app: {
     getPath: (name: string) => (name === 'userData' ? electronMock.userDataDir : os.tmpdir()),
     getVersion: () => '0.0.0-test',
-    getName: () => 'ai-gist-test',
+    getName: () => 'xiaoma-guohe-test',
   },
   ipcMain: {
     on: (channel: string, listener: (...args: any[]) => any) => {
@@ -95,9 +95,9 @@ function respondAsRenderer(id: string, response: { ok: true; result: any } | { o
 }
 
 beforeAll(async () => {
-  electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-test-userdata-'))
-  runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-test-runtime-'))
-  process.env.AI_GIST_CLI_BRIDGE_DIR = runtimeDir
+  electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-test-userdata-'))
+  runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-test-runtime-'))
+  process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR = runtimeDir
 
   const cliBridgeModule = await import('../../src/main/electron/cli-bridge-manager')
   const preferencesModule = await import('../../src/main/electron/preferences-manager')
@@ -109,7 +109,7 @@ afterAll(async () => {
   await cliBridgeManager.stop()
   fs.rmSync(electronMock.userDataDir, { recursive: true, force: true })
   fs.rmSync(runtimeDir, { recursive: true, force: true })
-  delete process.env.AI_GIST_CLI_BRIDGE_DIR
+  delete process.env.XIAOMA_GUOHE_CLI_BRIDGE_DIR
 })
 
 afterEach(async () => {

@@ -66,7 +66,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 function buildHeaders(token?: string): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': 'AI-Gist-GithubProjects',
+    'User-Agent': '小马过河Ai-ToolBox-GithubProjects',
   };
   if (token && token.trim()) headers.Authorization = `Bearer ${token.trim()}`;
   return headers;
@@ -199,7 +199,7 @@ async function apiHasSkill(owner: string, repo: string): Promise<boolean> {
 async function webRepo(owner: string, repo: string): Promise<RepoInfo> {
   const url = `${GITHUB_WEB}/${owner}/${repo}`;
   const resp = await fetchWithTimeout(url, {
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AI-Gist/1.0)' },
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; 小马过河Ai-ToolBox/1.0)' },
   });
   if (resp.status === 404) throw new Error('仓库不存在或不可访问');
   if (!resp.ok) throw new Error(`GitHub 页面返回 ${resp.status}`);

@@ -1,6 +1,6 @@
 {
-    "appId": "com.yarinz.aigist",
-    "productName": "AI Gist",
+    "appId": "com.xiaoma.guohe",
+    "productName": "小马过河Ai-ToolBox",
     "directories": {
         "output": "dist",
         "buildResources": "resources"
@@ -8,7 +8,7 @@
     "publish": {
         "provider": "github",
         "owner": "yarin-zhang",
-        "repo": "AI-Gist",
+        "repo": "xiaoma-guohe",
         "releaseType": "draft"
     },    "files": [
         {
@@ -78,13 +78,13 @@
         "oneClick": false,
         "perMachine": false,
         "allowToChangeInstallationDirectory": true,
-        "shortcutName": "AI Gist",
+        "shortcutName": "小马过河Ai-ToolBox",
         "installerIcon": "src/assets/windows.ico",
         "uninstallerIcon": "src/assets/windows.ico",
-        "artifactName": "AI-Gist-${version}-Windows-Setup.${ext}"
+        "artifactName": "小马过河Ai-ToolBox-${version}-Windows-Setup.${ext}"
     },
     "portable": {
-        "artifactName": "AI-Gist-${version}-Windows-Portable.${ext}"
+        "artifactName": "小马过河Ai-ToolBox-${version}-Windows-Portable.${ext}"
     },
     "win": {
         "target": [
@@ -94,32 +94,32 @@
         "icon": "src/assets/windows.ico"
     },
     "appx": {
-        "applicationId": "AIGist",
-        "identityName": "YarinZ.AIGist-PromptManager",
+        "applicationId": "XiaomaGuohe",
+        "identityName": "YarinZ.XiaomaGuohe-Toolbox",
         "publisher": "CN=B0E00209-75E9-44EE-B4B3-F71D2E3B4634",
         "publisherDisplayName": "Yarin Z",
-        "displayName": "AI Gist",
+        "displayName": "小马过河Ai-ToolBox",
         "backgroundColor": "#1E293B",
         "languages": [
             "zh-CN",
             "en-US",
             "it-IT"
         ],
-        "artifactName": "AI-Gist-${version}-Windows-Store-${arch}.${ext}"
+        "artifactName": "小马过河Ai-ToolBox-${version}-Windows-Store-${arch}.${ext}"
     },
     "mac": {
         "target": "dmg",
         "icon": "src/assets/macos.icns",
-        "artifactName": "AI-Gist-${version}-macOS-${arch}.${ext}",
+        "artifactName": "小马过河Ai-ToolBox-${version}-macOS-${arch}.${ext}",
         "hardenedRuntime": true,
         "entitlements": "resources/entitlements.mac.plist",
         "entitlementsInherit": "resources/entitlements.mac.plist"
     },
     "mas": {
-        "appId": "com.getaigist.app",
+        "appId": "com.xiaoma.guohe.app",
         "target": "mas",
         "icon": "src/assets/macos.icns",
-        "artifactName": "AI-Gist-${version}-Mac-App-Store-${arch}.${ext}",
+        "artifactName": "小马过河Ai-ToolBox-${version}-Mac-App-Store-${arch}.${ext}",
         "extendInfo": {
             "ITSAppUsesNonExemptEncryption": false
         },
@@ -153,13 +153,13 @@
             "width": 540,
             "height": 480
         },
-        "title": "AI Gist ${version}"
+        "title": "小马过河Ai-ToolBox ${version}"
     },
     "linux": {
         "target": [
             "AppImage"
         ],
         "icon": "src/assets/linux.png",
-        "artifactName": "AI-Gist-${version}-linux.${ext}"
+        "artifactName": "小马过河Ai-ToolBox-${version}-linux.${ext}"
     }
 }

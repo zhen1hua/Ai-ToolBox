@@ -33,13 +33,13 @@ describe('shared UI primitives', () => {
     const selected: string[] = [];
     const root = await mount(() => h(UiVariableChip, {
       name: '项目名称',
-      value: 'AI Gist 2.2',
+      value: '小马过河Ai-ToolBox 2.2',
       onSelect: (name: string) => selected.push(name),
     }));
     const chip = root.querySelector<HTMLButtonElement>('button.ui-var')!;
 
     expect(chip.querySelector('.ui-var__label')?.textContent).toBe('项目名称');
-    expect(chip.textContent).toContain('AI Gist 2.2');
+    expect(chip.textContent).toContain('小马过河Ai-ToolBox 2.2');
     chip.click();
     expect(selected).toEqual(['项目名称']);
   });
@@ -91,11 +91,11 @@ describe('shared UI primitives', () => {
   it('lays out a setting row as description plus control', async () => {
     const root = await mount(() => h(UiSettingRow, {
       title: '开机时启动',
-      description: '登录系统后在后台启动 AI Gist',
+      description: '登录系统后在后台启动 小马过河Ai-ToolBox',
     }, { default: () => h('button', { type: 'button' }, '开关') }));
 
     expect(root.querySelector('.ui-row__title')?.textContent).toBe('开机时启动');
-    expect(root.querySelector('.ui-row__description')?.textContent).toBe('登录系统后在后台启动 AI Gist');
+    expect(root.querySelector('.ui-row__description')?.textContent).toBe('登录系统后在后台启动 小马过河Ai-ToolBox');
     expect(root.querySelector('.ui-row__control button')).not.toBeNull();
   });
 });

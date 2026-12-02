@@ -1,10 +1,10 @@
-# AI Gist Web 本地部署与多端差异说明
+# 小马过河Ai-ToolBox Web 本地部署与多端差异说明
 
-本文档说明如何用 Docker 在本地部署 AI Gist Web 版，以及 Web、桌面端、移动端之间的能力差异。它面向部署者和后续维护者，优先记录当前代码中已经实现的事实。
+本文档说明如何用 Docker 在本地部署 小马过河Ai-ToolBox Web 版，以及 Web、桌面端、移动端之间的能力差异。它面向部署者和后续维护者，优先记录当前代码中已经实现的事实。
 
 ## 一、适用范围
 
-AI Gist 目前有三类运行形态：
+小马过河Ai-ToolBox 目前有三类运行形态：
 
 - 桌面端：Electron + Vue 3，包含 Electron 主进程能力。
 - 移动端：当前仓库实现为 Capacitor + Vue 3，目标平台为 iOS 和 Android。
@@ -90,14 +90,14 @@ docker compose -f docker-compose.web.yml down
 也可以手动构建并运行镜像：
 
 ```bash
-docker build -f docker/Dockerfile.web -t ai-gist-web:local .
-docker run --rm -p 8080:8080 --name ai-gist-web ai-gist-web:local
+docker build -f docker/Dockerfile.web -t xiaoma-guohe-web:local .
+docker run --rm -p 8080:8080 --name xiaoma-guohe-web xiaoma-guohe-web:local
 ```
 
 如果需要换端口，例如宿主机使用 `18080`：
 
 ```bash
-docker run --rm -p 18080:8080 --name ai-gist-web ai-gist-web:local
+docker run --rm -p 18080:8080 --name xiaoma-guohe-web xiaoma-guohe-web:local
 ```
 
 然后访问：
@@ -134,9 +134,9 @@ docker compose -f docker-compose.web.yml ps
 Web 端没有 Electron 主进程，也没有应用专属的本机文件目录。主要数据保存在浏览器侧：
 
 - 提示词、分类、AI 配置、历史记录等业务数据：IndexedDB。
-- Web 端偏好设置：`localStorage`，key 为 `ai-gist:web:user-preferences`。
-- WebDAV 存储配置：`localStorage`，key 为 `ai-gist:web:cloud-storage-configs`。
-- Web 本地备份列表：`localStorage`，key 为 `ai-gist:web:local-backups`。
+- Web 端偏好设置：`localStorage`，key 为 `xiaoma-guohe:web:user-preferences`。
+- WebDAV 存储配置：`localStorage`，key 为 `xiaoma-guohe:web:cloud-storage-configs`。
+- Web 本地备份列表：`localStorage`，key 为 `xiaoma-guohe:web:local-backups`。
 
 这意味着同一个 Web 服务地址在不同浏览器、不同浏览器 Profile、不同设备中会拥有不同的本地数据。跨设备共享应使用 WebDAV 云端备份/同步。
 
@@ -145,7 +145,7 @@ Web 端没有 Electron 主进程，也没有应用专属的本机文件目录。
 WebDAV 远端目录固定为：
 
 ```text
-AI-Gist-Backup
+小马过河Ai-ToolBox-Backup
 ```
 
 Web 端通过同源 Web 后端访问 WebDAV，涉及以下能力：
@@ -262,7 +262,7 @@ Web 端对应替代方案：
 ```nginx
 server {
     listen 443 ssl;
-    server_name ai-gist.local;
+    server_name xiaoma-guohe.local;
 
     ssl_certificate     /path/to/cert.pem;
     ssl_certificate_key /path/to/key.pem;
@@ -341,8 +341,8 @@ iCloud Drive 依赖桌面或 iOS 原生能力。Web Docker 端运行在浏览器
 yarn build:web
 node --check scripts/web-server.js
 docker compose -f docker-compose.web.yml config
-docker build -f docker/Dockerfile.web -t ai-gist-web:local .
-docker run --rm -p 18080:8080 --name ai-gist-web-test ai-gist-web:local
+docker build -f docker/Dockerfile.web -t xiaoma-guohe-web:local .
+docker run --rm -p 18080:8080 --name xiaoma-guohe-web-test xiaoma-guohe-web:local
 ```
 
 在另一个终端检查：
@@ -357,7 +357,7 @@ curl -s http://127.0.0.1:18080/api/capabilities \
 验证完成后停止测试容器：
 
 ```bash
-docker stop ai-gist-web-test
+docker stop xiaoma-guohe-web-test
 ```
 
 如果改动了平台能力、云备份或 AI 生成，还应执行：

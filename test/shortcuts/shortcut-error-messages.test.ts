@@ -22,7 +22,7 @@ const electronMock = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: {
     getPath: (name: string) => (name === 'userData' ? electronMock.userDataDir : os.tmpdir()),
-    getName: () => 'ai-gist-test',
+    getName: () => 'xiaoma-guohe-test',
     focus: () => undefined,
     getPreferredSystemLanguages: () => ['en-US'],
   },
@@ -98,7 +98,7 @@ describe('ShortcutManager returns codes instead of Chinese messages', () => {
   const originalPlatform = process.platform
 
   beforeAll(async () => {
-    electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gist-shortcut-test-'))
+    electronMock.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaoma-guohe-shortcut-test-'))
     ;({ ShortcutManager } = await import('../../src/main/electron/shortcut-manager'))
     const { initMainLocale } = await import('../../src/main/electron/main-locale')
     initMainLocale('en-US')

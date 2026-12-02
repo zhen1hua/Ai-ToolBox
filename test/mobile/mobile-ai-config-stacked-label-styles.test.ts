@@ -23,7 +23,7 @@ describe('mobile AI config stacked field layout (issue #145)', () => {
   let styleEl: HTMLStyleElement
 
   beforeEach(() => {
-    document.documentElement.classList.add('ai-gist-mobile')
+    document.documentElement.classList.add('xiaoma-guohe-mobile')
     styleEl = document.createElement('style')
     styleEl.textContent = v5Styles
     document.head.appendChild(styleEl)
@@ -31,7 +31,7 @@ describe('mobile AI config stacked field layout (issue #145)', () => {
 
   afterEach(() => {
     styleEl.remove()
-    document.documentElement.classList.remove('ai-gist-mobile')
+    document.documentElement.classList.remove('xiaoma-guohe-mobile')
     document.body.innerHTML = ''
   })
 
@@ -50,7 +50,7 @@ describe('mobile AI config stacked field layout (issue #145)', () => {
   })
 
   it('only applies the stacked layout on the mobile root (no leak into desktop pages)', () => {
-    document.documentElement.classList.remove('ai-gist-mobile')
+    document.documentElement.classList.remove('xiaoma-guohe-mobile')
     const field = document.createElement('label')
     field.className = 'm-field'
     document.body.appendChild(field)

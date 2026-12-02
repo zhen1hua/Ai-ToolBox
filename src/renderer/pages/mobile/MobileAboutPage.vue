@@ -99,7 +99,7 @@ import { useI18n } from '~/composables/useI18n'
 import { useUpdate } from '~/composables/useUpdate'
 import { presentMobileToast } from '~/lib/utils/mobile-toast'
 
-const REPO_URL = 'https://github.com/yarin-zhang/AI-Gist'
+const REPO_URL = 'https://github.com/yarin-zhang/xiaoma-guohe'
 
 const { t } = useI18n()
 

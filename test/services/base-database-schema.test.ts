@@ -14,8 +14,8 @@ function openDatabase(
 ): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = version === undefined
-      ? indexedDB.open('AIGistDB')
-      : indexedDB.open('AIGistDB', version)
+      ? indexedDB.open('XiaomaGuoheDB')
+      : indexedDB.open('XiaomaGuoheDB', version)
     request.onupgradeneeded = () => {
       if (request.transaction) {
         upgrade?.(request.result, request.transaction)

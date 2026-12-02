@@ -542,7 +542,7 @@ export function createReadmeDemoData(now = new Date()) {
     localStorage: {
       locale: 'zh-CN',
       'locale-source': 'user',
-      'ai-gist:quick-optimization-defaults-seeded': '1',
+      'xiaoma-guohe:quick-optimization-defaults-seeded': '1',
     },
   };
 }

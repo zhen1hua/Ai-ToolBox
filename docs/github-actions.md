@@ -1,6 +1,6 @@
 # Actions 自动构建与发布指南
 
-本项目使用兼容 Actions 格式的 Runner 自动构建和发布 AI Gist 应用程序。
+本项目使用兼容 Actions 格式的 Runner 自动构建和发布 小马过河Ai-ToolBox 应用程序。
 
 ## 自动发布流程
 
@@ -53,13 +53,13 @@ yarn version major
 
 工作流将生成以下构建产物：
 
-- Windows: `AI-Gist-{version}-Windows-Setup.exe`
-- macOS (Intel): `AI-Gist-{version}-macOS-x64.dmg`
-- macOS (Apple Silicon): `AI-Gist-{version}-macOS-arm64.dmg`
-- Linux: `AI-Gist-{version}-linux.AppImage`
-- Android: `AI-Gist-v{version}-android.apk`
+- Windows: `小马过河Ai-ToolBox-{version}-Windows-Setup.exe`
+- macOS (Intel): `小马过河Ai-ToolBox-{version}-macOS-x64.dmg`
+- macOS (Apple Silicon): `小马过河Ai-ToolBox-{version}-macOS-arm64.dmg`
+- Linux: `小马过河Ai-ToolBox-{version}-linux.AppImage`
+- Android: `小马过河Ai-ToolBox-v{version}-android.apk`
 
-这些文件将自动上传到对应版本的 Draft Release 页面。签名凭据不完整时产出的 Windows / macOS 兼容包会带 `-unsigned` 后缀（例如 `AI-Gist-{version}-Windows-Setup-unsigned.exe`），避免与已签名产物混淆或互相覆盖。
+这些文件将自动上传到对应版本的 Draft Release 页面。签名凭据不完整时产出的 Windows / macOS 兼容包会带 `-unsigned` 后缀（例如 `小马过河Ai-ToolBox-{version}-Windows-Setup-unsigned.exe`），避免与已签名产物混淆或互相覆盖。
 
 ## 桌面代码签名
 
