@@ -32,6 +32,8 @@ const AUTO_BACKUP_STARTUP_DELAY_MS = 30_000;
  * 用户什么也做不了，不该打扰他；一直做不成时才需要让他知道，自己另外留一份备份。
  */
 export const AUTOMATIC_BACKUP_FAILURE_NOTICE_THRESHOLD = 2;
+/** 一次 flush 最多补几轮：防止数据源持续写入时无限刷备份 */
+export const MAX_FLUSH_ROUNDS = 3;
 const BACKUP_STORE_NAMES: DataStoreName[] = [
   'categories',
   'prompts',
@@ -115,6 +117,8 @@ export class AutomaticBackupService {
   private running: Promise<AutomaticBackupRunResult> | null = null;
   private unsubscribeDataChanges: (() => void) | null = null;
   private pendingChangeVersion = 0;
+  /** >0 表示正在执行备份本身，此期间收到的数据变更不算用户改动 */
+  private ignoreSelfChanges = 0;
   private intervalMinutes = DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES;
   private retention = DEFAULT_AUTO_BACKUP_RETENTION;
   private status: AutomaticBackupStatus = {
@@ -154,7 +158,11 @@ export class AutomaticBackupService {
       lastBackupAt: backups.find(backup => backup.backupType === 'automatic')?.createdAt
     });
     if (enabled) {
-      this.unsubscribeDataChanges = this.subscribeToDataChanges(() => {
+      this.unsubscribeDataChanges = this.subscribeToDataChanges(change => {
+        // 备份自己会往 settings 写设备号/同步序号（local-backup.service 的 bookkeeping），
+        // 这些写入也会发变更事件；如果当成“用户改了数据”，flush 的 while 循环永远退不出去，
+        // 会一秒一个地往备份目录里堆文件。别的集合（prompts 等）在备份期间真的变了，仍然要补一轮。
+        if (this.ignoreSelfChanges > 0 && change?.storeName === 'settings') return;
         this.pendingChangeVersion += 1;
       });
       this.schedule('startup', AUTO_BACKUP_STARTUP_DELAY_MS);
@@ -321,7 +329,8 @@ export class AutomaticBackupService {
     reason: Extract<AutomaticBackupTrigger, 'blur' | 'background' | 'shutdown'>
   ): Promise<AutomaticBackupRunResult> {
     if (this.running) await this.running;
-    while (this.hasPendingChanges()) {
+    // 兜底：即使还有其它来源在不停写数据，也不能无限循环刷备份文件。
+    for (let round = 0; round < MAX_FLUSH_ROUNDS && this.hasPendingChanges(); round += 1) {
       const result = await (this.running || this.startBackup(reason));
       if (!result.success) return result;
     }
@@ -331,6 +340,7 @@ export class AutomaticBackupService {
   private async performBackup(trigger: AutomaticBackupTrigger): Promise<AutomaticBackupRunResult> {
     const pendingVersion = this.pendingChangeVersion;
     this.updateStatus({ status: 'backing-up', error: undefined, nextBackupAt: undefined });
+    this.ignoreSelfChanges += 1;
     try {
       const result = await this.backupService.create({
         backupType: 'automatic',
@@ -357,6 +367,8 @@ export class AutomaticBackupService {
         consecutiveFailures: (this.status.consecutiveFailures ?? 0) + 1
       });
       return { success: false, error: message };
+    } finally {
+      this.ignoreSelfChanges -= 1;
     }
   }
 
