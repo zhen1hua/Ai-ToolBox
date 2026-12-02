@@ -24,6 +24,12 @@ import { buildConnectionOptions, type MysqlConnectionSettings } from './mysql-cl
 export const MYSQL_SYNC_PULL_DEFAULT_LIMIT = 500;
 export const MYSQL_SYNC_PULL_MAX_LIMIT = 5000;
 
+/**
+ * 单条 INSERT 语句里最多写多少行。
+ * 逐条插入在公网（约 30ms RTT）下推 600 条要 19 秒，合并成多行语句后能降到 1 秒级。
+ */
+export const MYSQL_SYNC_PUSH_BATCH_SIZE = 100;
+
 interface ResolvedTables {
   meta: string
   devices: string
@@ -86,6 +92,48 @@ function toRecordRow(row: RawRecordRow): MysqlSyncRecordRow | null {
     updatedAt: toIsoString(row.updated_at),
     deleted: row.deleted_at !== null && row.deleted_at !== undefined,
   };
+}
+
+/** 待写入的一行，version 已由调用方按顺序分配好 */
+interface PreparedRecord {
+  collection: string
+  recordKey: string
+  payload: string
+  contentHash: string
+  version: number
+  deleted: boolean
+}
+
+/**
+ * 拼一条多行 INSERT。
+ *
+ * deleted_at 用 SQL 字面量而不是占位符：时间必须由服务端时钟生成，
+ * 两台设备各自的本地时间戳会让「谁更新更晚」的判断失真。
+ */
+function buildPushStatement(table: string, rows: PreparedRecord[]): string {
+  // 删除行的 deleted_at 取服务端当前时间，存活行写 NULL，所以逐行决定这段字面量
+  const placeholders = rows
+    .map(row => `(?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP(3), ${row.deleted ? 'CURRENT_TIMESTAMP(3)' : 'NULL'})`)
+    .join(',\n  ');
+
+  return `INSERT INTO \`${table}\`
+             (workspace_id, collection, record_key, payload, content_hash, version, updated_at, deleted_at)
+           VALUES
+             ${placeholders}
+             ON DUPLICATE KEY UPDATE
+               payload = VALUES(payload),
+               content_hash = VALUES(content_hash),
+               version = VALUES(version),
+               updated_at = CURRENT_TIMESTAMP(3),
+               deleted_at = VALUES(deleted_at)`;
+}
+
+function buildPushParams(workspaceId: string, rows: PreparedRecord[]): unknown[] {
+  const params: unknown[] = [];
+  for (const row of rows) {
+    params.push(workspaceId, row.collection, row.recordKey, row.payload, row.contentHash, row.version);
+  }
+  return params;
 }
 
 export interface MysqlSyncRepositoryOptions {
@@ -193,28 +241,28 @@ export class MysqlSyncRepository {
       const current = Number((cursorRows as { cursor?: unknown }[])[0]?.cursor);
       let cursor = Number.isFinite(current) ? current : 0;
 
+      // 先把这一批整理好并分配好版本号，再按批合并成多行 INSERT
+      const prepared: PreparedRecord[] = [];
       for (const record of all) {
         const collection = typeof record.collection === 'string' ? record.collection : '';
         const recordKey = typeof record.recordKey === 'string' ? record.recordKey : '';
         if (!collection || !recordKey) continue;
 
         cursor += 1;
-        const payload = typeof record.payload === 'string' ? record.payload : JSON.stringify(record.payload ?? null);
-        const contentHash = typeof record.contentHash === 'string' ? record.contentHash : '';
+        prepared.push({
+          collection,
+          recordKey,
+          payload: typeof record.payload === 'string' ? record.payload : JSON.stringify(record.payload ?? null),
+          contentHash: typeof record.contentHash === 'string' ? record.contentHash : '',
+          version: cursor,
+          deleted: record.deleted === true,
+        });
+      }
 
+      for (let start = 0; start < prepared.length; start += MYSQL_SYNC_PUSH_BATCH_SIZE) {
+        const batch = prepared.slice(start, start + MYSQL_SYNC_PUSH_BATCH_SIZE);
         // VALUES() 在 MySQL 8.0.20 起标为弃用但仍可用；换成别名写法会失去 MariaDB 兼容
-        await connection.query(
-          `INSERT INTO \`${tables.records}\`
-             (workspace_id, collection, record_key, payload, content_hash, version, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP(3), ${record.deleted ? 'CURRENT_TIMESTAMP(3)' : 'NULL'})
-             ON DUPLICATE KEY UPDATE
-               payload = VALUES(payload),
-               content_hash = VALUES(content_hash),
-               version = VALUES(version),
-               updated_at = CURRENT_TIMESTAMP(3),
-               deleted_at = VALUES(deleted_at)`,
-          [workspaceId, collection, recordKey, payload, contentHash, cursor]
-        );
+        await connection.query(buildPushStatement(tables.records, batch), buildPushParams(workspaceId, batch));
       }
 
       await connection.query(
@@ -236,7 +284,7 @@ export class MysqlSyncRepository {
       await connection.commit();
       inTransaction = false;
 
-      return { success: true, pushed: all.length, cursor };
+      return { success: true, pushed: prepared.length, cursor };
     } catch (error) {
       if (connection && inTransaction) {
         await connection.rollback().catch(() => undefined);

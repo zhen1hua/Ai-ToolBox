@@ -175,16 +175,52 @@ describe('MysqlSyncRepository.pushRecords', () => {
     expect(connection.commit).toHaveBeenCalled()
 
     const inserts = calls.filter(call => call.sql.includes('INSERT INTO `aigist_sync_records`'))
-    expect(inserts.map(call => call.params[5])).toEqual([8, 9, 10])
+    // 一批写进同一条多行 INSERT，version 是每个行的第 6 个参数
+    expect(inserts).toHaveLength(1)
+    const inserted = inserts[0]
+    const versions = (inserted.params as unknown[]).filter((_, index) => index % 6 === 5)
+    expect(versions).toEqual([8, 9, 10])
     // 删除行的 deleted_at 用 CURRENT_TIMESTAMP，存活记录传 NULL
-    expect(inserts[0].sql).toContain('NULL)')
-    expect(inserts[2].sql).toContain('CURRENT_TIMESTAMP(3))')
+    expect(inserted.sql).toContain('CURRENT_TIMESTAMP(3), NULL)')
+    expect(inserted.sql).toContain('CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))')
 
     const cursorUpdate = calls.find(call => call.sql.includes('UPDATE `aigist_sync_meta`'))
     expect(cursorUpdate?.params).toEqual([10, 'team-a'])
 
     const deviceUpsert = calls.find(call => call.sql.includes('INSERT INTO `aigist_sync_devices`'))
     expect(deviceUpsert?.params).toEqual(['team-a', 'device-1', '家里的电脑', 10])
+  })
+
+  it('超过批次上限时拆成多条多行 INSERT，版本号仍然连续', async () => {
+    const { repository, created } = createRepository(transactionHandler())
+
+    const upserts = Array.from({ length: 250 }, (_, index) => ({
+      collection: 'prompts',
+      recordKey: `uuid:p-${index}`,
+      payload: `{"i":${index}}`,
+      contentHash: `h${index}`,
+      deleted: false
+    }))
+
+    const result = await repository.pushRecords(settings, 'aigist_', 'w', {
+      deviceId: 'd',
+      upserts,
+      deletes: []
+    })
+
+    expect(result).toMatchObject({ success: true, pushed: 250, cursor: 257 })
+
+    const inserts = created[0].calls.filter(call => call.sql.includes('INSERT INTO `aigist_sync_records`'))
+    expect(inserts).toHaveLength(3)
+    // 每行 6 个占位符
+    expect(inserts.map(call => (call.params as unknown[]).length / 6)).toEqual([100, 100, 50])
+
+    const versions = inserts.flatMap(call =>
+      (call.params as unknown[]).filter((_, index) => index % 6 === 5)
+    )
+    expect(versions[0]).toBe(8)
+    expect(versions[249]).toBe(257)
+    expect(new Set(versions).size).toBe(250)
   })
 
   it('sync_meta 还没有行时先插入再取游标', async () => {
