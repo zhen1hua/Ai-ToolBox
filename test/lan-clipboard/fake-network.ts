@@ -20,6 +20,8 @@ export class FakeLink implements LanClipboardLink {
   readonly id = nextLinkId++;
   readonly initiatedByUs: boolean;
   readonly remoteAddress: string;
+  /** 持有这条链路一端的设备地址（= deviceId），供测试按设备找链路。 */
+  ownerAddress = '';
 
   closed = false;
   peer: FakeLink | null = null;
@@ -75,6 +77,17 @@ export class FakeHub {
     return this.connections.filter(pair => pair.some(link => link.isOpen())).length;
   }
 
+  /** 测试注入用：找到 from→to 方向上的链路（from 侧），可以往里塞构造好的消息。 */
+  linkBetween(fromDeviceId: string, toDeviceId: string): FakeLink | undefined {
+    return this.connections
+      .flat()
+      .find(link =>
+        link.isOpen()
+        && link.ownerAddress === fromDeviceId
+        && link.peer?.ownerAddress === toDeviceId
+      );
+  }
+
   connect(from: FakeNetwork, address: string): Promise<FakeLink> {
     const to = this.endpoints.get(address);
     if (!to || !to.started) {
@@ -82,6 +95,8 @@ export class FakeHub {
     }
     const outbound = new FakeLink(true, address);
     const inbound = new FakeLink(false, from.address);
+    outbound.ownerAddress = from.address;
+    inbound.ownerAddress = to.address;
     outbound.peer = inbound;
     inbound.peer = outbound;
     outbound.deliver = value => from.handlers.onFrame(outbound, value);

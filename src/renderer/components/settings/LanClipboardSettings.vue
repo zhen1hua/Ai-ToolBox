@@ -138,6 +138,31 @@
                 </template>
             </UiPanel>
 
+            <!-- 名录：别的已配对电脑推荐的设备，点一次确认即可，不用核 6 位码 -->
+            <UiPanel v-if="directory.length" title="朋友介绍的电脑"
+                description="这些设备由你已配对的电脑担保。点「确认绑定」即可，无需再核对配对码；绑定是各自独立的，哪台电脑都能单独解除。">
+                <ul class="lan-clipboard__peers">
+                    <li v-for="entry in directory" :key="entry.deviceId" class="lan-clipboard__peer">
+                        <div class="lan-clipboard__peer-main">
+                            <span class="lan-clipboard__peer-name">{{ entry.deviceName }}</span>
+                            <span class="lan-clipboard__peer-meta ui-help">
+                                来自 {{ entry.viaName }}
+                                <template v-if="entry.paired"> · 已绑定</template>
+                                <template v-else-if="entry.online"> · 在线</template>
+                                <template v-else> · 离线</template>
+                            </span>
+                        </div>
+                        <div class="lan-clipboard__peer-actions">
+                            <span v-if="entry.paired" class="ui-help">已绑定</span>
+                            <NButton v-else size="small" type="primary" :disabled="isBusy || !entry.online"
+                                :loading="busy === `dir:${entry.deviceId}`" @click="bindFromDirectory(entry.deviceId)">
+                                确认绑定
+                            </NButton>
+                        </div>
+                    </li>
+                </ul>
+            </UiPanel>
+
             <!-- 配对码：两台电脑显示同一串数字，各自确认 -->
             <UiPanel v-if="pendingPairings.length" title="配对码" description="确认两台电脑上显示的是同一组数字，再点确认。">
                 <div v-for="session in pendingPairings" :key="session.deviceId" class="lan-clipboard__pair">
@@ -240,6 +265,7 @@ const manualPort = ref<number | null>(null);
 
 const notice = computed(() => status.value?.notice ?? null);
 const peers = computed(() => status.value?.peers ?? []);
+const directory = computed(() => status.value?.directory ?? []);
 const pendingPairings = computed(() => status.value?.pendingPairings ?? []);
 const history = computed(() => status.value?.history ?? []);
 const configPort = computed(() => config.value?.port ?? 43118);
@@ -367,6 +393,20 @@ async function startPair(deviceId: string): Promise<void> {
     await withBusy(`pair:${deviceId}`, async () => {
         const result = await api.pair(deviceId);
         if (ensureOk(result)) await refresh();
+    });
+}
+
+/**
+ * 名录一键绑定：向推荐方要担保票据再连目标设备，链路有几次往返，
+ * 所以点击后先提示，最终结果靠状态推送回来。
+ */
+async function bindFromDirectory(deviceId: string): Promise<void> {
+    if (!api?.pairDirectory) return;
+    await withBusy(`dir:${deviceId}`, async () => {
+        const result = await api.pairDirectory(deviceId);
+        ensureOk(result);
+        await refresh();
+        setTimeout(() => { void refresh(); }, 3000);
     });
 }
 

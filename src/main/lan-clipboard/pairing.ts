@@ -12,7 +12,7 @@
  * 没有口令的人无法冒充已配对设备。
  */
 
-import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 
 import {
   LAN_CLIPBOARD_PAIRING_CODE_LENGTH,
@@ -62,6 +62,41 @@ export function verifyAuthProof(
   if (!proof) return false;
   const expected = computeAuthProof(secret, myDeviceId, peerDeviceId);
   const left = Buffer.from(proof, 'utf8');
+  const right = Buffer.from(expected, 'utf8');
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
+/**
+ * 担保票据的签名。
+ *
+ * 签名者是「目标设备本来就信任的那台电脑」（issuer），它用 issuer↔target 的共享口令
+ * 为「applicant 想绑定 target」这件事背书。applicant 只是转发票据，拿不到口令，
+ * 所以伪造不了；target 用自己的口令复算即可验证。
+ * expiresAt 卡住票据的复用窗口，避免一张票据被存下来反复用。
+ */
+export function computeAttestationMac(
+  secret: string,
+  issuerDeviceId: string,
+  applicantDeviceId: string,
+  targetDeviceId: string,
+  expiresAt: number
+): string {
+  return createHmac('sha256', secret)
+    .update(`attest|${issuerDeviceId}|${applicantDeviceId}|${targetDeviceId}|${expiresAt}`)
+    .digest('hex');
+}
+
+export function verifyAttestationMac(
+  secret: string,
+  issuerDeviceId: string,
+  applicantDeviceId: string,
+  targetDeviceId: string,
+  expiresAt: number,
+  mac: string
+): boolean {
+  const expected = computeAttestationMac(secret, issuerDeviceId, applicantDeviceId, targetDeviceId, expiresAt);
+  const left = Buffer.from(mac, 'utf8');
   const right = Buffer.from(expected, 'utf8');
   if (left.length !== right.length) return false;
   return timingSafeEqual(left, right);

@@ -45,6 +45,9 @@ export const LAN_CLIPBOARD_PAIRING_CODE_LENGTH = 6
 /** 配对码有效期：够用户在两台机器之间看一眼，又不会长期有效。 */
 export const LAN_CLIPBOARD_PAIRING_TTL_MS = 2 * 60 * 1000
 
+/** 担保票据的有效期：短一点，避免一张票据被存下来反复用。 */
+export const LAN_CLIPBOARD_ATTESTATION_TTL_MS = 10 * 60 * 1000
+
 /**
  * 单帧上限。
  * 10MB 的图片转成 base64 是 13.3MB，再加 JSON 外壳与转义，留到 24MB。
@@ -95,16 +98,40 @@ export interface LanClipboardDevice {
   port: number
 }
 
+/** 名录条目：谁告诉我「局域网里还有这台设备」。不含任何密钥。 */
+export interface LanClipboardDirectoryEntry {
+  deviceId: string
+  deviceName: string
+  /** 这份信息由谁提供（推荐方）。 */
+  via: string
+  updatedAt: number
+}
+
+/**
+ * 担保：一台已配对设备替另一台设备说话。
+ *
+ * mac = HMAC-SHA256(secret[issuer↔target], "attest|issuer|applicant|target|expiresAt")
+ * 申请人转发这张票据给目标设备，目标设备用自己的 secret 复算，验得过就免掉 6 位码。
+ */
+export interface LanClipboardAttestation {
+  issuerDeviceId: string
+  expiresAt: number
+  mac: string
+}
+
 export type LanClipboardMessage =
   | { type: 'hello'; protocolVersion: number; device: LanClipboardDevice; paired: boolean; token?: string }
   | { type: 'hello-ack'; protocolVersion: number; device: LanClipboardDevice; paired: boolean; token?: string }
-  | { type: 'pair-request'; device: LanClipboardDevice }
+  | { type: 'pair-request'; device: LanClipboardDevice; attestation?: LanClipboardAttestation }
   | { type: 'pair-challenge'; code: string; expiresAt: number }
   | { type: 'pair-result'; ok: boolean; secret?: string; reason?: string }
   | { type: 'clipboard-update'; payload: LanClipboardPayload; sourceDeviceId: string; sentAt: number }
   | { type: 'clipboard-ack'; hash: string }
   | { type: 'ping'; sentAt: number }
   | { type: 'pong'; sentAt: number }
+  | { type: 'directory-sync'; entries: LanClipboardDirectoryEntry[] }
+  | { type: 'attest-request'; targetDeviceId: string }
+  | { type: 'attest-grant'; targetDeviceId: string; expiresAt: number; mac: string }
   | { type: 'error'; code: LanClipboardErrorCode; message: string }
 
 export type LanClipboardErrorCode =
@@ -249,6 +276,38 @@ export function normalizeClipboardPayload(input: unknown): LanClipboardPayload {
  * 解析一条网络消息。只做「外壳」校验，内容校验交给 normalizeClipboardPayload。
  * 未知 type 直接抛错：宁可断开，也不要静默忽略将来协议不一致造成的错位。
  */
+function normalizeAttestation(input: unknown): LanClipboardAttestation | undefined {
+  if (input === undefined || input === null) return undefined
+  if (typeof input !== 'object' || Array.isArray(input)) return undefined
+  const record = input as Record<string, unknown>
+  const issuerDeviceId = record.issuerDeviceId
+  const mac = record.mac
+  const expiresAt = Number(record.expiresAt)
+  if (typeof issuerDeviceId !== 'string' || !DEVICE_ID.test(issuerDeviceId)) return undefined
+  if (typeof mac !== 'string' || !isSha256Hex(mac)) return undefined
+  if (!Number.isFinite(expiresAt) || expiresAt <= 0) return undefined
+  return { issuerDeviceId, expiresAt, mac }
+}
+
+const DIRECTORY_LIMIT = 64
+
+function normalizeDirectoryEntries(input: unknown): LanClipboardDirectoryEntry[] {
+  if (!Array.isArray(input)) fail('名录必须是数组')
+  if (input.length > DIRECTORY_LIMIT) fail(`名录最多 ${DIRECTORY_LIMIT} 条`)
+  const entries: LanClipboardDirectoryEntry[] = []
+  for (const item of input) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    if (typeof record.deviceId !== 'string' || !DEVICE_ID.test(record.deviceId)) continue
+    if (typeof record.via !== 'string' || !DEVICE_ID.test(record.via)) continue
+    const deviceName = typeof record.deviceName === 'string' ? record.deviceName.trim().slice(0, 64) : ''
+    if (deviceName.length === 0) continue
+    const updatedAt = Number(record.updatedAt)
+    entries.push({ deviceId: record.deviceId, deviceName, via: record.via, updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0 })
+  }
+  return entries
+}
+
 export function parseLanClipboardMessage(raw: unknown): LanClipboardMessage {
   let value = raw
   if (typeof raw === 'string') {
@@ -272,8 +331,22 @@ export function parseLanClipboardMessage(raw: unknown): LanClipboardMessage {
         paired: message.paired === true,
         token: typeof message.token === 'string' && isSha256Hex(message.token) ? message.token : undefined
       }
-    case 'pair-request':
-      return { type: 'pair-request', device: normalizeDeviceInfo(message.device) }
+    case 'pair-request': {
+      const attestation = normalizeAttestation(message.attestation)
+      return { type: 'pair-request', device: normalizeDeviceInfo(message.device), attestation }
+    }
+    case 'directory-sync':
+      return { type: 'directory-sync', entries: normalizeDirectoryEntries(message.entries) }
+    case 'attest-request':
+      return { type: 'attest-request', targetDeviceId: normalizeDeviceId(message.targetDeviceId) }
+    case 'attest-grant': {
+      const targetDeviceId = normalizeDeviceId(message.targetDeviceId)
+      const mac = message.mac
+      if (typeof mac !== 'string' || !isSha256Hex(mac)) fail('担保签名不合法')
+      const expiresAt = Number(message.expiresAt)
+      if (!Number.isFinite(expiresAt) || expiresAt <= 0) fail('担保有效期不合法')
+      return { type: 'attest-grant', targetDeviceId, expiresAt, mac }
+    }
     case 'pair-challenge': {
       const code = message.code
       if (typeof code !== 'string' || !new RegExp(`^[0-9]{${LAN_CLIPBOARD_PAIRING_CODE_LENGTH}}$`).test(code)) {

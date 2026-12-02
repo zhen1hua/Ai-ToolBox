@@ -259,6 +259,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateConfig: (patch: any) => ipcRenderer.invoke('lan-clipboard:update-config', patch),
     pair: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:pair', deviceId),
     confirmPair: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:confirm-pair', deviceId),
+    /** 名录里推荐的设备：一键免码绑定（走担保票据，不输 6 位码）。 */
+    pairDirectory: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:pair-directory', deviceId),
     cancelPair: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:cancel-pair', deviceId),
     unpair: (deviceId: string) => ipcRenderer.invoke('lan-clipboard:unpair', deviceId),
     sendCurrent: () => ipcRenderer.invoke('lan-clipboard:send-current'),

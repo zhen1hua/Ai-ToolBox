@@ -83,6 +83,13 @@ export function registerLanClipboardIpcHandlers(service: LanClipboardService = l
       : { success: false, error: '没有待确认的配对' };
   });
 
+  ipcMain.handle('lan-clipboard:pair-directory', (_event, deviceId: unknown): LanClipboardActionResult => {
+    if (typeof deviceId !== 'string' || !deviceId) return { success: false, error: '设备标识无效' };
+    return service.requestDirectoryBinding(deviceId)
+      ? { success: true }
+      : { success: false, error: '无法发起免码绑定' };
+  });
+
   ipcMain.handle('lan-clipboard:cancel-pair', (_event, deviceId: unknown): LanClipboardActionResult => {
     if (typeof deviceId !== 'string' || !deviceId) return { success: false, error: '设备标识无效' };
     service.cancelPairing(deviceId);

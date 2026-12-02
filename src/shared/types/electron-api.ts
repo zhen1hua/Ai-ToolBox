@@ -295,6 +295,8 @@ export default interface ElectronApi {
     updateConfig: (patch: LanClipboardConfigPatch) => Promise<LanClipboardActionResult>
     pair: (deviceId: string) => Promise<LanClipboardActionResult>
     confirmPair: (deviceId: string) => Promise<LanClipboardActionResult>
+    /** 名录里推荐的设备：一键免码绑定（走担保票据，不输 6 位码）。 */
+    pairDirectory: (deviceId: string) => Promise<LanClipboardActionResult>
     cancelPair: (deviceId: string) => Promise<LanClipboardActionResult>
     unpair: (deviceId: string) => Promise<LanClipboardActionResult>
     sendCurrent: () => Promise<LanClipboardActionResult>

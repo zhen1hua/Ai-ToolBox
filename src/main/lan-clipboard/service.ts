@@ -18,12 +18,15 @@
  */
 
 import {
+  computeAttestationMac,
   computeAuthProof,
+  verifyAttestationMac,
   verifyAuthProof,
   createPairingSecret,
   PairingManager
 } from './pairing';
 import {
+  LAN_CLIPBOARD_ATTESTATION_TTL_MS,
   LAN_CLIPBOARD_HEARTBEAT_INTERVAL_MS,
   LAN_CLIPBOARD_HEARTBEAT_TIMEOUT_MS,
   LAN_CLIPBOARD_HISTORY_LIMIT,
@@ -34,7 +37,9 @@ import {
   LanClipboardPayloadError,
   parseLanClipboardMessage,
   utf8ByteLength,
+  type LanClipboardAttestation,
   type LanClipboardDevice,
+  type LanClipboardDirectoryEntry,
   type LanClipboardErrorCode,
   type LanClipboardKind,
   type LanClipboardMessage,
@@ -51,6 +56,7 @@ import {
 } from './clipboard-bridge';
 import type { LanClipboardConfig, LanClipboardPeerRecord } from './config';
 import type {
+  LanClipboardDirectoryView,
   LanClipboardHistoryEntry,
   LanClipboardNotice,
   LanClipboardPeerView,
@@ -168,6 +174,8 @@ export class LanClipboardService {
   private history: LanClipboardHistoryEntry[] = [];
   private historySeq = 1;
   private notice: LanClipboardNotice | null = null;
+  /** 等待推荐方回票据的绑定请求：targetDeviceId → 推荐方 deviceId。 */
+  private readonly pendingAttestations = new Map<string, string>();
   /** 最近一次成功写进剪贴板的内容 hash，用来说明「这一条刚刚写过，不必再写」。 */
   private lastAppliedHash = '';
   private lastAppliedAt = 0;
@@ -379,6 +387,28 @@ export class LanClipboardService {
         return left.deviceName.localeCompare(right.deviceName);
       });
 
+    const directory: LanClipboardDirectoryView[] = (this.config?.directory ?? [])
+      .filter(entry => entry.deviceId !== this.device.deviceId)
+      .map(entry => {
+        const peer = this.peers.get(entry.deviceId);
+        const record = this.findPeerRecord(entry.deviceId);
+        const viaPeer = this.peers.get(entry.via);
+        const viaRecord = this.findPeerRecord(entry.via);
+        return {
+          deviceId: entry.deviceId,
+          deviceName: peer?.device.deviceName || entry.deviceName,
+          via: entry.via,
+          viaName: viaPeer?.device.deviceName || viaRecord?.deviceName || '另一台设备',
+          online: !!peer?.link?.isOpen(),
+          paired: !!record,
+          updatedAt: entry.updatedAt
+        };
+      })
+      .sort((left, right) => {
+        if (left.paired !== right.paired) return left.paired ? 1 : -1;
+        return left.deviceName.localeCompare(right.deviceName);
+      });
+
     return {
       running: this.running,
       enabled: this.config?.enabled === true,
@@ -386,6 +416,7 @@ export class LanClipboardService {
       port: this.network?.port ?? this.device.port,
       discoveryEnabled: this.config?.discoveryEnabled !== false,
       peers,
+      directory,
       pendingPairings: this.pairing.list().map(session => ({
         deviceId: session.peerDeviceId,
         deviceName: session.peerDeviceName,
@@ -475,7 +506,9 @@ export class LanClipboardService {
     if (!config) return;
     const next: LanClipboardConfig = {
       ...config,
-      peers: config.peers.filter(peer => peer.deviceId !== deviceId)
+      peers: config.peers.filter(peer => peer.deviceId !== deviceId),
+      // 推荐来源被解除配对后，靠它背书的名录条目不再可信
+      directory: (config.directory ?? []).filter(item => item.via !== deviceId)
     };
     this.config = await this.configStore.save(next);
     const peer = this.peers.get(deviceId);
@@ -664,7 +697,16 @@ export class LanClipboardService {
       case 'clipboard-ack':
         break;
       case 'pair-request':
-        this.handlePairRequest(peer, link);
+        this.handlePairRequest(peer, link, message.attestation);
+        break;
+      case 'directory-sync':
+        void this.mergeDirectory(message.entries);
+        break;
+      case 'attest-request':
+        this.handleAttestRequest(peer, message.targetDeviceId);
+        break;
+      case 'attest-grant':
+        this.handleAttestGrant(peer, message);
         break;
       case 'pair-challenge':
         this.handlePairChallenge(peer, message.code, message.expiresAt);
@@ -695,6 +737,7 @@ export class LanClipboardService {
     const peer = this.registerLink(link, message.device, message.paired, message.token);
     if (!peer) return;
     this.sendHelloAck(link, peer.device.deviceId);
+    if (peer.paired) this.sendDirectory(link, peer.device.deviceId);
     this.notify();
   }
 
@@ -705,6 +748,7 @@ export class LanClipboardService {
     }
     const peer = this.registerLink(link, message.device, message.paired, message.token);
     if (!peer) return;
+    if (peer.paired) this.sendDirectory(link, peer.device.deviceId);
     this.notify();
   }
 
@@ -979,11 +1023,191 @@ export class LanClipboardService {
 
   // ── 配对 ─────────────────────────────────────────────────────
 
-  private handlePairRequest(peer: PeerRuntime, link: LanClipboardLink): void {
+  /**
+   * 把我认识、而对方还不认识的设备列出来发过去。
+   *
+   * 包括两部分：已经由别人推荐给我的（directory），以及我自己已经配对的（peers）——
+   * 后者意味着「我担保它」，对方拿到后可以直接一键绑定，不用再核 6 位码。
+   */
+  private sendDirectory(link: LanClipboardLink, peerDeviceId: string): void {
+    const entries: LanClipboardDirectoryEntry[] = [];
+    const push = (entry: LanClipboardDirectoryEntry): void => {
+      if (entry.deviceId === peerDeviceId || entry.deviceId === this.device.deviceId) return;
+      if (entries.some(item => item.deviceId === entry.deviceId)) return;
+      entries.push(entry);
+    };
+
+    for (const record of this.config?.peers ?? []) {
+      push({
+        deviceId: record.deviceId,
+        deviceName: record.deviceName,
+        via: this.device.deviceId,
+        updatedAt: record.pairedAt
+      });
+    }
+    for (const entry of this.config?.directory ?? []) {
+      push({ ...entry });
+    }
+
+    if (entries.length === 0) return;
+    link.send({ type: 'directory-sync', entries: entries.slice(0, 64) });
+  }
+
+  /** 配对关系或名录变了：告诉所有在线且已配对的设备。 */
+  private broadcastDirectory(): void {
+    for (const peer of this.peers.values()) {
+      if (!peer.paired) continue;
+      if (!peer.link?.isOpen()) continue;
+      this.sendDirectory(peer.link, peer.device.deviceId);
+    }
+  }
+
+  /** 收到别人推来的名录：只记下我没配对过的，按 deviceId 去重。 */
+  private async mergeDirectory(entries: LanClipboardDirectoryEntry[]): Promise<void> {
+    const config = this.config ?? (await this.configStore.load());
+    const known = new Set<string>([this.device.deviceId, ...config.peers.map(item => item.deviceId)]);
+    const directory = [...(config.directory ?? [])];
+    let changed = false;
+
+    for (const entry of entries) {
+      if (known.has(entry.deviceId)) continue;
+      const index = directory.findIndex(item => item.deviceId === entry.deviceId);
+      if (index >= 0) {
+        if (directory[index].updatedAt >= entry.updatedAt) continue;
+        directory[index] = entry;
+      } else {
+        directory.push(entry);
+      }
+      changed = true;
+    }
+
+    if (!changed) return;
+    config.directory = directory.slice(-64);
+    this.config = await this.configStore.save(config);
+    this.notify();
+  }
+
+  /**
+   * 用户点了「确认绑定」：先向推荐方要一张担保票据，再拿票据去目标设备。
+   * 票据由推荐方用「推荐方↔目标」口令签名，我方只是转发，伪造不了。
+   */
+  requestDirectoryBinding(deviceId: string): boolean {
+    const entry = this.config?.directory?.find(item => item.deviceId === deviceId);
+    if (!entry) {
+      this.setNotice('error', '没有这台设备的推荐记录');
+      this.notify();
+      return false;
+    }
+    const target = this.peers.get(deviceId);
+    if (!target?.link?.isOpen()) {
+      this.setNotice('error', '目标设备不在线，等它上线再试');
+      this.notify();
+      return false;
+    }
+    const via = this.peers.get(entry.via);
+    if (!via) {
+      this.setNotice('error', '推荐设备不在线，暂时无法免码绑定');
+      this.notify();
+      return false;
+    }
+    if (!via.link?.isOpen() || !via.paired) {
+      this.setNotice('error', '推荐设备未连接，暂时无法免码绑定');
+      this.notify();
+      return false;
+    }
+
+    this.pendingAttestations.set(deviceId, via.device.deviceId);
+    via.link.send({ type: 'attest-request', targetDeviceId: deviceId });
+    this.setNotice('info', `正在通过 ${via.device.deviceName} 确认 ${target.device.deviceName}`);
+    this.notify();
+    return true;
+  }
+
+  /** 有人求担保：只给「确实配过对」的两台设备撮合，票据里绑死三方身份。 */
+  private handleAttestRequest(peer: PeerRuntime, targetDeviceId: string): void {
+    const link = peer.link;
+    if (!link?.isOpen()) return;
+    const applicant = this.findPeerRecord(peer.device.deviceId);
+    const target = this.findPeerRecord(targetDeviceId);
+    if (!applicant || !target) {
+      this.sendError(link, 'not-paired', '无法为此设备担保');
+      return;
+    }
+    const expiresAt = this.now() + LAN_CLIPBOARD_ATTESTATION_TTL_MS;
+    const mac = computeAttestationMac(
+      target.secret,
+      this.device.deviceId,
+      peer.device.deviceId,
+      targetDeviceId,
+      expiresAt
+    );
+    link.send({ type: 'attest-grant', targetDeviceId, expiresAt, mac });
+  }
+
+  /** 拿到票据：带着它向目标设备发起配对，对方验得过就直接给口令。 */
+  private handleAttestGrant(
+    peer: PeerRuntime,
+    message: Extract<LanClipboardMessage, { type: 'attest-grant' }>
+  ): void {
+    const expectedVia = this.pendingAttestations.get(message.targetDeviceId);
+    if (!expectedVia || expectedVia !== peer.device.deviceId) return;
+    this.pendingAttestations.delete(message.targetDeviceId);
+
+    const target = this.peers.get(message.targetDeviceId);
+    if (!target?.link?.isOpen()) {
+      this.setNotice('error', '目标设备已离线');
+      this.notify();
+      return;
+    }
+    target.link.send({
+      type: 'pair-request',
+      device: { ...this.device },
+      attestation: {
+        issuerDeviceId: peer.device.deviceId,
+        expiresAt: message.expiresAt,
+        mac: message.mac
+      }
+    });
+  }
+
+  /** 我是不是该接受这张担保票据。 */
+  private verifyAttestation(applicantDeviceId: string, attestation: LanClipboardAttestation): boolean {
+    if (attestation.expiresAt <= this.now()) return false;
+    const issuer = this.findPeerRecord(attestation.issuerDeviceId);
+    if (!issuer) return false;
+    return verifyAttestationMac(
+      issuer.secret,
+      attestation.issuerDeviceId,
+      applicantDeviceId,
+      this.device.deviceId,
+      attestation.expiresAt,
+      attestation.mac
+    );
+  }
+
+  /** 担保通过：直接建口令，不再走 6 位码。 */
+  private async acceptAttestedPairing(peer: PeerRuntime, attestation: LanClipboardAttestation): Promise<void> {
+    const secret = createPairingSecret();
+    await this.storePeerSecret(peer, secret);
+    peer.link?.send({ type: 'pair-result', ok: true, secret });
+    const issuerName = this.findPeerRecord(attestation.issuerDeviceId)?.deviceName ?? '已配对设备';
+    this.setNotice('info', `${peer.device.deviceName} 经 ${issuerName} 推荐，已直接绑定`);
+    this.notify();
+  }
+
+  private handlePairRequest(
+    peer: PeerRuntime,
+    link: LanClipboardLink,
+    attestation?: LanClipboardAttestation
+  ): void {
     const existing = this.findPeerRecord(peer.device.deviceId);
     if (existing) {
       // 已经配对过：把口令再给对方一次，省掉一轮确认
       link.send({ type: 'pair-result', ok: true, secret: existing.secret });
+      return;
+    }
+    if (attestation && this.verifyAttestation(peer.device.deviceId, attestation)) {
+      void this.acceptAttestedPairing(peer, attestation);
       return;
     }
     const session = this.pairing.beginAsIssuer(peer.device.deviceId, peer.device.deviceName);
@@ -1049,10 +1273,15 @@ export class LanClipboardService {
     };
     const peers = config.peers.filter(item => item.deviceId !== record.deviceId);
     peers.push(record);
-    this.config = await this.configStore.save({ ...config, peers });
+    // 已经绑定成正式设备，名录里的推荐记录就没用了
+    const directory = (config.directory ?? []).filter(item => item.deviceId !== record.deviceId);
+    this.config = await this.configStore.save({ ...config, peers, directory });
     peer.paired = true;
     this.pairing.remove(record.deviceId);
+    this.pendingAttestations.delete(record.deviceId);
     this.notify();
+    // 把「我担保这台设备」告诉其它已配对设备，它们就能免码绑它
+    this.broadcastDirectory();
   }
 
   private handleRemoteError(peer: PeerRuntime, code: LanClipboardErrorCode, message: string): void {

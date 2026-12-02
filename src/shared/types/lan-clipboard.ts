@@ -78,9 +78,23 @@ export interface LanClipboardStatus {
   port: number
   discoveryEnabled: boolean
   peers: LanClipboardPeerView[]
+  /** 别人推荐、还没绑定过的设备：点一次确认即可，不用核 6 位码。 */
+  directory: LanClipboardDirectoryView[]
   pendingPairings: LanClipboardPendingPairing[]
   history: LanClipboardHistoryEntry[]
   notice: LanClipboardNotice | null
+}
+
+export interface LanClipboardDirectoryView {
+  deviceId: string
+  deviceName: string
+  /** 推荐方 deviceId 与名字，界面上显示「来自 XXX」。 */
+  via: string
+  viaName: string
+  online: boolean
+  /** true 表示已经绑定过，不需要再确认。 */
+  paired: boolean
+  updatedAt: number
 }
 
 export interface LanClipboardConfigView {
@@ -90,6 +104,7 @@ export interface LanClipboardConfigView {
   port: number
   discoveryEnabled: boolean
   peers: { deviceId: string; deviceName: string; pairedAt: number }[]
+  directory: { deviceId: string; deviceName: string; via: string; updatedAt: number }[]
 }
 
 export interface LanClipboardConfigPatch {

@@ -14,7 +14,10 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { LAN_CLIPBOARD_DEFAULT_PORT } from '../../shared/lan-clipboard/protocol';
+import {
+  LAN_CLIPBOARD_DEFAULT_PORT,
+  type LanClipboardDirectoryEntry
+} from '../../shared/lan-clipboard/protocol';
 
 const CONFIG_DIR = '.ai-gist';
 const CONFIG_FILE = 'lan-clipboard-config.json';
@@ -38,6 +41,8 @@ export interface LanClipboardConfig {
   port: number
   discoveryEnabled: boolean
   peers: LanClipboardPeerRecord[]
+  /** 别的已配对设备告诉我的「局域网里还有谁」，不含密钥。 */
+  directory: LanClipboardDirectoryEntry[]
 }
 
 /** 给渲染进程看的配置：不含任何密钥。 */
@@ -48,6 +53,7 @@ export interface LanClipboardConfigSnapshot {
   port: number
   discoveryEnabled: boolean
   peers: { deviceId: string; deviceName: string; pairedAt: number }[]
+  directory: LanClipboardDirectoryEntry[]
 }
 
 export interface LanClipboardConfigStoreOptions {
@@ -100,6 +106,30 @@ function parsePeers(value: unknown): LanClipboardPeerRecord[] {
   return peers;
 }
 
+function parseDirectory(value: unknown): LanClipboardDirectoryEntry[] {
+  if (!Array.isArray(value)) return [];
+  const entries: LanClipboardDirectoryEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const deviceId = typeof item.deviceId === 'string' ? item.deviceId : '';
+    const via = typeof item.via === 'string' ? item.via : '';
+    if (!DEVICE_ID_PATTERN.test(deviceId) || !DEVICE_ID_PATTERN.test(via)) continue;
+    if (seen.has(deviceId)) continue;
+    seen.add(deviceId);
+    entries.push({
+      deviceId,
+      deviceName: sanitizeDeviceName(
+        typeof item.deviceName === 'string' ? item.deviceName : '',
+        '另一台设备'
+      ),
+      via,
+      updatedAt: Number.isFinite(Number(item.updatedAt)) ? Number(item.updatedAt) : 0
+    });
+  }
+  return entries;
+}
+
 function toSnapshot(config: LanClipboardConfig): LanClipboardConfigSnapshot {
   return {
     enabled: config.enabled,
@@ -111,7 +141,8 @@ function toSnapshot(config: LanClipboardConfig): LanClipboardConfigSnapshot {
       deviceId: peer.deviceId,
       deviceName: peer.deviceName,
       pairedAt: peer.pairedAt
-    }))
+    })),
+    directory: config.directory.map(entry => ({ ...entry }))
   };
 }
 
@@ -173,7 +204,8 @@ export class LanClipboardConfigStore {
       ),
       port: readPort(raw.port),
       discoveryEnabled: raw.discoveryEnabled !== false,
-      peers: parsePeers(raw.peers)
+      peers: parsePeers(raw.peers),
+      directory: parseDirectory(raw.directory)
     };
 
     if (!deviceId) {
@@ -195,7 +227,8 @@ export class LanClipboardConfigStore {
       discoveryEnabled: config.discoveryEnabled !== false,
       peers: config.peers.filter(
         peer => DEVICE_ID_PATTERN.test(peer.deviceId) && SECRET_PATTERN.test(peer.secret)
-      )
+      ),
+      directory: Array.isArray(config.directory) ? config.directory.slice(0, 64) : []
     };
     await this.write(normalized);
     return normalized;
@@ -212,7 +245,8 @@ export class LanClipboardConfigStore {
       deviceName: sanitizeDeviceName(this.hostname),
       port: LAN_CLIPBOARD_DEFAULT_PORT,
       discoveryEnabled: true,
-      peers: []
+      peers: [],
+      directory: []
     };
   }
 
