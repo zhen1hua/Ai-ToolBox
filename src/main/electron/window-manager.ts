@@ -29,7 +29,15 @@ const CONSTANTS = {
     START_MINIMIZED: '应用启动时最小化到托盘',
     CLOSE_BEHAVIOR_EXECUTED: '执行用户保存的关闭行为:',
     USER_PREFERENCE_SAVED: '用户选择记住关闭行为:'
-  }
+  },
+  /**
+   * 隐藏到托盘后多久真正释放窗口。
+   *
+   * 隐藏 ≠ 释放：只要窗口还在，渲染进程就一直躺着占 100MB 左右。这里延迟释放是
+   * 为了兼顾两头 —— 一分钟内来回切换（关掉又打开、托盘点一下）体验不受影响，
+   * 长时间挂后台才把渲染进程还给系统。释放后再次打开需要重新加载界面（约 0.3~0.8 秒）。
+   */
+  BACKGROUND_RELEASE_DELAY_MS: 60_000
 } as const;
 
 /**
@@ -40,29 +48,47 @@ class WindowManager {
   // ==================== 私有属性 ====================
   private mainWindow: BrowserWindow | null = null;
   private isQuitting = false;
+  /** 隐藏后释放窗口的定时器；重新显示时取消掉。 */
+  private releaseTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 释放前的窗口位置尺寸，重建时恢复，避免每次回到 1400×900。 */
+  private lastBounds: Electron.Rectangle | null = null;
+  /** 释放后重新建窗口时要做的接线（托盘 / 主题 / CLI / 快捷键都持有窗口引用）。 */
+  private recreateHandler: (() => BrowserWindow) | null = null;
 
   // ==================== 窗口创建和初始化 ====================
 
   /**
+   * 注册窗口重建回调：窗口被释放后再次显示时，由主进程把各处引用重新指过来。
+   */
+  setRecreateHandler(handler: () => BrowserWindow): void {
+    this.recreateHandler = handler;
+  }
+
+  /**
    * 创建主窗口
    * 初始化应用的主窗口，设置窗口属性和事件处理
+   * @param options.show 是否立即显示；重建窗口时应为 true
    * @returns 创建的主窗口实例
    */
-  createMainWindow(): BrowserWindow {
+  createMainWindow(options: { show?: boolean } = {}): BrowserWindow {
     const iconPath = getAppIconPath();
     const userPrefs = preferencesManager.getPreferences();
     
     // 根据用户主题偏好确定窗口背景色
     const backgroundColor = this.getBackgroundColor(userPrefs.themeSource);
+
+    const bounds = this.lastBounds;
     
     // 创建浏览器窗口
     this.mainWindow = new BrowserWindow({
-      width: CONSTANTS.WINDOW_DIMENSIONS.DEFAULT_WIDTH,
-      height: CONSTANTS.WINDOW_DIMENSIONS.DEFAULT_HEIGHT,
+      width: bounds?.width ?? CONSTANTS.WINDOW_DIMENSIONS.DEFAULT_WIDTH,
+      height: bounds?.height ?? CONSTANTS.WINDOW_DIMENSIONS.DEFAULT_HEIGHT,
+      x: bounds?.x,
+      y: bounds?.y,
       minHeight: CONSTANTS.WINDOW_DIMENSIONS.MIN_HEIGHT,
       minWidth: CONSTANTS.WINDOW_DIMENSIONS.MIN_WIDTH,
       icon: iconPath || undefined, // 为窗口设置图标，这样会在任务栏显示
-      show: !userPrefs.startMinimized, // 如果设置了启动时最小化，则不显示窗口
+      show: options.show ?? !userPrefs.startMinimized, // 如果设置了启动时最小化，则不显示窗口
       autoHideMenuBar: true, // 隐藏菜单栏
       backgroundColor: backgroundColor, // 设置窗口背景色，防止拖拽时显示白色
       webPreferences: {
@@ -70,14 +96,26 @@ class WindowManager {
         nodeIntegration: false, // 禁用 Node.js 集成
         contextIsolation: true, // 启用上下文隔离
         devTools: true, // 允许使用开发者工具（生产环境也可用）
+        // 拼写检查会拉起字典与检查器，后台也用不上；关掉省一点常驻内存
+        spellcheck: false
       }
     });
 
     this.setupWindowEvents();
     this.loadContent();
     this.setupReadyToShowHandler(userPrefs.startMinimized);
+    this.rememberBounds();
 
     return this.mainWindow;
+  }
+
+  /**
+   * 记住窗口位置尺寸（只在内存里，窗口被释放后重建时用）。
+   */
+  private rememberBounds(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    if (this.mainWindow.isMinimized() || !this.mainWindow.isVisible()) return;
+    this.lastBounds = this.mainWindow.getBounds();
   }
 
   /**
@@ -106,6 +144,10 @@ class WindowManager {
 
     // 处理窗口关闭事件
     this.mainWindow.on('close', (event) => this.handleWindowClose(event));
+
+    // 记住位置尺寸：释放窗口后重建时恢复，不然每次回到默认大小
+    this.mainWindow.on('resized', () => this.rememberBounds());
+    this.mainWindow.on('moved', () => this.rememberBounds());
 
     // 开发者工具支持
     this.setupDevToolsShortcuts();
@@ -174,7 +216,14 @@ class WindowManager {
    * 显示主窗口
    */
   showMainWindow(): void {
-    if (!this.mainWindow) return;
+    this.cancelRelease();
+
+    // 后台闲置时窗口可能已被释放（见 releaseWindow），这里按需重建
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      if (!this.recreateHandler) return;
+      console.log('[内存] 重建主窗口');
+      this.mainWindow = this.recreateHandler();
+    }
 
     // 如果窗口被最小化，先恢复
     if (this.mainWindow.isMinimized()) {
@@ -200,7 +249,9 @@ class WindowManager {
    */
   hideMainWindow(): void {
     if (this.mainWindow) {
+      this.rememberBounds();
       this.mainWindow.hide();
+      this.scheduleRelease();
     }
   }
 
@@ -209,7 +260,9 @@ class WindowManager {
    */
   private hideToTray(): void {
     if (this.mainWindow) {
+      this.rememberBounds();
       this.mainWindow.hide();
+      this.scheduleRelease();
       
       // 在 macOS 下显示通知提醒用户应用已最小化到托盘
       if (process.platform === 'darwin') {
@@ -217,6 +270,43 @@ class WindowManager {
         // 用户可以通过托盘图标或 Dock 图标重新打开
       }
     }
+  }
+
+  /**
+   * 预约释放窗口：隐藏后等一会儿，长时间挂后台时把渲染进程还给系统。
+   */
+  private scheduleRelease(): void {
+    this.cancelRelease();
+    this.releaseTimer = setTimeout(() => {
+      this.releaseTimer = null;
+      this.releaseWindow();
+    }, CONSTANTS.BACKGROUND_RELEASE_DELAY_MS);
+    // 不要因为这个定时器把应用吊着不退出
+    this.releaseTimer.unref?.();
+  }
+
+  private cancelRelease(): void {
+    if (this.releaseTimer) {
+      clearTimeout(this.releaseTimer);
+      this.releaseTimer = null;
+    }
+  }
+
+  /**
+   * 真正销毁窗口，释放渲染进程。
+   *
+   * 只 hide 不 destroy 的话，渲染进程会一直占着约 100MB；销毁后主进程 + GPU +
+   * 网络服务仍在，托盘、快捷键、局域网剪贴板都照常工作，窗口在下次显示时重建。
+   */
+  private releaseWindow(): void {
+    if (this.isQuitting) return;
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    // 用户可能刚好又打开了：可见就不释放
+    if (this.mainWindow.isVisible()) return;
+
+    console.log('[内存] 后台闲置，释放主窗口以回收渲染进程');
+    this.mainWindow.destroy();
+    this.mainWindow = null;
   }
 
   /**
@@ -365,6 +455,7 @@ class WindowManager {
    * 销毁窗口
    */
   destroy(): void {
+    this.cancelRelease();
     if (this.mainWindow) {
       this.mainWindow.destroy();
       this.mainWindow = null;

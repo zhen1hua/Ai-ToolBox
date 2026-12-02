@@ -40,6 +40,7 @@ function createFakeWindow(options: { destroyed?: boolean; onSend?: (channel: str
     webContents: {
       isDestroyed: () => Boolean(options.destroyed),
       send: (channel: string, payload: any) => options.onSend?.(channel, payload),
+      isLoading: () => false,
     },
   } as any
 }

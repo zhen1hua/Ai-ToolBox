@@ -40,6 +40,18 @@ if (process.platform === 'win32' && process.env.AI_GIST_KEEP_GPU_SANDBOX !== '1'
 }
 
 /**
+ * 走软件合成（等价 --disable-gpu），把 GPU 进程的内存让出来。
+ *
+ * 实测（本机 3.1.7 打包版，后台只剩托盘时）：GPU 进程 107MB → 56MB，
+ * 后台常驻总量 288MB → 235MB。代价是界面动画与滚动改由 CPU 合成；
+ * 远程桌面 / 虚拟机这类本来就没有 GPU 加速的环境看不出差别，
+ * 有独显想换回硬件加速可以设 AI_GIST_ENABLE_GPU=1。
+ */
+if (process.env.AI_GIST_ENABLE_GPU !== '1') {
+  app.disableHardwareAcceleration();
+}
+
+/**
  * 渲染进程沙箱降级（自愈）。
  *
  * 部分机器上 Chromium 的渲染子进程会被系统层拦下（`render-process-gone reason=crashed
@@ -227,6 +239,24 @@ app.whenReady().then(async () => {
     windowManager.showMainWindow();
   });
   trayManager.createTray();
+
+  /**
+   * 重建主窗口：窗口在后台闲置时会被释放（回收渲染进程），再打开时重新拉起来。
+   * 托盘、主题、CLI 桥接、快捷键都持有窗口引用，重建后必须逐个指过去。
+   */
+  const wireMainWindow = (): BrowserWindow => {
+    const win = windowManager.createMainWindow({ show: true });
+    attachSystemSessionEndHandler(win);
+    cliBridgeManager.setMainWindow(win);
+    themeManager.setMainWindow(win);
+    shortcutManager.setMainWindow(win);
+    trayManager.setMainWindow(win);
+    win.webContents.once('did-finish-load', () => themeManager.notifyCurrentTheme());
+    return win;
+  };
+  windowManager.setRecreateHandler(wireMainWindow);
+  // CLI 请求进来时如果窗口已被后台释放，先把界面叫回来再转发
+  cliBridgeManager.setWindowActivator(() => windowManager.showMainWindow());
 
   // 设置内容安全策略 - 允许 vue-i18n 正常工作
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {

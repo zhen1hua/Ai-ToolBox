@@ -57,6 +57,8 @@ class CliBridgeManager {
 
   private server: http.Server | null = null;
   private mainWindow: BrowserWindow | null = null;
+  /** 窗口在后台被释放后，用它把窗口重新拉起来（主进程里就是 showMainWindow）。 */
+  private windowActivator: (() => void) | null = null;
   private token: string | null = null;
   private port: number | null = null;
   private readonly pending = new Map<string, PendingInvocation>();
@@ -67,6 +69,13 @@ class CliBridgeManager {
       CliBridgeManager.instance = new CliBridgeManager();
     }
     return CliBridgeManager.instance;
+  }
+
+  /**
+   * 注册「把主窗口拉起来」的回调：窗口被后台释放后，CLI 请求需要先把界面叫回来。
+   */
+  setWindowActivator(activator: () => void): void {
+    this.windowActivator = activator;
   }
 
   /**
@@ -298,14 +307,37 @@ class CliBridgeManager {
     return crypto.timingSafeEqual(a, b);
   }
 
-  private dispatch(action: string, params: any): Promise<CliBridgeResponse> {
-    const mainWindow = this.mainWindow;
-    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
-      return Promise.resolve({
+  private isUsable(win: BrowserWindow | null): win is BrowserWindow {
+    return !!win && !win.isDestroyed() && !win.webContents.isDestroyed();
+  }
+
+  /**
+   * 取一个可用的窗口。窗口在后台被释放时，先把它叫回来并等它加载完，
+   * 否则请求会发进一个不存在的渲染进程。
+   */
+  private async resolveUsableWindow(timeoutMs = 4000): Promise<BrowserWindow | null> {
+    if (this.isUsable(this.mainWindow) && !this.mainWindow.webContents.isLoading()) {
+      return this.mainWindow;
+    }
+    this.windowActivator?.();
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (this.isUsable(this.mainWindow) && !this.mainWindow.webContents.isLoading()) {
+        return this.mainWindow;
+      }
+    }
+    return this.isUsable(this.mainWindow) ? this.mainWindow : null;
+  }
+
+  private async dispatch(action: string, params: any): Promise<CliBridgeResponse> {
+    const mainWindow = await this.resolveUsableWindow();
+    if (!mainWindow) {
+      return {
         id: '',
         ok: false,
         error: { message: 'AI Gist window is not available', code: 'NO_WINDOW' },
-      });
+      };
     }
 
     const id = crypto.randomUUID();

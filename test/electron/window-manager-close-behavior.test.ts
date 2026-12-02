@@ -24,6 +24,7 @@ const electronMock = vi.hoisted(() => {
       once: (event: string, cb: (...args: any[]) => any) => void
       send: (...args: any[]) => void
       isDestroyed: () => boolean
+      isLoading: () => boolean
     }
     hideCalls = 0
     showCalls = 0
@@ -36,6 +37,7 @@ const electronMock = vi.hoisted(() => {
         once: (event, cb) => { webContentsHandlers[event] = cb },
         send: () => undefined,
         isDestroyed: () => false,
+        isLoading: () => false,
       }
       FakeBrowserWindow.instances.push(this)
     }
@@ -53,6 +55,7 @@ const electronMock = vi.hoisted(() => {
     loadFile() { /* no-op */ }
     getSize(): [number, number] { return [1080, 720] }
     getContentSize(): [number, number] { return [1080, 720] }
+    getBounds() { return { x: 0, y: 0, width: 1080, height: 720 } }
   }
 
   return {
