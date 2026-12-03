@@ -12,7 +12,11 @@ import type {
   MysqlSyncPushRequest,
   MysqlSyncPushResult
 } from '@shared/types/mysql-sync'
-import { MysqlSyncService, checkMysqlSyncSafety } from '../../src/renderer/lib/services/mysql-sync.service'
+import {
+  MysqlSyncService,
+  checkMysqlSyncSafety,
+  type MysqlSettingsSyncProvider
+} from '../../src/renderer/lib/services/mysql-sync.service'
 import { createStableChecksum } from '../../src/shared/data-checksum'
 
 function clone<T>(value: T): T {
@@ -81,11 +85,16 @@ function createDatabase(initial: CloudSyncDataSet) {
   }
 }
 
-function createService(initial: CloudSyncDataSet, server = new FakeServer()) {
+function createService(
+  initial: CloudSyncDataSet,
+  server = new FakeServer(),
+  settingsSync?: MysqlSettingsSyncProvider
+) {
   const db = createDatabase(initial)
   const service = new MysqlSyncService({
     database: db.database as any,
     transport: server,
+    settingsSync,
     identity: { getDeviceId: async () => 'device-local', nextSyncCounter: async () => 1 },
     getDeviceName: async () => '本机',
     now: () => new Date('2026-06-01T00:00:00.000Z')
@@ -446,3 +455,59 @@ describe('MysqlSyncService 分页与并发', () => {
     expect(titlesA).toEqual(titlesB)
   })
 })
+
+describe('MysqlSyncService 用户配置通道', () => {
+  it('本机配置变化时随业务数据一起推送到 MySQL', async () => {
+    const bytes = new TextEncoder().encode('encrypted-config')
+    const provider: MysqlSettingsSyncProvider = {
+      buildOutgoingForTransport: vi.fn(async () => ({
+        status: 'ok' as const, bytes, checksum: 'cfg-hash-1'
+      })),
+      applyRemoteBytes: vi.fn(async () => ({ status: 'downloaded', appliedIds: [] }))
+    }
+    const { service, server } = createService({}, new FakeServer(), provider)
+
+    const result = await service.runOnce()
+
+    expect(result.configPushed).toBe(true);
+    expect(server.pushes[0].upserts).toEqual([
+      expect.objectContaining({
+        collection: '__settings_sync',
+        recordKey: 'payload',
+        contentHash: 'cfg-hash-1'
+      })
+    ]);
+  });
+
+  it('远端配置会被应用，且相同配置不会回声推送', async () => {
+    const server = new FakeServer();
+    await server.push({
+      deviceId: 'other',
+      upserts: [{
+        collection: '__settings_sync',
+        recordKey: 'payload',
+        payload: 'encrypted-config-from-remote',
+        contentHash: 'cfg-hash-2',
+        deleted: false
+      }],
+      deletes: []
+    });
+    const applyRemoteBytes = vi.fn(async () => ({ status: 'downloaded', appliedIds: ['theme-legacy'] }));
+    const provider: MysqlSettingsSyncProvider = {
+      buildOutgoingForTransport: vi.fn(async (baseline) => ({
+        status: baseline === 'cfg-hash-2' ? 'unchanged' as const : 'ok' as const,
+        bytes: baseline === 'cfg-hash-2' ? null : new TextEncoder().encode('encrypted-config'),
+        checksum: 'cfg-hash-2'
+      })),
+      applyRemoteBytes
+    };
+    const { service } = createService({}, server, provider);
+
+    const result = await service.runOnce();
+
+    expect(result.configApplied).toBe(true);
+    expect(result.configPushed).toBe(false);
+    expect(applyRemoteBytes).toHaveBeenCalledTimes(1);
+    expect(provider.buildOutgoingForTransport).toHaveBeenCalledWith('cfg-hash-2');
+  });
+});

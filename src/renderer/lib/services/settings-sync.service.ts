@@ -20,7 +20,8 @@ import {
   parseSettingsSyncPayload,
   serializeSettingsSyncPayload,
   validateSettingsSyncPayloadStructure,
-  type SettingSyncRecord
+  type SettingSyncRecord,
+  type SettingsSyncPayload
 } from '@shared/settings-sync-payload';
 import { getSyncableSettings } from '@shared/settings-sync-registry';
 import type {
@@ -55,6 +56,13 @@ export interface SettingsSyncDownloadResult {
   reason?: string;
 }
 
+/** 给 MySQL 等在线通道复用的打包结果；checksum 是明文配置的稳定指纹 */
+export interface SettingsSyncTransportBuildResult {
+  status: 'ok' | 'unchanged' | 'no-password' | 'no-changes';
+  bytes: Uint8Array | null;
+  checksum: string | null;
+}
+
 export class SettingsSyncService {
   private readonly adapter: SettingsSyncAdapter;
   private readonly cloud: SettingsSyncCloudAdapter;
@@ -86,7 +94,8 @@ export class SettingsSyncService {
         id: entry.id,
         value: collected.value,
         updatedAt,
-        deviceId
+        // 导入配置后沿用来源设备，避免时间戳相同时把「刚导入的配置」误判成本机新改动
+        deviceId: prev?.deviceId ?? deviceId
       });
     }
     return records;
@@ -115,9 +124,13 @@ export class SettingsSyncService {
     });
     await this.cloud.write(serializeSettingsSyncPayload(payload));
 
-    const meta: Record<string, { checksum: string; updatedAt: string }> = {};
+    const meta: Record<string, { checksum: string; updatedAt: string; deviceId: string }> = {};
     for (const record of records) {
-      meta[record.id] = { checksum: createSettingChecksum(record.value), updatedAt: record.updatedAt };
+      meta[record.id] = {
+        checksum: createSettingChecksum(record.value),
+        updatedAt: record.updatedAt,
+        deviceId: record.deviceId
+      };
     }
     await this.adapter.setChecksumMeta(meta);
 
@@ -147,6 +160,32 @@ export class SettingsSyncService {
       now: this.now()
     });
     return { bytes: serializeSettingsSyncPayload(payload), status: 'ok' };
+  }
+
+  /**
+   * 给 MySQL 在线通道复用：只有配置真的变化时才重新打包。
+   *
+   * 加密每次 salt/iv 随机，不能直接比对密文；checksum 基于明文配置记录，
+   * 所以同一份配置打包多次得到同一个 checksum，可以用来避免每轮同步都写库。
+   */
+  async buildOutgoingForTransport(baselineChecksum?: string): Promise<SettingsSyncTransportBuildResult> {
+    const records = await this.collect();
+    if (records.length === 0) return { status: 'no-changes', bytes: null, checksum: null };
+    const checksum = createSettingChecksum(records);
+    if (baselineChecksum === checksum) {
+      return { status: 'unchanged', bytes: null, checksum };
+    }
+    const password = await this.adapter.getPassword();
+    if (!password && records.some(record => this.hasSecretValue(record.value))) {
+      return { status: 'no-password', bytes: null, checksum };
+    }
+    const payload = await buildSettingsSyncPayload({
+      deviceId: await this.adapter.getDeviceId(),
+      password: password ?? undefined,
+      records,
+      now: this.now()
+    });
+    return { status: 'ok', bytes: serializeSettingsSyncPayload(payload), checksum };
   }
 
   /**
@@ -191,9 +230,17 @@ export class SettingsSyncService {
 
     // 合并后的值成为本机新基线：即便本地胜出，也刷新元数据时间戳，
     // 避免下次上传把「刚裁决过」的条目当成新改动反复触发。
-    const meta: Record<string, { checksum: string; updatedAt: string }> = {};
+    const meta: Record<string, { checksum: string; updatedAt: string; deviceId: string }> = {};
+    const appliedSet = new Set(merged.appliedIds);
     for (const record of merged.records) {
-      meta[record.id] = { checksum: createSettingChecksum(record.value), updatedAt: record.updatedAt };
+      const winner = appliedSet.has(record.id)
+        ? remotePayload.records.find(item => item.id === record.id)
+        : local.find(item => item.id === record.id);
+      meta[record.id] = {
+        checksum: createSettingChecksum(record.value),
+        updatedAt: record.updatedAt,
+        deviceId: winner?.deviceId ?? record.deviceId
+      };
     }
     await this.adapter.setChecksumMeta(meta);
 
@@ -203,6 +250,65 @@ export class SettingsSyncService {
       added: merged.added,
       updated: merged.updated,
       kept: merged.kept
+    };
+  }
+
+  /**
+   * 导入用户配置文件：不做时间戳裁决，按文件覆盖本机配置。
+   * 保留每条配置的修改时间和来源设备，导入后换新的本机设备 ID，
+   * 这样下一轮云/局域网同步仍有正确的冲突判断依据。
+   */
+  async applyImportedBytes(rawBytes: Uint8Array): Promise<SettingsSyncDownloadResult> {
+    const raw = deserializeSettingsSyncPayload(rawBytes);
+    const validation = validateSettingsSyncPayloadStructure(raw);
+    if (!validation.valid) {
+      return {
+        status: 'invalid', appliedIds: [], added: 0, updated: 0, kept: 0,
+        reason: validation.reason
+      };
+    }
+    const password = await this.adapter.getPassword();
+    if (!password) {
+      return { status: 'no-password', appliedIds: [], added: 0, updated: 0, kept: 0 };
+    }
+
+    let payload: SettingsSyncPayload;
+    try {
+      payload = await parseSettingsSyncPayload(raw, password);
+    } catch (error) {
+      return {
+        status: 'invalid', appliedIds: [], added: 0, updated: 0, kept: 0,
+        reason: error instanceof Error ? error.message : String(error)
+      };
+    }
+
+    const syncableIds = new Set(getSyncableSettings().map(entry => entry.id));
+    const byId = new Map(getSyncableSettings().map(entry => [entry.id, entry]));
+    const meta: Record<string, { checksum: string; updatedAt: string; deviceId: string }> = {};
+    const appliedIds: string[] = [];
+
+    for (const record of payload.records) {
+      if (!syncableIds.has(record.id)) continue;
+      const entry = byId.get(record.id);
+      if (!entry) continue;
+      await this.adapter.write(entry, record.value);
+      appliedIds.push(record.id);
+      meta[record.id] = {
+        checksum: createSettingChecksum(record.value),
+        updatedAt: record.updatedAt,
+        deviceId: record.deviceId
+      };
+    }
+
+    await this.adapter.setChecksumMeta(meta);
+    await this.adapter.rotateDeviceId?.();
+
+    return {
+      status: 'downloaded',
+      appliedIds,
+      added: appliedIds.length,
+      updated: 0,
+      kept: 0
     };
   }
 

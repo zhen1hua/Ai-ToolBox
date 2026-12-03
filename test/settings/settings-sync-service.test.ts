@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import { SettingsSyncService } from '../../src/renderer/lib/services/settings-sync.service';
+import { PortableConfigService } from '../../src/renderer/lib/services/portable-config.service';
+import { parsePortableConfigPackage } from '../../src/shared/portable-config-package';
 import {
   SETTINGS_SYNC_OBJECT_PATH,
   deserializeSettingsSyncPayload
@@ -195,5 +197,85 @@ describe('settings-sync.service 双设备同步', () => {
     const svcB = new SettingsSyncService({ adapter: makeAdapter(b, 'dev-B', PASSWORD), cloud: cloud.adapter });
     expect((await svcB.download()).status).toBe('downloaded');
     expect(b.get('localStorage:theme')?.value).toBe('dark');
+  });
+});
+
+describe('用户配置 JSON 包', () => {
+  beforeEach(() => useWebCrypto());
+
+  const DB_VALUE = 'DB-SENTINEL-9182';
+  const DAV_VALUE = 'DAV-SENTINEL-7364';
+
+  function sourceStore(): MemorySettingsStore {
+    const store = new MemorySettingsStore();
+    store.set('file:mysql-sync-config.json', {
+      host: 'db.example.com', port: 3306, user: 'app', database: 'appdb',
+      password: DB_VALUE, workspaceId: 'ws-1', enabled: true
+    });
+    store.set('file:cloud-config.json', [{
+      id: 'dav-1', name: 'NAS', type: 'webdav', enabled: true,
+      url: 'https://nas.example.com/dav', username: 'alice', password: DAV_VALUE,
+      createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z'
+    }]);
+    store.set('localStorage:theme', 'dark');
+    store.set('localStorage:prompt_library_sort', 'updatedAt');
+    return store;
+  }
+
+  function serviceFor(store: MemorySettingsStore, deviceId: string, password: string): SettingsSyncService {
+    return new SettingsSyncService({
+      adapter: makeAdapter(store, deviceId, password),
+      cloud: { read: async () => null, write: async () => ({}) },
+      now: () => new Date('2026-12-04T00:00:00.000Z')
+    });
+  }
+
+  it('包含数据库/WebDAV/习惯设置，不含业务数据与明文密钥', async () => {
+    const portable = new PortableConfigService({ settingsSync: serviceFor(sourceStore(), 'dev-A', PASSWORD) });
+    const text = await portable.exportText();
+    const pkg = parsePortableConfigPackage(text);
+    const ids = pkg.payload.records.map(record => record.id);
+
+    expect(ids).toContain('mysql-sync-config');
+    expect(ids).toContain('cloud-storage');
+    expect(ids).toContain('theme-legacy');
+    expect(ids).toContain('prompt-library-sort');
+    for (const key of ['prompts', 'categories', 'aiConfigs', 'promptHistories', 'aiHistory']) {
+      expect(Object.prototype.hasOwnProperty.call(pkg, key)).toBe(false);
+    }
+    expect(text).not.toContain(DB_VALUE);
+    expect(text).not.toContain(DAV_VALUE);
+    expect(text).toContain('db.example.com');
+    expect(text).toContain('nas.example.com');
+  });
+
+  it('导入到另一台设备：配置还原且时间戳/来源设备保留', async () => {
+    const exporter = new PortableConfigService({ settingsSync: serviceFor(sourceStore(), 'dev-A', PASSWORD) });
+    const text = await exporter.exportText();
+    const expected = parsePortableConfigPackage(text).payload.records;
+
+    const target = new MemorySettingsStore();
+    const importer = new PortableConfigService({ settingsSync: serviceFor(target, 'dev-B', PASSWORD) });
+    const result = await importer.importText(text);
+
+    expect(result.status).toBe('downloaded');
+    expect(result.appliedIds).toContain('mysql-sync-config');
+    expect((target.get('file:mysql-sync-config.json')?.value as any).password).toBe(DB_VALUE);
+    expect((target.get('file:cloud-config.json')?.value as any)[0].password).toBe(DAV_VALUE);
+    for (const record of expected) {
+      expect(target.checksumMeta[record.id]?.updatedAt).toBe(record.updatedAt);
+      expect(target.checksumMeta[record.id]?.deviceId).toBe(record.deviceId);
+    }
+  });
+
+  it('错误口令导入失败，不覆盖本机配置', async () => {
+    const exporter = new PortableConfigService({ settingsSync: serviceFor(sourceStore(), 'dev-A', PASSWORD) });
+    const text = await exporter.exportText();
+    const target = new MemorySettingsStore();
+    target.set('localStorage:theme', 'light');
+    const importer = new PortableConfigService({ settingsSync: serviceFor(target, 'dev-B', 'wrong-password') });
+
+    expect((await importer.importText(text)).status).toBe('invalid');
+    expect(target.get('localStorage:theme')?.value).toBe('light');
   });
 });

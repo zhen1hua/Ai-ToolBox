@@ -10,6 +10,9 @@
  */
 
 import { SettingsSyncService } from './settings-sync.service';
+import { PortableConfigService } from './portable-config.service';
+export { exportPortableConfigToFile, importPortableConfigFromFile, PortableConfigService } from './portable-config.service';
+import { setMysqlSettingsSyncProvider } from './mysql-sync.service';
 import { ElectronSettingsSyncAdapter } from './settings-sync-electron-adapter';
 import { DatabaseServiceManager } from './database-manager.service';
 import { AppSettingsService } from './app-settings.service';
@@ -28,6 +31,13 @@ function makeCloudAdapter(storageId: string): SettingsSyncCloudAdapter {
       return { etag: result?.etag };
     }
   };
+}
+
+/** MySQL 通道复用同一个设置同步服务实例，保证 checksum 元数据在打包/应用之间一致 */
+let mysqlSettingsSyncService: SettingsSyncService | null = null;
+function getMysqlSettingsSyncService(): SettingsSyncService {
+  if (!mysqlSettingsSyncService) mysqlSettingsSyncService = makeService();
+  return mysqlSettingsSyncService;
 }
 
 function makeService(storageId?: string): SettingsSyncService {
@@ -123,6 +133,23 @@ export function subscribeLanSettingsSync(
       });
     }
   });
+}
+
+// MySQL 在线通道：业务数据继续走 mysql-sync.service，用户配置走同一份 SettingsSyncPayload。
+setMysqlSettingsSyncProvider({
+  buildOutgoingForTransport: async (baselineChecksum) =>
+    await getMysqlSettingsSyncService().buildOutgoingForTransport(baselineChecksum),
+  applyRemoteBytes: async (bytes) =>
+    await getMysqlSettingsSyncService().applyRemoteBytes(bytes)
+});
+
+/** 用户配置 JSON 文件导出/导入，和云通道共用同一套采集与加密逻辑；延迟实例化避免测试环境启动时碰 window */
+let portableConfigServiceInstance: PortableConfigService | null = null;
+export function getPortableConfigService(): PortableConfigService {
+  if (!portableConfigServiceInstance) {
+    portableConfigServiceInstance = new PortableConfigService({ settingsSync: makeService() });
+  }
+  return portableConfigServiceInstance;
 }
 
 export { SettingsSyncService, ElectronSettingsSyncAdapter };

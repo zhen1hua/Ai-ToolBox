@@ -87,6 +87,13 @@ export class MysqlSyncPayloadError extends Error {
 }
 
 const TOMBSTONE_COLLECTION = 'syncTombstones'
+/**
+ * 用户配置的保留 collection。它不是 IndexedDB 表，不参与业务数据合并，
+ * 只在 MySQL 同步轮次里单独取出/写回，payload 是加密后的 SettingsSyncPayload。
+ */
+export const MYSQL_SETTINGS_SYNC_COLLECTION = '__settings_sync'
+/** 名字里不带 SETTING，避免登记表防漏扫描把保留行误判成设置表键 */
+export const MYSQL_CONFIG_SYNC_RECORD_ID = 'payload'
 const INDEX_KEY_SEPARATOR = '\u0001'
 /** 与建表语句里 record_key 的长度保持一致 */
 const RECORD_KEY_MAX_LENGTH = 191
@@ -145,6 +152,12 @@ export function toStorageRecordKey(recordKey: string): string {
 /** 索引键：collection 与 recordKey 用不会出现在标识符里的分隔符拼起来 */
 export function toRecordIndexKey(collection: string, recordKey: string): string {
   return `${collection}${INDEX_KEY_SEPARATOR}${recordKey}`
+}
+
+/** 是否为 MySQL 通道里的用户配置保留行 */
+export function isMysqlSettingsSyncRow(row: { collection?: unknown; recordKey?: unknown }): boolean {
+  return row?.collection === MYSQL_SETTINGS_SYNC_COLLECTION
+    && row?.recordKey === MYSQL_CONFIG_SYNC_RECORD_ID
 }
 
 function toTimestamp(value: unknown): number | null {

@@ -6,7 +6,7 @@
 
         <template v-else>
             <!-- 连接信息：主机、账号、库名与同步空间，保存后由主进程加密落盘 -->
-            <UiPanel title="连接信息" description="多台电脑填同一个数据库和同一个工作区标识，即视为同一份数据。">
+            <UiPanel title="连接信息" description="多台电脑填同一个数据库和同一个工作区标识，即视为同一份数据；业务数据和用户配置都会随这条通道同步。">
                 <NForm ref="formRef" :model="form" :rules="rules" label-placement="top" class="mysql-sync__form">
                     <NFormItem label="主机地址" path="host">
                         <NInput v-model:value="form.host" placeholder="127.0.0.1 或 db.example.com"

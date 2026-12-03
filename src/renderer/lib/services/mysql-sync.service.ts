@@ -22,7 +22,11 @@ import {
   createRecordIndex,
   datasetToRecords,
   diffDatasetForPush,
+  isMysqlSettingsSyncRow,
+  MYSQL_CONFIG_SYNC_RECORD_ID,
+  MYSQL_SETTINGS_SYNC_COLLECTION,
   recordsToDataset,
+  toRecordIndexKey,
   type MysqlSyncRecordIndex,
   type MysqlSyncRecordRow,
   type MysqlSyncSkippedRecord
@@ -56,6 +60,30 @@ export interface MysqlSyncTransport {
   push(request: MysqlSyncPushRequest): Promise<MysqlSyncPushResult>
 }
 
+/**
+ * MySQL 通道搬运用户配置所需的最小接口。由 settings-sync.ts 在应用启动时注入，
+ * 避免本模块直接依赖渲染层的设置同步单例（单测可单独注入）。
+ */
+export interface MysqlSettingsSyncProvider {
+  buildOutgoingForTransport(baselineChecksum?: string): Promise<{
+    status: 'ok' | 'unchanged' | 'no-password' | 'no-changes'
+    bytes: Uint8Array | null
+    checksum: string | null
+  }>
+  applyRemoteBytes(bytes: Uint8Array): Promise<{
+    status: string
+    appliedIds: string[]
+    reason?: string
+  }>
+}
+
+let settingsSyncProvider: MysqlSettingsSyncProvider | null = null
+
+/** 注入 MySQL 通道的用户配置搬运器；重复调用以最后一次为准 */
+export function setMysqlSettingsSyncProvider(provider: MysqlSettingsSyncProvider | null): void {
+  settingsSyncProvider = provider
+}
+
 export interface MysqlSyncDatabaseClient {
   exportAllDataForSync(): Promise<{ success: boolean; data?: CloudSyncDataSet; error?: string; message?: string }>
   replaceAllData(
@@ -70,6 +98,8 @@ export interface MysqlSyncServiceDeps {
   database?: MysqlSyncDatabaseClient
   transport?: MysqlSyncTransport
   identity?: BackupDeviceIdentity
+  /** 用户配置搬运器；不传则使用 setMysqlSettingsSyncProvider 注入的全局实现 */
+  settingsSync?: MysqlSettingsSyncProvider
   /** 设备名，仅用于在远端标记是谁同步过 */
   getDeviceName?: () => Promise<string | undefined>
   now?: () => Date
@@ -85,6 +115,10 @@ export interface MysqlSyncRunResult {
   pushed: number
   /** 是否把合并结果写回了本机 */
   appliedLocal: boolean
+  /** 本轮是否从 MySQL 应用了用户配置 */
+  configApplied?: boolean
+  /** 本轮是否向 MySQL 推送了用户配置 */
+  configPushed?: boolean
   summary?: CloudSyncMergeSummary
   /** 需要用户在界面上选择保留哪一方的记录 */
   conflicts?: CloudSyncConflict[]
@@ -153,6 +187,7 @@ function countRecords(data: CloudSyncDataSet): Map<string, number> {
 export class MysqlSyncService {
   private readonly databaseRef?: MysqlSyncDatabaseClient
   private readonly transportRef?: MysqlSyncTransport
+  private readonly settingsSyncRef?: MysqlSettingsSyncProvider
   private readonly identity: BackupDeviceIdentity
   private readonly getDeviceName: () => Promise<string | undefined>
   private readonly now: () => Date
@@ -161,6 +196,7 @@ export class MysqlSyncService {
   constructor(deps: MysqlSyncServiceDeps = {}) {
     this.databaseRef = deps.database
     this.transportRef = deps.transport
+    this.settingsSyncRef = deps.settingsSync
     this.identity = deps.identity || createAppSettingsBackupIdentity()
     this.getDeviceName = deps.getDeviceName || (async () => {
       try {
@@ -184,6 +220,10 @@ export class MysqlSyncService {
       throw new Error('当前环境不支持 MySQL 同步')
     }
     return { pull: (request) => api.pull(request), push: (request) => api.push(request) }
+  }
+
+  private get settingsSync(): MysqlSettingsSyncProvider | null {
+    return this.settingsSyncRef ?? settingsSyncProvider
   }
 
   /** 正在跑的时候再调用直接返回 busy，避免两轮同步互相覆盖本机数据 */
@@ -243,14 +283,18 @@ export class MysqlSyncService {
       }
     }
 
-    const { data: remoteData, skipped } = recordsToDataset(pullOutcome.rows)
-    const remoteRecords = pullOutcome.rows
+    // 用户配置是一行保留记录，不参与业务数据合并；先拆开，避免把配置当成未知名业务表
+    const configIndexKey = toRecordIndexKey(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID)
+    const configBaseline = baseline[configIndexKey]
+    const configRows = pullOutcome.rows.filter(isMysqlSettingsSyncRow)
+    const remoteRecords = pullOutcome.rows.filter(row => !isMysqlSettingsSyncRow(row))
+    const { data: remoteData, skipped } = recordsToDataset(remoteRecords)
 
-    // 2. 合并。远端每行已是合并结果，这里没有「共同的祖先」，基线传空对象，
+    // 1. 业务数据合并。远端每行已是合并结果，这里没有「共同的祖先」，基线传空对象，
     //    冲突按记录时间取新的（prefer: 'newer'），并在结果里把冲突带出去。
     const mergeResult = mergeCloudSyncData(localData, remoteData, {}, { prefer: 'newer' })
 
-    // 3. 没有差异就不写回，避免无意义的整库重写
+    // 2. 没有差异就不写回，避免无意义的整库重写
     const changed = hasRecordChanges(localData, mergeResult.data)
     if (changed) {
       const safety = checkMysqlSyncSafety(localData, mergeResult.data)
@@ -286,7 +330,39 @@ export class MysqlSyncService {
       }
     }
 
-    // 4. 推送：以「合并后的数据」为准，和基线比差量
+    // 3. 用户配置：按版本号取最新的一行，交给设置同步服务解密与冲突裁决。
+    //    配置应用失败只记警告，不回滚已经完成的业务数据同步。
+    const latestConfigRow = configRows.reduce<MysqlSyncRecordRow | null>((latest, row) => {
+      if (!latest || row.version > latest.version) return row
+      return latest
+    }, null)
+    let configApplied = false
+    if (latestConfigRow && this.settingsSync) {
+      try {
+        const result = await this.settingsSync.applyRemoteBytes(new TextEncoder().encode(latestConfigRow.payload))
+        configApplied = result.status === 'downloaded'
+        if (result.status === 'invalid' || result.status === 'no-password') {
+          console.warn('[mysql-sync] 用户配置未应用:', result.status, result.reason ?? '')
+        }
+      } catch (error) {
+        console.warn('[mysql-sync] 应用用户配置失败:', error)
+      }
+    }
+
+    // 4. 打包本机配置。以远端配置行的 stable checksum 作为基线：远端胜出时不再回声，
+    //    本机较新时 checksum 不同，仍会把新配置推上去。
+    let configBuild: Awaited<ReturnType<MysqlSettingsSyncProvider['buildOutgoingForTransport']>> | null = null
+    if (this.settingsSync) {
+      try {
+        configBuild = await this.settingsSync.buildOutgoingForTransport(
+          latestConfigRow?.contentHash || configBaseline?.contentHash
+        )
+      } catch (error) {
+        console.warn('[mysql-sync] 打包用户配置失败:', error)
+      }
+    }
+
+    // 5. 推送：以「合并后的数据」为准，和基线比差量
     const nextBaselineSource = changed ? mergeResult.data : localData
     // 本轮从远端读到的行视作「已经同步过」：它们的 payload 就是远端现状，
     // 不该因为刚写进本机就被当成本地改动再推回去（否则每台机器都会回声一趟，
@@ -296,7 +372,19 @@ export class MysqlSyncService {
       ...createRecordIndex(remoteRecords)
     }
     const plan = diffDatasetForPush(nextBaselineSource, pushBaseline, { now: this.now() })
+    const configToPush = configBuild?.status === 'ok' && configBuild.bytes && configBuild.checksum
+      ? {
+          collection: MYSQL_SETTINGS_SYNC_COLLECTION,
+          recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,
+          payload: new TextDecoder().decode(configBuild.bytes),
+          // 这里存明文配置的稳定指纹，不用密文哈希（salt/iv 每次都不同）
+          contentHash: configBuild.checksum,
+          deleted: false
+        }
+      : null
+    if (configToPush) plan.upserts.push(configToPush)
     let pushed = 0
+    let configPushed = false
 
     if (plan.upserts.length > 0 || plan.deletes.length > 0) {
       const deviceId = await this.identity.getDeviceId()
@@ -316,6 +404,7 @@ export class MysqlSyncService {
           pulled: remoteRecords.length,
           pushed: 0,
           appliedLocal: changed,
+          configApplied,
           summary: mergeResult.summary,
           conflicts: mergeResult.conflicts,
           skipped,
@@ -323,10 +412,22 @@ export class MysqlSyncService {
         }
       }
       pushed = pushResult.pushed ?? plan.upserts.length + plan.deletes.length
+      configPushed = Boolean(configToPush)
     }
 
-    // 5. 记状态：基线取本机当前全量（此刻本机与远端一致），游标只前进
-    await this.writeBaseline(createRecordIndex(datasetToRecords(nextBaselineSource)))
+    // 6. 记状态：基线取本机当前全量（此刻本机与远端一致），游标只前进
+    const nextBaseline = createRecordIndex(datasetToRecords(nextBaselineSource))
+    if (configBuild?.checksum) {
+      nextBaseline[configIndexKey] = {
+        collection: MYSQL_SETTINGS_SYNC_COLLECTION,
+        recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,
+        contentHash: configBuild.checksum,
+        deleted: false
+      }
+    } else if (configBaseline) {
+      nextBaseline[configIndexKey] = configBaseline
+    }
+    await this.writeBaseline(nextBaseline)
     // 游标只跟「拉取」走。用推送分配的版本前移会跳过其它设备在这期间写入的行
     // （我们推送拿到的版本号比它们大），下一轮会把这几条永远漏掉。重复读自己的行无害。
     const nextCursor = Math.max(state.cursor, pullOutcome.cursor)
@@ -341,6 +442,8 @@ export class MysqlSyncService {
       pulled: remoteRecords.length,
       pushed,
       appliedLocal: changed,
+      configApplied,
+      configPushed,
       summary: mergeResult.summary,
       conflicts: mergeResult.conflicts,
       skipped,

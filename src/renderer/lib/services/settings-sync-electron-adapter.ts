@@ -128,21 +128,30 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
     const key = 'xiaoma_guohe_cloud_sync_device_id';
     let id = window.localStorage.getItem(key);
     if (!id) {
-      id = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      id = this.createDeviceId();
       window.localStorage.setItem(key, id);
     }
     return id;
+  }
+
+  /** 导入用户配置后换一个新身份，避免本机继续用导出设备的 ID 参与后续裁决 */
+  rotateDeviceId(): void {
+    window.localStorage.setItem('xiaoma_guohe_cloud_sync_device_id', this.createDeviceId());
+  }
+
+  private createDeviceId(): string {
+    return `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   }
 
   async getPassword(): Promise<string | null> {
     return await this.api.data.getBackupPassword();
   }
 
-  async getChecksumMeta(): Promise<Record<string, { checksum: string; updatedAt: string }>> {
-    return (await this.getMeta<Record<string, { checksum: string; updatedAt: string }>>(CHECKSUM_META_KEY)) ?? {};
+  async getChecksumMeta(): Promise<Record<string, { checksum: string; updatedAt: string; deviceId?: string }>> {
+    return (await this.getMeta<Record<string, { checksum: string; updatedAt: string; deviceId?: string }>>(CHECKSUM_META_KEY)) ?? {};
   }
 
-  async setChecksumMeta(meta: Record<string, { checksum: string; updatedAt: string }>): Promise<void> {
+  async setChecksumMeta(meta: Record<string, { checksum: string; updatedAt: string; deviceId?: string }>): Promise<void> {
     await this.setMeta(CHECKSUM_META_KEY, meta);
   }
 

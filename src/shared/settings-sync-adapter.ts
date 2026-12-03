@@ -28,6 +28,12 @@ export interface SettingsSyncAdapter {
   write(entry: SettingsSyncEntry, value: unknown): Promise<void>;
   /** 读取本机设备 ID（云同步已有的 device id） */
   getDeviceId(): string | Promise<string>;
+  /**
+   * 重置本机设置同步设备 ID。导入配置文件后调用：
+   * 配置记录仍保留导出设备的 deviceId 参与冲突裁决，但本机不能继续冒充那台设备。
+   * 不实现也不影响在线同步，只是导入后本机身份不刷新。
+   */
+  rotateDeviceId?(): void | Promise<void>;
   /** 读取备份口令（复用现有备份口令） */
   getPassword(): string | null | Promise<string | null>;
   /**
@@ -35,8 +41,8 @@ export interface SettingsSyncAdapter {
    * 和当时采用的时间戳——值没变时要沿用旧时间戳，不能用「采集当下」覆盖，
    * 否则每次采集都把条目当成新修改，时间戳永远在变。
    */
-  getChecksumMeta(): Promise<Record<string, { checksum: string; updatedAt: string }>>;
-  setChecksumMeta(meta: Record<string, { checksum: string; updatedAt: string }>): Promise<void>;
+  getChecksumMeta(): Promise<Record<string, { checksum: string; updatedAt: string; deviceId?: string }>>;
+  setChecksumMeta(meta: Record<string, { checksum: string; updatedAt: string; deviceId?: string }>): Promise<void>;
 }
 
 /** 云端对象读写适配器（走已有 cloud V2 对象通道） */

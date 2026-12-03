@@ -165,6 +165,19 @@
             </div>
         </UiPanel>
 
+        <!-- 用户配置迁移：只搬运手动配置，不含业务数据，避免 JSON 体积暴涨 -->
+        <UiPanel title="用户配置迁移" description="含模型 API Key、数据库/WebDAV 配置及个性化设置；业务数据请走 MySQL 与 WebDAV 同步。">
+            <div class="backup-full">
+                <p class="backup-full__text">
+                    导出后的 JSON 可用于换机快速配置；敏感字段已用备份口令加密，导入时需输入同一口令。
+                </p>
+                <div class="backup-full__actions">
+                    <NButton :loading="configImporting" @click="handleImportPortableConfig">导入配置(JSON)</NButton>
+                    <NButton :loading="configExporting" @click="handleExportPortableConfig">导出配置(JSON)</NButton>
+                </div>
+            </div>
+        </UiPanel>
+
         <!-- 选择性导出 -->
         <UiPanel :title="t('dataBackup.selectiveExportTitle')">
             <template #actions><span class="backup-settings__meta">{{ t('dataBackup.selectiveExportHint') }}</span></template>
@@ -287,6 +300,11 @@ import UiModal from '@/components/ui/UiModal.vue';
 import { backupLocationService } from '@/lib/services/backup-location.service';
 import { isBackupLocationNotReady, isBackupPasswordNeeded } from '@/lib/services/local-backup.service';
 import { backupPasswordService, type BackupPasswordStatus } from '@/lib/services/backup-password.service';
+import {
+    exportPortableConfigToFile,
+    getPortableConfigService,
+    importPortableConfigFromFile
+} from '@/lib/services/settings-sync';
 import { readBackupEncryption } from '@shared/backup-crypto';
 import { inferScopeFromData, type BackupScope } from '@shared/backup-scope';
 
@@ -777,6 +795,35 @@ const handleExportFullBackup = async () => {
         await exportFullBackup();
     } finally { activeExport.value = null; }
     notifyResult();
+};
+
+// 用户配置 JSON：只搬配置，不碰业务数据；取消选文件不算失败
+const configExporting = ref(false);
+const configImporting = ref(false);
+
+const handleExportPortableConfig = async () => {
+    if (configExporting.value) return;
+    configExporting.value = true;
+    try {
+        const result = await exportPortableConfigToFile(getPortableConfigService());
+        if (result.cancelled) return;
+        if (result.ok) message.success(`已导出 ${result.filePath}`);
+        else message.error(result.error || '导出配置失败');
+    } finally { configExporting.value = false; }
+};
+
+const handleImportPortableConfig = async () => {
+    if (configImporting.value) return;
+    configImporting.value = true;
+    try {
+        const result = await importPortableConfigFromFile(getPortableConfigService());
+        if (result.cancelled) return;
+        if (!result.ok) {
+            message.error(result.error || '导入配置失败');
+            return;
+        }
+        message.success(`已导入 ${result.imported?.appliedIds.length ?? 0} 项用户配置`);
+    } finally { configImporting.value = false; }
 };
 
 // 导入会替换本机全部数据：选好文件后先说清楚文件里有什么、会发生什么，再动手

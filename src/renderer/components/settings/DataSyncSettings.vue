@@ -33,6 +33,7 @@
         </section>
 
         <UiPanel :title="t('dataSync.storageConfiguration')" body="rows">
+            <p class="ui-help">业务数据与用户配置都会通过 WebDAV 同步；用户配置同时会在 MySQL 与局域网之间同步。</p>
             <template #actions>
                 <NButton size="tiny" @click="showAddConfigModal">
                     <template #icon><NIcon :size="12"><Plus /></NIcon></template>{{ t('dataSync.addStorageConfig') }}

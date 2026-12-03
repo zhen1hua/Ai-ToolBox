@@ -74,6 +74,25 @@ describe('MySQL 同步设置页', () => {
     expect(component).toContain('workspaceChanged');
   })
 
+  it('在线同步同时搬运业务数据与用户配置保留行', () => {
+    const service = read('src/renderer/lib/services/mysql-sync.service.ts');
+    expect(service).toContain('MYSQL_SETTINGS_SYNC_COLLECTION');
+    expect(service).toContain('buildOutgoingForTransport(');
+    expect(service).toContain('applyRemoteBytes(');
+    expect(service).toContain('configApplied');
+    expect(service).toContain('configPushed');
+    expect(component).toContain('业务数据和用户配置都会随这条通道同步');
+  })
+
+  it('设置页提供配置 JSON 迁移入口，且明确不搬业务数据', () => {
+    const dataManagement = read('src/renderer/components/settings/DataManagementSettings.vue');
+    expect(dataManagement).toContain('用户配置迁移');
+    expect(dataManagement).toContain('导出配置(JSON)');
+    expect(dataManagement).toContain('导入配置(JSON)');
+    expect(dataManagement).toContain('getPortableConfigService()');
+    expect(dataManagement).toContain('业务数据请走 MySQL 与 WebDAV 同步');
+  })
+
   it('五种语言都有分组名与说明', () => {
     for (const locale of LOCALES) {
       const messages = JSON.parse(read(`src/renderer/i18n/locales/${locale}.json`));
