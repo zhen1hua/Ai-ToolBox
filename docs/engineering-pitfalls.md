@@ -343,3 +343,51 @@ Python 3.11.9 embeddable；探测时用多候选 + `--version` 校验，不硬�
 - 不在 `main` / `master` 直接改代码，先建 `feature/<简短描述>`
 - 禁止自动 `git push` / `rebase` / `reset --hard` / `clean -fd` / force push，
   除非用户明确要求
+
+---
+
+## 十、新增功能的数据备份与同步清单（强制）
+
+用户口径：**「整个软件的用户手动配置的数据都要能导出到 JSON，其它用户加载后即可快速配置；
+所有用户数据都要能通过数据库同步到配置相同的用户；后续新增功能一律要纳入备份与同步。」**
+
+新增任何用户可配置项、设置页开关、业务数据表、导入导出能力时，**动手前逐项回答**。
+有一项答不上来，先不要写代码，把缺口补进方案再动手。
+
+### 10.1 配置类（用户手动填的东西）
+
+| 检查项 | 必须做的事 |
+|---|---|
+| 产生新的配置文件 / localStorage key / settings 表键？ | 在 `src/shared/settings-sync-registry.ts` 登记；`sync` 参与同步，`device-local` 和 `runtime` 必须写 `reason` |
+| 字段是密钥 / 口令 / token？ | 在 `secretFields` 声明；按 §5.1 检查字段名是否被 `sensitive-field-rules.ts` 识别，否则会明文上云 |
+| 有机器专属字段（窗口位置、设备 ID、本机路径）？ | 用 `deviceLocalFields` 声明，不能跟着配置跨机传播 |
+| 是否自动进入四条通道？ | 登记表驱动：JSON 便携包、WebDAV `settings-sync/payload.json`、局域网广播、MySQL `__settings_sync` 保留行；不要为新配置单独写一套采集逻辑 |
+| 是否复用既有备份口令？ | 是。不新增口令体系；导出拒绝明文密钥 |
+
+### 10.2 业务数据类（IndexedDB 表 / CloudSyncDataSet collection）
+
+| 检查项 | 必须做的事 |
+|---|---|
+| 新增了数据表或 collection？ | 确认进入 `exportAllDataForBackup` / `exportAllDataForSync`、`backup-scope.ts`、WebDAV 快照、MySQL 记录表 |
+| 需要跨设备同步？ | 定义自然主键与时间戳字段，接入 `mergeCloudSyncData`；删除走 `syncTombstones` |
+| 含图片 / 大字段？ | 不放进 JSON 配置包（会暴涨）；走业务数据通道，并在导出时做序列化处理 |
+| 同步失败时会怎样？ | 必须是「本机数据不被部分写坏」；回填 / 回滚策略参照 §7.4 与 `settings-sync.service.ts` 的事务式写入 |
+
+### 10.3 测试门禁（缺一不可）
+
+1. `test/settings/settings-sync-registry.test.ts`：新增存储点未登记 → 红；登记了已删除的键 → 也红。
+2. 四通道覆盖断言：新 `sync` 配置必须同时出现在 JSON 包、WebDAV payload、局域网广播、MySQL 保留行。
+3. 灾难场景：重复导入、损坏 / 高版本包、写入中途失败、部分包、应用失败仍推送、明文泄露。
+4. 规模化真实结构回放：用接近真实使用的配置与业务数据量跑完整同步链路，验证不丢不错。
+5. 验证命令：`tsc --noEmit` + 相关 Vitest + 全量 Vitest（按 §4.5 比对失败基线）+ 真实 `node scripts/build.js`（按 §4.7，Vitest 抓不到坏 import）。
+
+### 10.4 文档
+
+- 新功能的备份 / 同步设计写进 `docs/plan/`，说明它走哪条通道、哪些字段不同步、为什么。
+- 每次重大更新后询问用户是否做 git 备份（§九）。
+
+### 10.5 已知边界（写方案时必须主动声明）
+
+- 加密字段有 AES-GCM 认证，未加密字段没有签名；配置文件被恶意篡改仍可能生效。
+- 冲突裁决依赖客户端 `updatedAt`，语义是「最后修改者优先」，不是防篡改一致性。
+- 适配器没有删除接口：原本机从未有过的配置项在写入中途失败时无法回退到「无值」，只能保证元数据不被污染。

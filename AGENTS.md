@@ -20,6 +20,8 @@ Ionic mobile pages follow the mobile section of the design prompt: iOS-style Ion
 - **加密**：敏感字段名按精确名匹配会漏（`webdavPassword` / `apiToken` 等会明文上云），
   新增密钥字段命名时先看该文档 §5
 - **设置同步**：新增设置存储点必须在 `src/shared/settings-sync-registry.ts` 登记，否则防漏测试变红
+- **新增功能的备份与同步（强制）**：任何新增用户可配置项、业务数据表、导入导出能力，动手前必须按
+  [`docs/engineering-pitfalls.md` §10](docs/engineering-pitfalls.md) 逐项确认；漏接登记 / 通道 / 测试的改动不予验收
 - **Git**：`origin` 是原作者的仓库，**永不推送**；备份推 `backup`（可能需 `git -c remote.backup.proxy= push`）
 
 ## Local CLI for prompt data
