@@ -27,7 +27,7 @@
                     <template #icon><NIcon><Refresh /></NIcon></template>{{ t('dataSync.syncNow') }}
                 </NButton>
                 <NButton :loading="loading.syncSettings" :title="t('dataSync.syncSettingsHint')" @click="syncSettingsNow">
-                    <template #icon><NIcon><SettingsAdjust /></NIcon></template>{{ t('dataSync.syncSettings') }}
+                    <template #icon><NIcon><Adjustments /></NIcon></template>{{ t('dataSync.syncSettings') }}
                 </NButton>
             </div>
         </section>
@@ -250,7 +250,7 @@ import type { FormInst, FormRules } from 'naive-ui';
 import {
     NButton, NDropdown, NForm, NFormItem, NIcon, NInput, NInputNumber, NSwitch, useDialog, useMessage,
 } from 'naive-ui';
-import { AlertCircle, AlertTriangle, CircleCheck, CloudOff, CloudUpload, Copy, Dots, Plus, Refresh, SettingsAdjust, Trash } from '@vicons/tabler';
+import { AlertCircle, AlertTriangle, CircleCheck, CloudOff, CloudUpload, Copy, Dots, Plus, Refresh, Adjustments, Trash } from '@vicons/tabler';
 import UiAlert from '@/components/ui/UiAlert.vue';
 import UiModal from '@/components/ui/UiModal.vue';
 import UiPanel from '@/components/ui/UiPanel.vue';

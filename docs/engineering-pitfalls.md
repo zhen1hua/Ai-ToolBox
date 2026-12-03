@@ -162,6 +162,30 @@ base-database-schema、cloud-sync 文案类）。这些是改名遗留问题，�
 
 先单独跑该文件确认。若单跑绿、全量红，是并行执行时的偶发污染，不是真回归。
 
+### 4.7 vitest 不做打包 —— 坏 import 能逃过全部单测
+
+**现象**：所有测试全绿，`yarn build` 却报
+`"SettingsAdjust" is not exported by "node_modules/@vicons/tabler/es/index.js"`。
+
+**根因**：vitest 走 vite 的 transform 流程，**不做 rollup 的产物分析**，
+所以「导入了不存在的成员」不会报错——只有真正打包（`scripts/build.js` → vite build）
+才会暴露。
+
+真实案例：第三批加的「同步设置」按钮用了 `SettingsAdjust`，
+这个图标在 `@vicons/tabler` 里根本不存在（正确名字是 `Adjustments`），
+从提交到打包隔了十多个小时才被发现。
+
+**正确做法**：
+
+1. 提交前至少跑一次 `node scripts/build.js`（比完整打包快得多，几秒级）
+2. 图标导入已固化成测试：`test/ui/icon-imports-exist.test.ts`
+   —— 静态核对全部 `@vicons/tabler` 导入的图标名是否真实存在，
+   并断言「至少检查到 50 个导入」防止检查器本身失效。
+   新增图标若报「不存在」，去 `node_modules/@vicons/tabler/es/` 看真名。
+
+**同类风险**：其它「按名字导入」的第三方成员（`naive-ui` 的组件、工具库的函数）
+同样逃不过 vitest。凡是新增这类导入，都要静态核对或跑一次 build。
+
 ---
 
 ## 五、加密与安全
