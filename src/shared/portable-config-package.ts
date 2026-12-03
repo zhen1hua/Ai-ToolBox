@@ -15,6 +15,7 @@ import {
   validateSettingsSyncPayloadStructure,
   type SettingsSyncPayload
 } from './settings-sync-payload';
+import { SETTINGS_SYNC_REGISTRY_VERSION } from './settings-sync-registry';
 
 export const PORTABLE_CONFIG_PACKAGE_KIND = 'xiaoma-portable-config-package';
 export const PORTABLE_CONFIG_PACKAGE_VERSION = 1;
@@ -75,6 +76,13 @@ export function parsePortableConfigPackage(text: string): PortableConfigPackage 
   }
   if (typeof pkg.registryVersion !== 'number' || !Number.isFinite(pkg.registryVersion)) {
     throw new Error('配置文件缺少登记表版本');
+  }
+  // 高版本导出的包可能含当前登记表不认识的配置项；静默导入会把它们丢掉，
+  // 用户却以为配置已完整恢复。宁可拒绝并给出明确提示。
+  if (pkg.registryVersion > SETTINGS_SYNC_REGISTRY_VERSION) {
+    throw new Error(
+      `配置文件由更高版本生成（登记表 ${pkg.registryVersion}，当前 ${SETTINGS_SYNC_REGISTRY_VERSION}），请升级软件后再导入`
+    );
   }
   const payloadValidation = validateSettingsSyncPayloadStructure(pkg.payload);
   if (!payloadValidation.valid) {

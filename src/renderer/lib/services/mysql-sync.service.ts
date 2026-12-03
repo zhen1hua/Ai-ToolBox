@@ -337,14 +337,19 @@ export class MysqlSyncService {
       return latest
     }, null)
     let configApplied = false
+    // 远端配置没成功落到本机时，绝不能把本机配置推上去覆盖远端
+    // （典型场景：本机没有口令，读到远端含密钥的配置后直接回推一份空配置）
+    let configApplyFailed = false
     if (latestConfigRow && this.settingsSync) {
       try {
         const result = await this.settingsSync.applyRemoteBytes(new TextEncoder().encode(latestConfigRow.payload))
         configApplied = result.status === 'downloaded'
         if (result.status === 'invalid' || result.status === 'no-password') {
+          configApplyFailed = true
           console.warn('[mysql-sync] 用户配置未应用:', result.status, result.reason ?? '')
         }
       } catch (error) {
+        configApplyFailed = true
         console.warn('[mysql-sync] 应用用户配置失败:', error)
       }
     }
@@ -372,7 +377,7 @@ export class MysqlSyncService {
       ...createRecordIndex(remoteRecords)
     }
     const plan = diffDatasetForPush(nextBaselineSource, pushBaseline, { now: this.now() })
-    const configToPush = configBuild?.status === 'ok' && configBuild.bytes && configBuild.checksum
+    const configToPush = !configApplyFailed && configBuild?.status === 'ok' && configBuild.bytes && configBuild.checksum
       ? {
           collection: MYSQL_SETTINGS_SYNC_COLLECTION,
           recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,
@@ -417,7 +422,19 @@ export class MysqlSyncService {
 
     // 6. 记状态：基线取本机当前全量（此刻本机与远端一致），游标只前进
     const nextBaseline = createRecordIndex(datasetToRecords(nextBaselineSource))
-    if (configBuild?.checksum) {
+    if (configApplyFailed) {
+      // 基线必须反映远端真实状态；写成本机指纹会掩盖「配置还没恢复」这件事
+      if (latestConfigRow) {
+        nextBaseline[configIndexKey] = {
+          collection: MYSQL_SETTINGS_SYNC_COLLECTION,
+          recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,
+          contentHash: latestConfigRow.contentHash,
+          deleted: false
+        }
+      } else if (configBaseline) {
+        nextBaseline[configIndexKey] = configBaseline
+      }
+    } else if (configBuild?.checksum) {
       nextBaseline[configIndexKey] = {
         collection: MYSQL_SETTINGS_SYNC_COLLECTION,
         recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,

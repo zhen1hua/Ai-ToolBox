@@ -23,7 +23,7 @@ import {
   type SettingSyncRecord,
   type SettingsSyncPayload
 } from '@shared/settings-sync-payload';
-import { getSyncableSettings } from '@shared/settings-sync-registry';
+import { getSyncableSettings, type SettingsSyncEntry } from '@shared/settings-sync-registry';
 import type {
   SettingsSyncAdapter,
   SettingsSyncCloudAdapter
@@ -221,16 +221,12 @@ export class SettingsSyncService {
     const merged = mergeSettingsSyncRecords(local, remotePayload.records);
     const byId = new Map(getSyncableSettings().map(entry => [entry.id, entry]));
 
-    for (const id of merged.appliedIds) {
-      const record = merged.records.find(r => r.id === id);
-      const entry = byId.get(id);
-      if (!record || !entry) continue;
-      await this.adapter.write(entry, record.value);
-    }
-
     // 合并后的值成为本机新基线：即便本地胜出，也刷新元数据时间戳，
     // 避免下次上传把「刚裁决过」的条目当成新改动反复触发。
-    const meta: Record<string, { checksum: string; updatedAt: string; deviceId: string }> = {};
+    // 注意是合并写回而不是整体替换：快照里没带的条目不能丢掉改动元数据。
+    const meta: Record<string, { checksum: string; updatedAt: string; deviceId?: string }> = {
+      ...(await this.adapter.getChecksumMeta())
+    };
     const appliedSet = new Set(merged.appliedIds);
     for (const record of merged.records) {
       const winner = appliedSet.has(record.id)
@@ -242,6 +238,27 @@ export class SettingsSyncService {
         deviceId: winner?.deviceId ?? record.deviceId
       };
     }
+
+    const written: Array<{ entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }> = [];
+    try {
+      for (const id of merged.appliedIds) {
+        const record = merged.records.find(r => r.id === id);
+        const entry = byId.get(id);
+        if (!record || !entry) continue;
+        const previous = await this.adapter.read(entry);
+        await this.adapter.write(entry, record.value);
+        written.push({ entry, previous: previous?.value, hadValue: previous !== null });
+      }
+    } catch (error) {
+      // 中途失败必须回滚已写入的条目；否则会留下半套配置 + 旧基线，
+      // 下一轮同步把半套配置当成本机新改动传播到所有设备。
+      await this.rollbackWrites(written);
+      return {
+        status: 'invalid', appliedIds: [], added: 0, updated: 0, kept: 0,
+        reason: `应用配置失败：${error instanceof Error ? error.message : String(error)}`
+      };
+    }
+
     await this.adapter.setChecksumMeta(meta);
 
     return {
@@ -284,19 +301,33 @@ export class SettingsSyncService {
 
     const syncableIds = new Set(getSyncableSettings().map(entry => entry.id));
     const byId = new Map(getSyncableSettings().map(entry => [entry.id, entry]));
-    const meta: Record<string, { checksum: string; updatedAt: string; deviceId: string }> = {};
+    // 合并写回旧元数据：包里没带的条目不能被清掉时间戳，否则下次会被误判为新改动
+    const meta: Record<string, { checksum: string; updatedAt: string; deviceId?: string }> = {
+      ...(await this.adapter.getChecksumMeta())
+    };
     const appliedIds: string[] = [];
+    const written: Array<{ entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }> = [];
 
-    for (const record of payload.records) {
-      if (!syncableIds.has(record.id)) continue;
-      const entry = byId.get(record.id);
-      if (!entry) continue;
-      await this.adapter.write(entry, record.value);
-      appliedIds.push(record.id);
-      meta[record.id] = {
-        checksum: createSettingChecksum(record.value),
-        updatedAt: record.updatedAt,
-        deviceId: record.deviceId
+    try {
+      for (const record of payload.records) {
+        if (!syncableIds.has(record.id)) continue;
+        const entry = byId.get(record.id);
+        if (!entry) continue;
+        const previous = await this.adapter.read(entry);
+        await this.adapter.write(entry, record.value);
+        written.push({ entry, previous: previous?.value, hadValue: previous !== null });
+        appliedIds.push(record.id);
+        meta[record.id] = {
+          checksum: createSettingChecksum(record.value),
+          updatedAt: record.updatedAt,
+          deviceId: record.deviceId
+        };
+      }
+    } catch (error) {
+      await this.rollbackWrites(written);
+      return {
+        status: 'invalid', appliedIds: [], added: 0, updated: 0, kept: 0,
+        reason: `导入配置失败：${error instanceof Error ? error.message : String(error)}`
       };
     }
 
@@ -324,6 +355,23 @@ export class SettingsSyncService {
     const download = await this.download();
     const upload = await this.upload();
     return { upload, download };
+  }
+
+  /**
+   * 回滚已经写入的条目。适配器没有删除接口，原本不存在的条目无法回退到「无值」，
+   * 这种情况只能保证元数据不被污染，并在调用方返回明确的失败结果。
+   */
+  private async rollbackWrites(
+    written: Array<{ entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }>
+  ): Promise<void> {
+    for (const item of written.reverse()) {
+      if (!item.hadValue) continue;
+      try {
+        await this.adapter.write(item.entry, item.previous);
+      } catch {
+        // 尽力回滚；失败时旧值仍在元数据里，下一轮采集会按内容变化重新裁决
+      }
+    }
   }
 
   /** 粗略判断值里有没有敏感字段（用于无口令时的安全拦截） */
