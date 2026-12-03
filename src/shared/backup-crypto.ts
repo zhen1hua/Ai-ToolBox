@@ -27,7 +27,6 @@ export const ENCRYPTED_VALUE_PREFIX = 'enc:v1:';
 export const DEFAULT_PBKDF2_ITERATIONS = 210_000;
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
-
 export type BackupEncryptionAlgorithm = 'AES-256-GCM';
 export type BackupEncryptionKdf = 'PBKDF2';
 export type BackupEncryptionHash = 'SHA-256';
@@ -95,7 +94,10 @@ function normalizeFieldName(name: string): string {
 }
 
 /** 收集 data 里所有需要加密的字段引用；跳过已是密文的值 */
-function collectSensitiveFields(data: unknown): { holder: Record<string, any>; key: string }[] {
+function collectSensitiveFields(
+  data: unknown,
+  shouldEncrypt?: (field: string) => boolean
+): { holder: Record<string, any>; key: string }[] {
   const found: { holder: Record<string, any>; key: string }[] = [];
   const visited = new WeakSet<object>();
 
@@ -110,7 +112,10 @@ function collectSensitiveFields(data: unknown): { holder: Record<string, any>; k
     if (visited.has(value)) return;
     visited.add(value);
     for (const [key, child] of Object.entries(value)) {
-      if (SENSITIVE_FIELD_NAMES.has(normalizeFieldName(key))
+      const isSensitive = shouldEncrypt
+        ? shouldEncrypt(key)
+        : SENSITIVE_FIELD_NAMES.has(normalizeFieldName(key));
+      if (isSensitive
         && typeof child === 'string' && child && !isEncryptedValue(child)) {
         found.push({ holder: value, key });
         continue;
@@ -178,7 +183,7 @@ export async function encryptBackupData<T>(
   password: string,
   options: { iterations?: number; shouldEncrypt?: (field: string) => boolean } = {}
 ): Promise<EncryptedBackupResult<T>> {
-  const fields = collectSensitiveFields(data);
+  const fields = collectSensitiveFields(data, options.shouldEncrypt);
   if (fields.length === 0) {
     // 没有敏感字段时无需口令，明文数据直接返回（提示词/分类备份照常工作）
     return { data, encryption: undefined, fieldCount: 0 };
@@ -191,7 +196,7 @@ export async function encryptBackupData<T>(
   const key = await deriveKey(password, salt, iterations);
   // 深拷贝：数组/对象都复制，密文替换只发生在新对象上
   const cloned = cloneForEncryption(data);
-  const clonedFields = collectSensitiveFields(cloned);
+  const clonedFields = collectSensitiveFields(cloned, options.shouldEncrypt);
 
   for (const { holder, key: fieldKey } of clonedFields) {
     const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));

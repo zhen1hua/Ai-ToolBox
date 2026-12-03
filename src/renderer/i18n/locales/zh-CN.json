@@ -582,6 +582,9 @@
     "syncSettingsLanDone": "已广播到已配对设备",
     "syncSettingsNothing": "没有可同步的设置",
     "syncSettingsFailed": "设置同步失败",
+    "syncSettingsLanNoPeer": "局域网广播失败：没有已配对且在线的设备",
+    "syncSettingsLanSendFailed": "局域网广播失败：发送出错",
+    "syncSettingsLanNothing": "局域网没有可同步的设置",
     "syncResult": {
       "downloaded": "已下载",
       "merged": "已合并",

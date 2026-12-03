@@ -582,6 +582,9 @@
     "syncSettingsLanDone": "已廣播到已配對裝置",
     "syncSettingsNothing": "沒有可同步的設定",
     "syncSettingsFailed": "設定同步失敗",
+    "syncSettingsLanNoPeer": "區域網廣播失敗：沒有已配對且在線的裝置",
+    "syncSettingsLanSendFailed": "區域網廣播失敗：傳送出錯",
+    "syncSettingsLanNothing": "區域網沒有可同步的設定",
     "syncResult": {
       "downloaded": "已下載",
       "merged": "已合併",

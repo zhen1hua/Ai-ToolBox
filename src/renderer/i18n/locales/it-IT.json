@@ -582,6 +582,9 @@
     "syncSettingsLanDone": "Trasmesso ai dispositivi associati",
     "syncSettingsNothing": "Nessuna impostazione da sincronizzare",
     "syncSettingsFailed": "Sincronizzazione impostazioni non riuscita",
+    "syncSettingsLanNoPeer": "Broadcast LAN fallito: nessun dispositivo associato online",
+    "syncSettingsLanSendFailed": "Broadcast LAN fallito: errore di invio",
+    "syncSettingsLanNothing": "Nessuna impostazione da sincronizzare via LAN",
     "syncResult": {
       "downloaded": "Sincronizzazione completata: i dati locali sono stati aggiornati",
       "merged": "Sincronizzazione completata: i dati locali e cloud sono stati uniti",

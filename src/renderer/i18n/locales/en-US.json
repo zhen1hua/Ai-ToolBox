@@ -582,6 +582,9 @@
     "syncSettingsLanDone": "Broadcast to paired devices",
     "syncSettingsNothing": "Nothing to sync",
     "syncSettingsFailed": "Settings sync failed",
+    "syncSettingsLanNoPeer": "LAN broadcast failed: no paired device online",
+    "syncSettingsLanSendFailed": "LAN broadcast failed: send error",
+    "syncSettingsLanNothing": "Nothing to sync over LAN",
     "syncResult": {
       "downloaded": "Sync complete — local data was updated",
       "merged": "Sync complete — local and cloud data were merged",

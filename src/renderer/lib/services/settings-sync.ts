@@ -65,6 +65,8 @@ export interface SettingsSyncBroadcastResult {
   ok: boolean;
   /** 投递到的设备数，或失败原因 */
   detail: string;
+  /** 失败原因分类，便于 UI 给出针对性提示 */
+  reason?: 'no-password' | 'no-changes' | 'send-failed';
 }
 
 /**
@@ -74,10 +76,10 @@ export interface SettingsSyncBroadcastResult {
 export async function broadcastSettingsToPeers(): Promise<SettingsSyncBroadcastResult> {
   const built = await makeService().buildOutgoingBytes();
   if (built.status === 'no-password') {
-    return { ok: false, detail: '未设置备份口令，拒绝广播明文设置' };
+    return { ok: false, detail: '未设置备份口令，拒绝广播明文设置', reason: 'no-password' };
   }
   if (built.status === 'no-changes' || !built.bytes) {
-    return { ok: false, detail: '没有可同步的设置项' };
+    return { ok: false, detail: '没有可同步的设置项', reason: 'no-changes' };
   }
   // byte -> base64（用分块 String.fromCharCode 避免大数组栈溢出）
   let binary = '';
@@ -87,9 +89,14 @@ export async function broadcastSettingsToPeers(): Promise<SettingsSyncBroadcastR
   }
   const base64 = btoa(binary);
   const result = await window.electronAPI.lanClipboard.sendSettingsSync(base64);
-  return result.success
-    ? { ok: true, detail: '已发送给所有已配对设备' }
-    : { ok: false, detail: result.error ?? '发送失败' };
+  if (!result.success) {
+    return { ok: false, detail: result.error ?? '发送失败', reason: 'send-failed' };
+  }
+  // 发出去了但一台设备都没收到（例如没有已配对在线设备），也要让用户知道
+  if (result.delivered === 0) {
+    return { ok: false, detail: '没有已配对且在线的设备', reason: 'send-failed' };
+  }
+  return { ok: true, detail: `已发送给 ${result.delivered} 台已配对设备` };
 }
 
 /**

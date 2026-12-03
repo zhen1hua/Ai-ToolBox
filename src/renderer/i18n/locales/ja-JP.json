@@ -582,6 +582,9 @@
     "syncSettingsLanDone": "ペアリング済みデバイスにブロードキャストしました",
     "syncSettingsNothing": "同期する設定がありません",
     "syncSettingsFailed": "設定の同期に失敗しました",
+    "syncSettingsLanNoPeer": "LAN ブロードキャスト失敗: ペアリング済みオンライン デバイスなし",
+    "syncSettingsLanSendFailed": "LAN ブロードキャスト失敗: 送信エラー",
+    "syncSettingsLanNothing": "LAN で同期する設定がありません",
     "syncResult": {
       "downloaded": "ダウンロードしました",
       "merged": "マージしました",

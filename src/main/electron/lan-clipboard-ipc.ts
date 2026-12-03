@@ -163,7 +163,7 @@ export function registerLanClipboardIpcHandlers(service: LanClipboardService = l
       const result = service.sendSettingsSnapshot(contentBase64);
       if (result.error) return { success: false, error: result.error };
       if (result.delivered === 0) return { success: false, error: '没有已连接且已配对的设备' };
-      return { success: true };
+      return { success: true, delivered: result.delivered };
     }
   );
 

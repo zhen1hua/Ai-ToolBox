@@ -114,6 +114,15 @@ async function startBackgroundServices(): Promise<void> {
     console.warn('[Main] 自动备份自启动失败（不影响应用使用）:', error);
   }
 
+  // 设置同步调度：与自动备份共用同一组开关与间隔设置，失败只记录不影响其它服务
+  try {
+    const { createSettingsSyncScheduler } = await import('@renderer/lib/services/settings-sync-scheduler');
+    const { AppSettingsService } = await import('@renderer/lib/services/app-settings.service');
+    await createSettingsSyncScheduler(AppSettingsService.getInstance()).start();
+  } catch (error) {
+    console.warn('[Main] 设置同步自动调度启动失败（不影响应用使用）:', error);
+  }
+
   // MySQL 同步：只有桌面端能连库，且必须先保存过配置并启用
   if (PlatformDetector.isElectron()) {
     try {

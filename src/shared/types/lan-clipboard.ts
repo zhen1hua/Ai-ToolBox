@@ -115,4 +115,6 @@ export interface LanClipboardConfigPatch {
 export interface LanClipboardActionResult {
   success: boolean
   error?: string
+  /** 实际投递到的设备数（仅设置快照广播会填） */
+  delivered?: number
 }

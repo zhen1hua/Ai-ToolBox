@@ -726,19 +726,34 @@ const syncSettingsNow = async () => {
     loading.value.syncSettings = true;
     try {
         const notes: string[] = [];
+        const warnings: string[] = [];
         const storageId = primaryStorage.value?.id;
         if (storageId) {
             const result = await syncSettingsToStorage(storageId);
             if (result.upload.status === 'no-password') {
-                notes.push(t('dataSync.syncSettingsNoPassword'));
+                warnings.push(t('dataSync.syncSettingsNoPassword'));
             } else if (result.download.status === 'downloaded') {
                 notes.push(t('dataSync.syncSettingsCloudDone'));
+            } else if (result.download.status === 'invalid') {
+                warnings.push(t('dataSync.syncSettingsFailed'));
             }
         }
         const lan = await broadcastSettingsToPeers();
-        if (lan.ok) notes.push(t('dataSync.syncSettingsLanDone'));
+        if (lan.ok) {
+            notes.push(t('dataSync.syncSettingsLanDone'));
+        } else if (lan.reason === 'no-password') {
+            // 云通道已经提示过口令缺失，这里不重复打扰
+            if (!storageId) warnings.push(t('dataSync.syncSettingsNoPassword'));
+        } else if (lan.reason === 'no-changes') {
+            if (notes.length === 0) notes.push(t('dataSync.syncSettingsLanNothing'));
+        } else if (lan.reason === 'send-failed') {
+            warnings.push(t('dataSync.syncSettingsLanSendFailed'));
+        } else {
+            warnings.push(t('dataSync.syncSettingsLanNoPeer'));
+        }
         if (notes.length > 0) message.success(notes.join('；'));
-        else message.info(t('dataSync.syncSettingsNothing'));
+        if (warnings.length > 0) message.warning(warnings.join('；'));
+        if (notes.length === 0 && warnings.length === 0) message.info(t('dataSync.syncSettingsNothing'));
     } catch (error) {
         console.error('[settings-sync] 手动同步失败:', error);
         message.error(t('dataSync.syncSettingsFailed'));

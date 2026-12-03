@@ -20,6 +20,7 @@ import {
   readBackupEncryption,
   type BackupEncryptionMeta
 } from './backup-crypto';
+import { isSensitiveFieldName } from './sensitive-field-rules';
 import {
   createStableChecksum
 } from './data-checksum';
@@ -132,7 +133,9 @@ export async function buildSettingsSyncPayload(
 
   // encryptBackupData 只在存在敏感字段时才需要口令；无敏感字段时原样返回
   const encrypted = await encryptBackupData(plain, input.password ?? '', {
-    ...(input.iterations !== undefined ? { iterations: input.iterations } : {})
+    ...(input.iterations !== undefined ? { iterations: input.iterations } : {}),
+    // 用统一规则判定敏感字段，避免 webdavPassword / apiToken 这类命名漏加密
+    shouldEncrypt: isSensitiveFieldName
   });
   const result = encrypted.data as SettingsSyncPayload;
   if (encrypted.encryption) result.encryption = encrypted.encryption;
@@ -273,19 +276,13 @@ export function mergeSettingsSyncRecords(
  * backup-crypto 的敏感字段名集合里，否则该字段会被明文上传。
  * 测试调用它防止「登记了 secretFields 但加密不认识」的安全漏洞。
  */
-const KNOWN_SECRET_FIELD_NAMES = new Set([
-  'apikey', 'secretkey', 'accesskeyid', 'accesskeysecret',
-  'accesstoken', 'refreshtoken', 'authorization',
-  'token', 'password', 'passphrase'
-]);
-
 export function validateSecretFieldsCovered(): string[] {
   const problems: string[] = [];
   for (const entry of getSyncableSettings()) {
     for (const fieldPath of entry.secretFields) {
       if (fieldPath === '*') continue; // device-local 条目，不同步
       const leaf = fieldPath.split('.').pop()?.replace(/\[\]$/, '') ?? '';
-      if (!KNOWN_SECRET_FIELD_NAMES.has(leaf.toLowerCase().replace(/[-_]/g, ''))) {
+      if (!isSensitiveFieldName(leaf)) {
         problems.push(`${entry.id}: secretFields "${fieldPath}" 的字段名 "${leaf}" 不被加密器识别，会明文上传`);
       }
     }
