@@ -1,0 +1,269 @@
+# 工程规范：踩坑与防复发清单
+
+这份文档记录在本项目里**真实踩过、且容易再次踩**的坑。
+每条都给出「现象 → 根因 → 正确做法」，供后续开发（含 AI 协作）查阅。
+
+新增条目时请写清**可复现的现象**，不要只写结论。
+
+---
+
+## 一、文件写入与换行符
+
+### 1.1 Windows 下 Python 写文件会把 LF 变成 CRLF
+
+**现象**：`user-facing-copy-locales.test.ts` 报
+`expected '{...}' to be '{...}'`，diff 里看不出内容差异，只有换行符不同。
+
+**根因**：`open(path, 'w')` 在 Windows 上做换行符转换，把 `\n` 写成 `\r\n`。
+而该测试断言 locale 文件内容**必须严格等于**
+`JSON.stringify(messages, null, 2) + '\n'`（即 LF）。
+
+**正确做法**：改完 locale JSON 后校验换行符，有 CRLF 就转回：
+
+```python
+data = open(p, 'rb').read().replace(b'\r\n', b'\n')
+open(p, 'wb').write(data)
+```
+
+写文件时用 `open(p, 'w', encoding='utf-8', newline='')` 可避免转换。
+
+### 1.2 locale JSON 有 canonical 格式要求
+
+`src/renderer/i18n/locales/*.json` 必须满足：
+
+- 内容严格等于 `JSON.stringify(messages, null, 2) + '\n'`（2 空格缩进、末尾换行、LF）
+- **同一文件里不能有重复键**——JSON 解析时后者覆盖前者，但文件内容不再等于 stringify 输出，
+  测试照样失败
+- 键的**顺序不要求固定**（测试只比对 stringify 结果，不检查顺序），但插入时插在同组键附近便于维护
+- 最稳的改法：「读 JSON → 去重（保留最后一次赋值）→ 按预期顺序重排 →
+  `json.dumps(ensure_ascii=False, indent=2) + '\n'` 写回 → 校验 `CRLF=0`」
+
+---
+
+## 二、Shell 与脚本
+
+### 2.1 Bash heredoc 里的反引号会被当命令执行
+
+**现象**：用 `bash -c "python - <<'EOF' ... EOF"` 传一段含反引号的 Markdown，
+结果文档内容被吃空（反引号包裹的部分变成空），**并且在项目根目录创建出一堆 0 字节中文垃圾文件**
+（如 `解密`、`写云端对象`、`备份成功`）。
+
+**根因**：反引号是 shell 的命令替换符，`$(...)` / 反引号内的内容会被执行，
+执行结果被重定向成文件。
+
+**正确做法**：**Markdown 文档一律用 Write 工具写**，不要经由 shell 传。
+需要脚本处理文件时，把脚本本身写成文件（Write）再执行，不要用 heredoc 内联长文本。
+
+### 2.2 Git Bash 会改写类 Unix 风格的参数
+
+**现象**：`rm -rf`、`ls -S` 等参数被改写，行为异常。
+
+**正确做法**：
+
+```bash
+export MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1
+```
+
+### 2.3 中文文件名在 Python / Git Bash 下可能看不见
+
+**现象**：`git status` 显示有未跟踪的中文文件，但 `ls` 和 Python `os.path.isfile()` 都找不到。
+
+**根因**：文件名的编码视角不一致（git 用 UTF-8，Windows Python 默认 GBK）。
+
+**正确做法**：用 `os.listdir()` 遍历后按字节判断（`name.encode('utf-8','surrogateescape')`），
+不要用硬编码的中文字面量去拼路径。
+
+---
+
+## 三、Git
+
+### 3.1 本项目有两个远端，push 前先确认目标
+
+| 远端 | 地址 | 用途 |
+|---|---|---|
+| `origin` | `yarin-zhang/AI-Gist` | **原作者的仓库，永不推送** |
+| `backup` | `zhen1hua/Ai-ToolBox` | 本项目自己的备份远端 |
+
+**推 `backup` 时可能需要绕过代理**（仓库 `.git/config` 里给 `backup` 配了
+`remote.backup.proxy`，当代理软件没运行时该端口不通）：
+
+```bash
+git -c remote.backup.proxy= push backup feature/backup-file-sync
+```
+
+### 3.2 分批提交要保证每个 commit 独立可测
+
+当第二批要改第一批的文件时，不要把两批混在一个 commit 里。
+做法：临时回退第二批对第一批文件的增量 → 单独跑第一批测试 → 提交第一批 →
+恢复增量 → 跑第二批测试 → 提交第二批。
+
+---
+
+## 四、测试
+
+### 4.1 jsdom 环境没有 `crypto.subtle`
+
+**现象**：加密相关测试报「当前环境不支持 Web Crypto」。
+
+**根因**：`test/setup.ts` 的 `beforeEach` 会调用 `setupTestEnvironment()`，
+后者在 `test/helpers/test-utils.ts:388` 用只有 `getRandomValues`、**没有 `subtle`**
+的假对象覆盖 `globalThis.crypto`。
+`beforeAll` 里注入的会在每个用例开始时被覆盖掉，所以必须在用例内部注入。
+
+**正确做法**：在**每个需要加密的用例内部**重新注入完整 webcrypto：
+
+```ts
+import { webcrypto } from 'node:crypto';
+function useWebCrypto(): void {
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+}
+it('...', async () => { useWebCrypto(); /* ... */ });
+```
+
+### 4.2 `decryptBackupData` 的第三个参数是必需的
+
+**现象**：解密后取字段全是 `undefined`，看起来像「加密逻辑坏了」。
+
+**根因**：签名是 `decryptBackupData(data, password, encryption)`。
+漏传 `encryption` 时命中 `if (!encryption) return data;`，**原样返回不报错**。
+
+**正确用法**：
+
+```ts
+const enc = await encryptBackupData(plain, pwd);
+const dec = await decryptBackupData(enc.data, pwd, enc.encryption);
+```
+
+### 4.3 子串断言会误报
+
+**现象**：断言「明文里不含 `VAL-1`」失败，但实际已经加密了。
+
+**根因**：`VAL-1` 是 `VAL-10`、`VAL-11` 的前缀，`text.includes('VAL-1')` 会命中。
+
+**正确做法**：测试值用带前后哨兵的唯一串，例如 `~#VAL-1#~`。
+
+### 4.4 fake timers 下 `setTimeout` 不会自动推进
+
+定时器测试必须显式推进，且**不要用 `await Promise.resolve()` 代替真实异步**——
+那样测不出并发问题。用可控的门闩（promise + 手动 resolve）来精确控制时序。
+
+### 4.5 全量测试有预存基线失败，判断回归要看「逐文件对比」
+
+当前基线：**17 个文件 / 22 个用例失败**（i18n 文案、locale JSON、UI 布局契约、
+base-database-schema、cloud-sync 文案类）。这些是改名遗留问题，与新功能无关。
+
+**判断新改动是否引入回归，不要只看总数**，要逐文件对比：
+
+```python
+# 剥掉 ANSI 转义码后按文件统计 FAIL 行数，与基线日志对比
+```
+
+### 4.6 单跑通过、全量跑失败 → 是测试间污染
+
+先单独跑该文件确认。若单跑绿、全量红，是并行执行时的偶发污染，不是真回归。
+
+---
+
+## 五、加密与安全
+
+### 5.1 敏感字段按**精确字段名**匹配会漏
+
+`backup-crypto.ts` 原先只认 `password` / `token` / `apiKey` 等精确名。
+`webdavPassword` / `apiToken` / `clientSecret` / `dbPwd` / `passwd` /
+`credential` / `privateKey` **都不会被加密 → 会明文上云**。
+
+**现状**：判定规则统一在 `src/shared/sensitive-field-rules.ts`（精确名单 + 后缀规则），
+`backup-crypto.ts` 通过 `shouldEncrypt` 回调接入。
+
+**新增配置项时**：如果用了新的密钥字段命名，往该文件的后缀列表补一条，
+并确认 `test/backup/backup-crypto-should-encrypt.test.ts` 仍全绿。
+
+### 5.2 `shouldEncrypt` 扩展点要保证加解密对称
+
+加密与解密**共用** `collectSensitiveFields`；解密侧另按 `enc:v1:` 前缀扫描密文，
+不依赖字段名。所以扩展点加在 `collectSensitiveFields` 内部即可两侧同时生效。
+
+### 5.3 局域网通道只认已配对设备
+
+设置快照、剪贴板内容都只投递给 `peer.paired` 的在线设备；
+未配对设备发来的快照直接拒绝（覆盖本机配置比剪贴板更敏感）。
+设置快照**不写系统剪贴板、不进历史**。
+
+---
+
+## 六、跨进程 API 契约
+
+### 6.1 改 IPC 后要同时改三处
+
+`src/main/electron/*-ipc.ts`（handler） → `src/main/preload.ts`（暴露） →
+`src/shared/types/electron-api.ts`（类型）。漏一处 `tsc` 会报错，
+但漏改 preload 的**参数形状**（推对象 vs 推两个参数）`tsc` 可能查不出来。
+
+### 6.2 新增 handler 单独注册，别改既有函数的 handler 数量
+
+`test/electron/mysql-sync-ipc.test.ts` 断言了 `registerMysqlSyncIpcHandlers`
+注册的 handler 数量。新增 handler 时另起一个注册函数（如
+`registerMysqlSyncSettingsSyncIpc`），在 `ipc-handlers.ts` 里单独调用。
+
+### 6.3 Electron 主进程 / 渲染进程两侧都要能读写配置
+
+主进程持有的配置文件（MySQL 配置等）在渲染层拿不到明文密码时，
+需要新增一个**只读** IPC 供特定用途（如设置同步采集），
+不要改动既有的脱敏返回结构。
+
+---
+
+## 七、设置同步
+
+### 7.1 新增设置存储点必须登记
+
+`src/shared/settings-sync-registry.ts` 是设置存储点的唯一登记表。
+新增任何设置存储（配置文件、localStorage key、IndexedDB 表内键）后，
+`test/settings/settings-sync-registry.test.ts` 会**变红**，必须登记或写明豁免理由。
+
+登记表机制双向生效：新增未登记 → 红；登记了已删除的键 → 也红。
+
+### 7.2 分类语义
+
+| 策略 | 含义 |
+|---|---|
+| `sync` | 参与同步，跨设备生效 |
+| `device-local` | 机器专属，不同步（需填 `reason`） |
+| `runtime` | 运行时状态，不同步（需填 `reason`） |
+| `data-sync` | 已由业务数据同步通道覆盖，不重复搬运 |
+
+### 7.3 机器专属字段用 `deviceLocalFields` 声明
+
+采集时会自动剔除（窗口位置、开机自启等），不上传。
+
+---
+
+## 八、打包
+
+### 8.1 `fs.cpSync` 在部分宿主环境会静默崩溃
+
+现象：进程 exit 127，拷贝步骤被跳过 → 打包产物缺文件 → 安装版启动即报
+`Cannot find module '../../renderer/design-tokens.json'`。
+
+**正确做法**：`scripts/build.js` 用 `copyDirRecursive()`（`mkdir + readdir + copyFile`
+手动递归），不使用 `fs.cpSync`。改动时注意 `dev-server.js` 里也有同样的拷贝逻辑。
+
+### 8.2 打包后必须做 md5 一致性校验
+
+不一致就 `exit 1`。否则「源码改了、包里没改」这类问题极难察觉。
+
+### 8.3 环境依赖要随包
+
+客户机不应被要求装 Python / Node 等。`resources/python-runtime/` 放
+Python 3.11.9 embeddable；探测时用多候选 + `--version` 校验，不硬编码路径。
+
+---
+
+## 九、协作约定
+
+- 面向用户的文案**一律中文**，5 个 locale 文件（zh-CN / zh-TW / en-US / ja-JP / it-IT）同步维护
+- 每次重大更新后询问用户是否做 git 备份，并把更新内容写入 `docs/plan/`
+- 任务前先 `git status`；工作区不干净先告知，不擅自提交 / stash / 丢弃
+- 不在 `main` / `master` 直接改代码，先建 `feature/<简短描述>`
+- 禁止自动 `git push` / `rebase` / `reset --hard` / `clean -fd` / force push，
+  除非用户明确要求
