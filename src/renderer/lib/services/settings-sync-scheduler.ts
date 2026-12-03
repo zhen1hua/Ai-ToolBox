@@ -6,21 +6,30 @@
  *   - 云同步：业务数据同步，失败要重试
  *   - 设置同步：设置项同步，失败下一轮再来，不该拖垮数据同步
  *
- * 间隔与开关复用「自动备份」已有的设置项（cloud.backup.auto.enabled /
- * cloud.backup.auto.intervalMinutes），这样用户不需要再学一套「自动同步设置」的开关，
- * 且两边节奏一致。代价是自动备份默认间隔是 360 分钟，对设置同步偏慢——
- * 用户调整自动备份间隔时，设置同步会跟着变。
+ * 间隔与开关是设置同步**自己**的设置项
+ * （`settings.sync.auto.enabled` / `settings.sync.auto.intervalMinutes`），
+ * 与自动备份的间隔相互独立——调整备份频率不该改变设置同步的节奏。
  */
 
-import {
-  AUTO_BACKUP_ENABLED_SETTING_KEY,
-  AUTO_BACKUP_INTERVAL_SETTING_KEY,
-  DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES,
-  MIN_AUTO_BACKUP_INTERVAL_MINUTES,
-  MAX_AUTO_BACKUP_INTERVAL_MINUTES
-} from './automatic-backup.service';
 import type { AppSettingsService } from './app-settings.service';
 import { broadcastSettingsToPeers, syncSettingsToStorage } from './settings-sync';
+
+/**
+ * 设置同步自己的开关与间隔设置项。
+ *
+ * 早先版本复用了自动备份的 `cloud.backup.auto.*`，导致用户调整备份频率时
+ * 设置同步也跟着变——两者语义完全不同，节奏应该各自独立。
+ */
+export const SETTINGS_SYNC_ENABLED_SETTING_KEY = 'settings.sync.auto.enabled';
+export const SETTINGS_SYNC_INTERVAL_SETTING_KEY = 'settings.sync.auto.intervalMinutes';
+
+/** 默认 15 分钟，与云同步的默认节奏一致 */
+export const DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES = 15;
+export const MIN_SETTINGS_SYNC_INTERVAL_MINUTES = 5;
+export const MAX_SETTINGS_SYNC_INTERVAL_MINUTES = 1440;
+
+/** 间隔预设（分钟） */
+export const SETTINGS_SYNC_INTERVAL_PRESETS = [5, 10, 15, 30, 60, 120, 360, 720, 1440] as const;
 
 export type SettingsSyncTrigger = 'startup' | 'interval' | 'manual';
 
@@ -59,7 +68,7 @@ export class SettingsSyncScheduler {
   private stopped = false;
   private status: SettingsSyncSchedulerStatus = {
     enabled: false,
-    intervalMinutes: DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES
+    intervalMinutes: DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES
   };
 
   constructor(deps: SettingsSyncSchedulerDeps) {
@@ -74,29 +83,65 @@ export class SettingsSyncScheduler {
     return SettingsSyncScheduler.instance;
   }
 
-  /** 读取开关与间隔（沿用自动备份那一组设置，避免新增概念） */
+  /** 读取开关与间隔（设置同步自己的设置项） */
   async readSettings(): Promise<{ enabled: boolean; intervalMinutes: number }> {
     try {
       const enabled = await this.deps.settings.getBooleanValue(
-        AUTO_BACKUP_ENABLED_SETTING_KEY,
+        SETTINGS_SYNC_ENABLED_SETTING_KEY,
         true
       );
       const minutes = await this.deps.settings.getNumberValue(
-        AUTO_BACKUP_INTERVAL_SETTING_KEY,
-        DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES
+        SETTINGS_SYNC_INTERVAL_SETTING_KEY,
+        DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES
       );
       return {
         enabled: enabled !== false,
         intervalMinutes: this.normalizeMinutes(minutes)
       };
     } catch {
-      return { enabled: false, intervalMinutes: DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES };
+      return { enabled: false, intervalMinutes: DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES };
     }
   }
 
   private normalizeMinutes(minutes: number): number {
-    if (!Number.isFinite(minutes)) return DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES;
-    return Math.min(MAX_AUTO_BACKUP_INTERVAL_MINUTES, Math.max(MIN_AUTO_BACKUP_INTERVAL_MINUTES, Math.round(minutes)));
+    if (!Number.isFinite(minutes)) return DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES;
+    return Math.min(
+      MAX_SETTINGS_SYNC_INTERVAL_MINUTES,
+      Math.max(MIN_SETTINGS_SYNC_INTERVAL_MINUTES, Math.round(minutes))
+    );
+  }
+
+  /** 写入开关 */
+  async setEnabled(enabled: boolean): Promise<void> {
+    await this.deps.settings.setBooleanValue(
+      SETTINGS_SYNC_ENABLED_SETTING_KEY,
+      enabled,
+      '是否启用设置自动同步'
+    );
+    this.status = { ...this.status, enabled };
+    if (enabled) {
+      const { intervalMinutes } = await this.readSettings();
+      this.status = { ...this.status, intervalMinutes };
+      this.stopped = false;
+      this.scheduleNext('startup', 3000);
+    } else {
+      this.stop();
+    }
+  }
+
+  /** 写入间隔（分钟） */
+  async setIntervalMinutes(minutes: number): Promise<void> {
+    const normalized = this.normalizeMinutes(minutes);
+    await this.deps.settings.setNumberValue(
+      SETTINGS_SYNC_INTERVAL_SETTING_KEY,
+      normalized,
+      '设置自动同步间隔（分钟）'
+    );
+    this.status = { ...this.status, intervalMinutes: normalized };
+    // 间隔变了要重新排期，否则要等旧间隔走完才生效
+    if (this.status.enabled && !this.stopped) {
+      this.scheduleNext('interval', normalized * 60 * 1000);
+    }
   }
 
   /** 启动自动同步调度 */

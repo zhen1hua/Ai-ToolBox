@@ -819,7 +819,19 @@
       "parentUuid": "parent category"
     },
     "deviceNameOnPlatform": "XiaomaGuohe Ai-ToolBox on {platform}",
-    "deviceNameWeb": "XiaomaGuohe Ai-ToolBox on the web"
+    "deviceNameWeb": "XiaomaGuohe Ai-ToolBox on the web",
+    "enableSettingsAutoSync": "Auto-sync settings",
+    "settingsAutoSyncDescription": "Syncs settings to the cloud and paired devices on a fixed interval. Changes are picked up on the next cycle.",
+    "settingsAutoSyncInterval": "Settings sync interval",
+    "settingsAutoSyncIntervalDescription": "Allowed range {min}–{hours} hours. Shorter intervals sync sooner but use a little more network.",
+    "settingsAutoSyncEnabled": "Settings auto-sync enabled",
+    "settingsAutoSyncDisabled": "Settings auto-sync disabled",
+    "settingsAutoSyncSaveFailed": "Failed to save the settings auto-sync switch",
+    "settingsSyncIntervalRequired": "Enter a settings sync interval ({min}–{max} minutes)",
+    "settingsSyncIntervalTooShort": "Settings sync interval cannot be under {min} minutes",
+    "settingsSyncIntervalTooLong": "Settings sync interval cannot exceed {hours} hours ({max} minutes)",
+    "settingsSyncIntervalSaved": "Settings sync interval saved: {minutes} minutes",
+    "settingsSyncIntervalSaveFailed": "Failed to save the settings sync interval"
   },
   "databaseStatus": {
     "connectionError": "Couldn't load your data",

@@ -92,7 +92,8 @@
             <UiPanel title="附近的电脑"
                 description="配对后才会同步。配对时两台电脑会显示同一个 6 位码，确认一致再点确认；以后记住不再问。">
                 <p v-if="!peers.length" class="ui-help">
-                    还没有发现设备。确认两台电脑在同一个局域网、都开启了本功能，并且防火墙放行了专用网络。
+                    还没有发现设备。确认两台电脑在同一个局域网、都开启了本功能，并且防火墙放行了专用网络
+                    （本功能用到的端口：设备互联 TCP 43118、设备发现 UDP 43119、手机访问 TCP 43120）。
                 </p>
                 <ul v-else class="lan-clipboard__peers">
                     <li v-for="peer in peers" :key="peer.deviceId" class="lan-clipboard__peer">

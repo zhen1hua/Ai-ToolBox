@@ -819,7 +819,19 @@
       "parentUuid": "上级分类"
     },
     "deviceNameOnPlatform": "{platform} 上的 小马过河Ai-ToolBox",
-    "deviceNameWeb": "网页版 小马过河Ai-ToolBox"
+    "deviceNameWeb": "网页版 小马过河Ai-ToolBox",
+    "enableSettingsAutoSync": "自动同步设置",
+    "settingsAutoSyncDescription": "按固定间隔把设置同步到云端和已配对设备。设置里改动后会在下个周期自动同步。",
+    "settingsAutoSyncInterval": "设置同步间隔",
+    "settingsAutoSyncIntervalDescription": "允许范围 {min}–{hours} 小时。间隔越短，同步越及时，但会多占一点网络。",
+    "settingsAutoSyncEnabled": "已开启设置自动同步",
+    "settingsAutoSyncDisabled": "已关闭设置自动同步",
+    "settingsAutoSyncSaveFailed": "保存设置自动同步开关失败",
+    "settingsSyncIntervalRequired": "请填写设置同步间隔（{min}–{max} 分钟）",
+    "settingsSyncIntervalTooShort": "设置同步间隔不能少于 {min} 分钟",
+    "settingsSyncIntervalTooLong": "设置同步间隔不能超过 {hours} 小时（{max} 分钟）",
+    "settingsSyncIntervalSaved": "设置同步间隔已保存：{minutes} 分钟",
+    "settingsSyncIntervalSaveFailed": "保存设置同步间隔失败"
   },
   "databaseStatus": {
     "connectionError": "数据没能加载",

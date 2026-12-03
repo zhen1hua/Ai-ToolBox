@@ -178,6 +178,16 @@ base-database-schema、cloud-sync 文案类）。这些是改名遗留问题，�
 **新增配置项时**：如果用了新的密钥字段命名，往该文件的后缀列表补一条，
 并确认 `test/backup/backup-crypto-should-encrypt.test.ts` 仍全绿。
 
+**怎么自己核对**：跑 `test/settings/settings-sync-secret-sample.test.ts`，
+会生成 `tmp/settings-sync-upload-sample.json`——那就是云端 `settings-sync/payload.json`
+的真实内容。打开确认密码字段是 `enc:v1:` 开头的密文（而不是明文），非敏感字段（URL、用户名）
+保持明文便于排查。
+
+端到端验证见 `test/settings/settings-sync-secret-e2e.test.ts`：走真实的
+`ElectronSettingsSyncAdapter` → `SettingsSyncService` → `buildSettingsSyncPayload`
+全链路，只 mock 主进程边界（`electronAPI.cloud.getStorageConfigs`），
+覆盖 `password` 现状与 7 种变体命名（`webdavPassword` / `apiToken` / `clientSecret` 等）。
+
 ### 5.2 `shouldEncrypt` 扩展点要保证加解密对称
 
 加密与解密**共用** `collectSensitiveFields`；解密侧另按 `enc:v1:` 前缀扫描密文，
@@ -235,6 +245,48 @@ base-database-schema、cloud-sync 文案类）。这些是改名遗留问题，�
 ### 7.3 机器专属字段用 `deviceLocalFields` 声明
 
 采集时会自动剔除（窗口位置、开机自启等），不上传。
+
+### 7.4 空数组 ≠ 「没有这条设置」
+
+**现象**：新设备收不到云存储配置；同步看似成功但什么都没应用。
+
+**根因**：采集时「本机没有云存储配置文件」返回的是**空数组**，
+而空数组是 truthy，会被当成「有一条空的配置」参与冲突裁决——
+本机那条空配置赢了远端的真实配置，远端被丢弃。
+
+**正确做法**：读取配置类文件时，**空结果要返回 `null`**（表示「这条设置不存在」），
+不要返回空数组/空对象：
+
+```ts
+const configs = await this.api.cloud.getStorageConfigs();
+if (!Array.isArray(configs) || configs.length === 0) return null;
+return configs;
+```
+
+同理，`applyCloudConfigs` 里对 `getStorageConfigs()` 的结果要先判 `Array.isArray` 再 `.map`。
+
+### 7.5 设置同步的间隔开关是独立的
+
+`settings.sync.auto.enabled` / `settings.sync.auto.intervalMinutes` 是设置同步**自己**的设置项。
+早先版本复用了自动备份的 `cloud.backup.auto.*`，导致用户调备份频率时设置同步也跟着变——
+两者语义不同，节奏应各自独立。新增此类开关时按同样原则：**不借用别的功能的设置项**。
+
+### 7.6 局域网通道：本地双实例即可做真机级验证
+
+`test/lan-clipboard/settings-sync-e2e.test.ts` 用**真实 TCP**（`TcpPeerNetwork`，
+`listen(0)` 取随机端口）在本机跑两个服务实例，覆盖真实配对与真实协议编解码。
+
+要点（踩过的坑）：
+
+- 配置必须含 `enabled: true`，否则 `start()` 直接返回、服务根本不起
+- 端口传 `0` 让系统分配，避免和真机上运行的实例撞端口
+- 主动连接用 `service.connectManual(address, port)`，**服务层没有公开的 `dial` 方法**
+- 配对要显式调 `service.requestPairing(deviceId)` 才会建立会话；
+  之后双方各自 `confirmPairing()`，等双方 `paired` 都为 true
+- `getStatus().device.deviceId` 才是设备 id（**没有 `device.id`**）
+- 只 mock 剪贴板适配器（无头环境没有系统剪贴板）与配置存储，其余走真实代码
+
+端口清单与防火墙放行见 [`lan-ports-and-firewall.md`](lan-ports-and-firewall.md)。
 
 ---
 

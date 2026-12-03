@@ -1,18 +1,31 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { SettingsSyncScheduler } from '@renderer/lib/services/settings-sync-scheduler';
+import {
+  SettingsSyncScheduler,
+  SETTINGS_SYNC_ENABLED_SETTING_KEY,
+  SETTINGS_SYNC_INTERVAL_SETTING_KEY,
+  DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES,
+  MIN_SETTINGS_SYNC_INTERVAL_MINUTES,
+  MAX_SETTINGS_SYNC_INTERVAL_MINUTES
+} from '@renderer/lib/services/settings-sync-scheduler';
 
 type Storage = { enabled: boolean; intervalMinutes: number };
 
 class FakeSettings {
   constructor(private store: Storage) {}
   async getBooleanValue(key: string, fallback?: boolean): Promise<boolean> {
-    if (key.endsWith('.auto.enabled')) return this.store.enabled;
+    if (key === SETTINGS_SYNC_ENABLED_SETTING_KEY) return this.store.enabled;
     return fallback ?? false;
   }
   async getNumberValue(key: string, fallback?: number): Promise<number> {
-    if (key.endsWith('.auto.intervalMinutes')) return this.store.intervalMinutes;
+    if (key === SETTINGS_SYNC_INTERVAL_SETTING_KEY) return this.store.intervalMinutes;
     return fallback ?? 0;
+  }
+  async setBooleanValue(key: string, value: boolean): Promise<void> {
+    if (key === SETTINGS_SYNC_ENABLED_SETTING_KEY) this.store.enabled = value;
+  }
+  async setNumberValue(key: string, value: number): Promise<void> {
+    if (key === SETTINGS_SYNC_INTERVAL_SETTING_KEY) this.store.intervalMinutes = value;
   }
 }
 
@@ -60,13 +73,13 @@ describe('设置同步自动调度', () => {
 
   it('间隔被归一化到合法范围', async () => {
     const tooSmall = makeScheduler({ store: { enabled: true, intervalMinutes: 1 } });
-    expect((await tooSmall.scheduler.readSettings()).intervalMinutes).toBeGreaterThanOrEqual(5);
+    expect((await tooSmall.scheduler.readSettings()).intervalMinutes).toBeGreaterThanOrEqual(MIN_SETTINGS_SYNC_INTERVAL_MINUTES);
 
     const tooBig = makeScheduler({ store: { enabled: true, intervalMinutes: 999999 } });
-    expect((await tooBig.scheduler.readSettings()).intervalMinutes).toBeLessThanOrEqual(10080);
+    expect((await tooBig.scheduler.readSettings()).intervalMinutes).toBeLessThanOrEqual(MAX_SETTINGS_SYNC_INTERVAL_MINUTES);
 
     const invalid = makeScheduler({ store: { enabled: true, intervalMinutes: Number.NaN } });
-    expect((await invalid.scheduler.readSettings()).intervalMinutes).toBeGreaterThan(0);
+    expect((await invalid.scheduler.readSettings()).intervalMinutes).toBe(DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES);
   });
 
   it('手动执行会同步所有启用的存储并广播', async () => {
@@ -139,6 +152,68 @@ describe('设置同步自动调度', () => {
 
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
     expect(synced).toEqual([]);
+  });
+
+  it('写入开关会落盘并重新排期', async () => {
+    const store: Storage = { enabled: false, intervalMinutes: 15 };
+    const { scheduler, synced } = makeScheduler({ store });
+    await scheduler.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(synced).toEqual([]);
+
+    await scheduler.setEnabled(true);
+    expect(store.enabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(synced).toEqual(['s1', 's2']);
+  });
+
+  it('关闭开关会停止调度', async () => {
+    const store: Storage = { enabled: true, intervalMinutes: 5 };
+    const { scheduler, synced } = makeScheduler({ store });
+    await scheduler.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    synced.length = 0;
+
+    await scheduler.setEnabled(false);
+    expect(store.enabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(synced).toEqual([]);
+  });
+
+  it('写入间隔会落盘并按新间隔重排', async () => {
+    const store: Storage = { enabled: true, intervalMinutes: 60 };
+    const { scheduler, synced } = makeScheduler({ store });
+    await scheduler.start();
+    await vi.advanceTimersByTimeAsync(3000);
+    synced.length = 0;
+
+    await scheduler.setIntervalMinutes(5);
+    expect(store.intervalMinutes).toBe(5);
+    expect(scheduler.getStatus().intervalMinutes).toBe(5);
+
+    // 新间隔 5 分钟后应触发一次
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    expect(synced).toEqual(['s1', 's2']);
+  });
+
+  it('写入越界间隔会被归一化后落盘', async () => {
+    const store: Storage = { enabled: true, intervalMinutes: 15 };
+    const { scheduler } = makeScheduler({ store });
+    await scheduler.setIntervalMinutes(1);
+    expect(store.intervalMinutes).toBe(MIN_SETTINGS_SYNC_INTERVAL_MINUTES);
+
+    await scheduler.setIntervalMinutes(99999);
+    expect(store.intervalMinutes).toBe(MAX_SETTINGS_SYNC_INTERVAL_MINUTES);
+  });
+
+  it('设置同步的间隔与自动备份的间隔互不影响', async () => {
+    // 两者用不同的设置项 key，调度器只读设置同步自己的
+    const store: Storage = { enabled: true, intervalMinutes: 15 };
+    const { scheduler } = makeScheduler({ store });
+    const read = await scheduler.readSettings();
+    expect(read.intervalMinutes).toBe(15);
+    expect(SETTINGS_SYNC_INTERVAL_SETTING_KEY).not.toContain('backup');
+    expect(SETTINGS_SYNC_ENABLED_SETTING_KEY).not.toContain('backup');
   });
 
   it('执行中的重复调用被跳过（防重入）', async () => {

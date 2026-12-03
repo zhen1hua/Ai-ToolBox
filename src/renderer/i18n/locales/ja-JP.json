@@ -819,7 +819,19 @@
       "parentUuid": "親カテゴリ"
     },
     "deviceNameOnPlatform": "{platform} の 小马过河Ai-ToolBox",
-    "deviceNameWeb": "Web 版 小马过河Ai-ToolBox"
+    "deviceNameWeb": "Web 版 小马过河Ai-ToolBox",
+    "enableSettingsAutoSync": "設定を自動同期",
+    "settingsAutoSyncDescription": "一定間隔で設定をクラウドとペアリング済みデバイスに同期します。変更は次の周期に反映されます。",
+    "settingsAutoSyncInterval": "設定の同期間隔",
+    "settingsAutoSyncIntervalDescription": "設定可能な範囲は {min}〜{hours} 時間です。短いほど早く同期しますが、通信量は少し増えます。",
+    "settingsAutoSyncEnabled": "設定の自動同期を有効にしました",
+    "settingsAutoSyncDisabled": "設定の自動同期を無効にしました",
+    "settingsAutoSyncSaveFailed": "設定の自動同期スイッチの保存に失敗しました",
+    "settingsSyncIntervalRequired": "設定の同期間隔を入力してください（{min}〜{max} 分）",
+    "settingsSyncIntervalTooShort": "設定の同期間隔は {min} 分以上にしてください",
+    "settingsSyncIntervalTooLong": "設定の同期間隔は {hours} 時間（{max} 分）以内にしてください",
+    "settingsSyncIntervalSaved": "設定の同期間隔を保存しました：{minutes} 分",
+    "settingsSyncIntervalSaveFailed": "設定の同期間隔の保存に失敗しました"
   },
   "databaseStatus": {
     "connectionError": "データを読み込めませんでした",

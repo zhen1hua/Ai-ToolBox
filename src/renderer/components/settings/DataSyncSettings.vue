@@ -85,6 +85,23 @@
                     <template #suffix>{{ t('dataSync.minutes') }}</template>
                 </NInputNumber>
             </UiSettingRow>
+            <!-- 设置同步：与数据同步相互独立的开关与间隔 -->
+            <UiSettingRow :title="t('dataSync.enableSettingsAutoSync')" :description="t('dataSync.settingsAutoSyncDescription')">
+                <NSwitch v-model:value="settingsAutoSyncEnabled" :aria-label="t('dataSync.enableSettingsAutoSync')"
+                    @update:value="saveSettingsAutoSyncEnabled" />
+            </UiSettingRow>
+            <UiSettingRow :title="t('dataSync.settingsAutoSyncInterval')">
+                <template #description>
+                    {{ t('dataSync.settingsAutoSyncIntervalDescription', { min: MIN_SETTINGS_SYNC_INTERVAL_MINUTES, hours: MAX_SETTINGS_SYNC_INTERVAL_MINUTES / 60 }) }}
+                    <span v-if="settingsSyncIntervalError" id="settings-sync-interval-error" class="sync-interval-error" role="alert">{{ settingsSyncIntervalError }}</span>
+                </template>
+                <NInputNumber v-model:value="settingsSyncIntervalMinutes" class="sync-interval" :show-button="false"
+                    :status="settingsSyncIntervalError ? 'error' : undefined"
+                    :input-props="{ 'aria-label': t('dataSync.settingsAutoSyncInterval'), 'aria-invalid': Boolean(settingsSyncIntervalError), 'aria-describedby': settingsSyncIntervalError ? 'settings-sync-interval-error' : undefined }"
+                    @update:value="settingsSyncIntervalError = ''" @blur="saveSettingsSyncInterval" @keydown.enter="saveSettingsSyncInterval">
+                    <template #suffix>{{ t('dataSync.minutes') }}</template>
+                </NInputNumber>
+            </UiSettingRow>
         </UiPanel>
 
         <UiModal :show="showConfigModal" width="var(--overlay-width-form)" :close-label="t('common.close')"
@@ -241,6 +258,13 @@ import UiSegmented from '@/components/ui/UiSegmented.vue';
 import UiSettingRow from '@/components/ui/UiSettingRow.vue';
 import { CloudBackupAPI } from '@/lib/api/cloud-backup.api';
 import { syncSettingsToStorage, broadcastSettingsToPeers } from '@/lib/services/settings-sync';
+import { AppSettingsService } from '@/lib/services/app-settings.service';
+import {
+    createSettingsSyncScheduler,
+    DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES,
+    MAX_SETTINGS_SYNC_INTERVAL_MINUTES,
+    MIN_SETTINGS_SYNC_INTERVAL_MINUTES
+} from '@/lib/services/settings-sync-scheduler';
 import {
     cloudSyncService,
     DEFAULT_CLOUD_SYNC_INTERVAL_MINUTES,
@@ -288,6 +312,10 @@ const restoreDecisions = ref<CloudSyncRestoreSuspension[]>(cloudSyncService.getP
 const restoreDecisionRunning = ref<'merge' | 'overwrite' | null>(null);
 const syncIntervalMinutes = ref<number | null>(DEFAULT_CLOUD_SYNC_INTERVAL_MINUTES);
 const autoSyncEnabled = ref(true);
+// 设置同步自己的开关与间隔（与数据同步相互独立）
+const settingsAutoSyncEnabled = ref(true);
+const settingsSyncIntervalMinutes = ref<number | null>(DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES);
+const settingsSyncIntervalError = ref('');
 const showConfigModal = ref(false);
 const formRef = ref<FormInst | null>(null);
 const iCloudAvailability = ref<{ available: boolean; reason?: string } | null>(null);
@@ -296,7 +324,7 @@ const syncingStorageId = ref('');
 const syncErrorDialogVisible = ref(false);
 const syncErrorStorageId = ref('');
 const syncErrorDiagnosis = ref<ReturnType<typeof getCloudSyncErrorDiagnosis> | null>(null);
-const loading = ref({ saveConfig: false, testDraft: false, syncNow: false, saveSyncInterval: false, syncSettings: false });
+const loading = ref({ saveConfig: false, testDraft: false, syncNow: false, saveSyncInterval: false, syncSettings: false, saveSettingsSyncInterval: false });
 // 弹窗里「测试连接」的结果；改了连接相关的字段就作废
 const draftTest = ref<{ state: 'idle' | 'testing' | 'success' | 'error'; diagnosis?: CloudStorageConnectionDiagnosis }>({ state: 'idle' });
 let draftTestRun = 0;
@@ -910,6 +938,85 @@ const saveSyncInterval = async () => {
     } finally { loading.value.saveSyncInterval = false; }
 };
 
+// ── 设置同步的自动同步开关与间隔 ────────────────────────────────────────
+let savedSettingsSyncInterval = DEFAULT_SETTINGS_SYNC_INTERVAL_MINUTES;
+
+/** 取调度器实例；桌面端才有 electronAPI，浏览器端静默跳过 */
+const getSettingsSyncScheduler = () => {
+    try {
+        if (!window.electronAPI?.cloud) return null;
+        return createSettingsSyncScheduler(AppSettingsService.getInstance());
+    } catch (error) {
+        console.warn('[settings-sync] 调度器不可用:', error);
+        return null;
+    }
+};
+
+const loadSettingsSyncPreferences = async () => {
+    const scheduler = getSettingsSyncScheduler();
+    if (!scheduler) return;
+    try {
+        const { enabled, intervalMinutes } = await scheduler.readSettings();
+        settingsAutoSyncEnabled.value = enabled;
+        settingsSyncIntervalMinutes.value = intervalMinutes;
+        savedSettingsSyncInterval = intervalMinutes;
+    } catch (error) {
+        console.warn('[settings-sync] 读取自动同步设置失败:', error);
+    }
+};
+
+const saveSettingsAutoSyncEnabled = async (enabled: boolean) => {
+    const scheduler = getSettingsSyncScheduler();
+    if (!scheduler) return;
+    try {
+        await scheduler.setEnabled(enabled);
+        settingsAutoSyncEnabled.value = enabled;
+        message.success(enabled ? t('dataSync.settingsAutoSyncEnabled') : t('dataSync.settingsAutoSyncDisabled'));
+    } catch (error) {
+        console.error('[settings-sync] 保存自动同步开关失败:', error);
+        message.error(t('dataSync.settingsAutoSyncSaveFailed'));
+    }
+};
+
+const checkSettingsSyncInterval = (value: number | null): { minutes: number } | { error: string } => {
+    if (value === null || !Number.isFinite(value)) {
+        return { error: t('dataSync.settingsSyncIntervalRequired', { min: MIN_SETTINGS_SYNC_INTERVAL_MINUTES, max: MAX_SETTINGS_SYNC_INTERVAL_MINUTES }) };
+    }
+    const minutes = Math.round(value);
+    if (minutes < MIN_SETTINGS_SYNC_INTERVAL_MINUTES) {
+        return { error: t('dataSync.settingsSyncIntervalTooShort', { min: MIN_SETTINGS_SYNC_INTERVAL_MINUTES }) };
+    }
+    if (minutes > MAX_SETTINGS_SYNC_INTERVAL_MINUTES) {
+        return { error: t('dataSync.settingsSyncIntervalTooLong', { hours: MAX_SETTINGS_SYNC_INTERVAL_MINUTES / 60, max: MAX_SETTINGS_SYNC_INTERVAL_MINUTES }) };
+    }
+    return { minutes };
+};
+
+const saveSettingsSyncInterval = async () => {
+    if (loading.value.saveSettingsSyncInterval) return;
+    const checked = checkSettingsSyncInterval(settingsSyncIntervalMinutes.value);
+    if ('error' in checked) {
+        settingsSyncIntervalError.value = checked.error;
+        return;
+    }
+    settingsSyncIntervalError.value = '';
+    settingsSyncIntervalMinutes.value = checked.minutes;
+    if (checked.minutes === savedSettingsSyncInterval) return;
+    const scheduler = getSettingsSyncScheduler();
+    if (!scheduler) return;
+    loading.value.saveSettingsSyncInterval = true;
+    try {
+        await scheduler.setIntervalMinutes(checked.minutes);
+        savedSettingsSyncInterval = checked.minutes;
+        message.success(t('dataSync.settingsSyncIntervalSaved', { minutes: checked.minutes }));
+    } catch (error) {
+        console.error('[settings-sync] 保存自动同步间隔失败:', error);
+        message.error(t('dataSync.settingsSyncIntervalSaveFailed'));
+    } finally {
+        loading.value.saveSettingsSyncInterval = false;
+    }
+};
+
 const checkICloudAvailability = async () => {
     if (!capabilities.icloud) {
         iCloudAvailability.value = { available: false, reason: t('dataSync.icloudUnsupported') };
@@ -941,6 +1048,7 @@ onMounted(async () => {
         cloudSyncService.getAutoSyncEnabled(), cloudSyncService.getAutoSyncIntervalMinutes(),
     ]);
     savedSyncInterval = syncIntervalMinutes.value;
+    await loadSettingsSyncPreferences();
     await Promise.all([loadStorageConfigs(), checkICloudAvailability()]);
 });
 onUnmounted(() => unsubscribeSyncStatus?.());

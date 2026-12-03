@@ -176,7 +176,11 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
     if (fileName === 'cloud-config.json') {
       // getStorageConfigs 返回的是主进程解密后的明文 password（磁盘上才是 DPAPI 密文），
       // 直接交给加密器处理即可；这里不再剔除字段，避免把明文密码字段误删。
-      return await this.api.cloud.getStorageConfigs();
+      const configs = await this.api.cloud.getStorageConfigs();
+      // 本机还没有云存储配置时返回 null（表示「这条设置不存在」），
+      // 而不是空数组——空数组会被当成「有一条空的配置」，导致冲突裁决把本机当胜方。
+      if (!Array.isArray(configs) || configs.length === 0) return null;
+      return configs;
     }
     if (fileName === 'mysql-sync-config.json') {
       return await this.api.mysqlSync.getConfigForSync();
@@ -202,7 +206,7 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
   private async applyCloudConfigs(remoteConfigs: any[]): Promise<void> {
     if (!Array.isArray(remoteConfigs)) return;
     const localConfigs = await this.api.cloud.getStorageConfigs();
-    const localIds = new Set(localConfigs.map(c => c.id));
+    const localIds = new Set(Array.isArray(localConfigs) ? localConfigs.map(c => c.id) : []);
     for (const config of remoteConfigs) {
       try {
         if (localIds.has(config.id)) {

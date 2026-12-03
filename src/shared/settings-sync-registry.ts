@@ -301,6 +301,12 @@ export const SETTINGS_SYNC_REGISTRY: ReadonlyArray<SettingsSyncEntry> = Object.f
   entry('setting-auto-backup-retention', '自动备份保留数', 'sync', 'app-setting-key', 'setting:cloud.backup.auto.retention', {
     source: ['src/renderer/lib/services/cloud-retention-settings.ts']
   }),
+  entry('setting-settings-sync-enabled', '设置自动同步开关', 'sync', 'app-setting-key', 'setting:settings.sync.auto.enabled', {
+    source: ['src/renderer/lib/services/settings-sync-scheduler.ts']
+  }),
+  entry('setting-settings-sync-interval', '设置自动同步间隔', 'sync', 'app-setting-key', 'setting:settings.sync.auto.intervalMinutes', {
+    source: ['src/renderer/lib/services/settings-sync-scheduler.ts']
+  }),
   entry('setting-cloud-sync-enabled', '云同步开关', 'sync', 'app-setting-key', 'setting:cloud.sync.enabled', {
     source: ['src/renderer/lib/services/cloud-sync.service.ts']
   }),

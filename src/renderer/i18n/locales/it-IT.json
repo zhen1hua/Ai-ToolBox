@@ -819,7 +819,19 @@
       "parentUuid": "categoria padre"
     },
     "deviceNameOnPlatform": "XiaomaGuohe Ai-ToolBox su {platform}",
-    "deviceNameWeb": "XiaomaGuohe Ai-ToolBox sul web"
+    "deviceNameWeb": "XiaomaGuohe Ai-ToolBox sul web",
+    "enableSettingsAutoSync": "Sincronizza impostazioni automaticamente",
+    "settingsAutoSyncDescription": "Sincronizza le impostazioni su cloud e dispositivi associati a intervalli fissi. Le modifiche vengono rilevate al ciclo successivo.",
+    "settingsAutoSyncInterval": "Intervallo di sincronizzazione impostazioni",
+    "settingsAutoSyncIntervalDescription": "Intervallo consentito {min}–{hours} ore. Intervalli più brevi sincronizzano prima ma usano più rete.",
+    "settingsAutoSyncEnabled": "Sincronizzazione automatica delle impostazioni attivata",
+    "settingsAutoSyncDisabled": "Sincronizzazione automatica delle impostazioni disattivata",
+    "settingsAutoSyncSaveFailed": "Salvataggio dell'interruttore di sincronizzazione automatica non riuscito",
+    "settingsSyncIntervalRequired": "Inserisci un intervallo di sincronizzazione ({min}–{max} minuti)",
+    "settingsSyncIntervalTooShort": "L'intervallo non può essere inferiore a {min} minuti",
+    "settingsSyncIntervalTooLong": "L'intervallo non può superare {hours} ore ({max} minuti)",
+    "settingsSyncIntervalSaved": "Intervallo di sincronizzazione salvato: {minutes} minuti",
+    "settingsSyncIntervalSaveFailed": "Salvataggio dell'intervallo di sincronizzazione non riuscito"
   },
   "databaseStatus": {
     "connectionError": "Impossibile caricare i dati",
