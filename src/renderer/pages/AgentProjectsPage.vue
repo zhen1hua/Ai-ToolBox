@@ -466,8 +466,14 @@ async function runBackup(paths: string[]) {
     const ok = results.filter((r) => r.ok).length
     const failed = results.filter((r) => !r.ok)
     // 每个失败项目都挂到状态栏常驻错误区（用户点 × 才消失）。
+    // 远端冲突时本地其实备份成功了，只是推送被跳过——不能误报「备份失败」。
     for (const item of failed) {
-      feed.pushError(`备份失败：${item.name}（${item.error ?? '未知原因'}）`)
+      const err = item.error ?? '未知原因'
+      feed.pushError(
+        err.includes('本地备份已完成')
+          ? `推送已跳过：${item.name}（${err}）`
+          : `备份失败：${item.name}（${err}）`
+      )
     }
     if (failed.length === 0) {
       feed.setBackup({ text: `备份完成：${ok} 个成功`, kind: 'done' })
@@ -480,6 +486,9 @@ async function runBackup(paths: string[]) {
     feed.pushError(text)
   } finally {
     backupBusy.value = false
+    // 备份会改写本地备份仓和远端，无论成败都强刷一次两列状态
+    //（force 绕过 60 秒缓存，quiet 不弹「没有启用项目」提示）。
+    void checkRemoteUpdates(true, true)
   }
 }
 
