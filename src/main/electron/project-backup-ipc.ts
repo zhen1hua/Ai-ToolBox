@@ -275,6 +275,16 @@ export function registerProjectBackupIpcHandlers(): void {
     })
   )
 
+  // 只读检查本地备份是否最新：工作区 vs 本地备份仓库，不写入不提交。
+  ipcMain.handle('project-backup:check-local', async (_event, projectPaths: unknown, force?: unknown) =>
+    handle(() => {
+      const list = Array.isArray(projectPaths)
+        ? (projectPaths as unknown[]).filter((p): p is string => typeof p === 'string' && p !== '')
+        : undefined
+      return projectBackupService.checkLocalFreshness(list, { force: force === true })
+    })
+  )
+
   // 定时备份调度器：注册 IPC 时启动，每分钟对表。schedule 改动在下一个心跳生效。
   const scheduler = new ProjectBackupScheduler(projectBackupService, {
     onAutoBackup: (event) => {

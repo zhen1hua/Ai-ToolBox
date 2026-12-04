@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, h } from 'vue'
+import { ref, onMounted, computed, watch, h } from 'vue'
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
-  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox, NSwitch,
+  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
@@ -14,7 +14,7 @@ import { useProjectBackup, pathKey } from '~/composables/useProjectBackup'
 import { useSpecSync } from '~/composables/useSpecSync'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
-import type { PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
+import type { LocalFreshness, PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
 import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
 
@@ -51,7 +51,63 @@ const toolOptions = computed(() => [
   })),
 ])
 
-const navCollapsed = ref(false)
+// ─── 界面状态持久化：重启后保持上次关闭时的样子，并随设置同步跨设备 ───────
+// localStorage 键已登记进 settings-sync-registry（id: agent-projects-ui，policy=sync），
+// MySQL / WebDAV / 便携配置包三条通道都会自动带上它。
+const UI_STATE_KEY = 'xiaoma-guohe:agent-projects-ui'
+
+interface AgentProjectsUiState {
+  navCollapsed: boolean
+  activeTool: string
+  searchText: string
+}
+
+const DEFAULT_UI_STATE: AgentProjectsUiState = {
+  navCollapsed: false,
+  activeTool: 'all',
+  searchText: '',
+}
+
+function loadAgentProjectsUiState(): AgentProjectsUiState {
+  try {
+    const raw = localStorage.getItem(UI_STATE_KEY)
+    if (!raw) return { ...DEFAULT_UI_STATE }
+    const parsed = JSON.parse(raw) as Partial<AgentProjectsUiState>
+    return {
+      navCollapsed: parsed.navCollapsed === true,
+      activeTool: typeof parsed.activeTool === 'string' ? parsed.activeTool : 'all',
+      searchText: typeof parsed.searchText === 'string' ? parsed.searchText : '',
+    }
+  } catch {
+    return { ...DEFAULT_UI_STATE }
+  }
+}
+
+const savedUiState = loadAgentProjectsUiState()
+const navCollapsed = ref(savedUiState.navCollapsed)
+
+watch(
+  [navCollapsed, activeTool, searchText],
+  () => {
+    try {
+      const state: AgentProjectsUiState = {
+        navCollapsed: navCollapsed.value,
+        activeTool: String(activeTool.value),
+        searchText: searchText.value,
+      }
+      localStorage.setItem(UI_STATE_KEY, JSON.stringify(state))
+    } catch {
+      // localStorage 不可用时界面状态存不进去就算了，不影响功能。
+    }
+  },
+  { deep: false }
+)
+
+// 恢复上次的工具筛选（activeTool 在 composable 里，setup 阶段直接 set 即可，
+// 项目列表晚一点加载也不影响——过滤是响应式的）。
+if (savedUiState.activeTool && savedUiState.activeTool !== 'all') {
+  setActiveTool(savedUiState.activeTool as AgentScanTool)
+}
 
 const showIntroModal = ref(false)
 const introTarget = ref<AgentProject | null>(null)
@@ -61,7 +117,7 @@ const cleaningTemp = ref(false)
 const clearingEmpty = ref(false)
 
 // ─── 项目管理页整合规范同步：搜索 → 勾选 → 批量挂载并同步 ───────────────
-const searchText = ref('')
+const searchText = ref(savedUiState.searchText)
 const checkedPaths = ref<string[]>([])
 const spec = useSpecSync()
 const showSpecModal = ref(false)
@@ -77,94 +133,42 @@ const pbGithubConnected = pb.githubConnected
 const pbGithubLogin = pb.githubLogin
 const backupBusy = ref(false)
 
-// ─── Git 备份统一设置（方案 A）：左侧栏全局开关，一次应用到全部项目 ───────
-/** 全局开关亮起条件：全部项目都启用了该去向；任何一个未启用即为灭。 */
-const globalLocalOn = computed(
-  () => projects.value.length > 0 && projects.value.every((p) => !!pb.itemFor(p.path)?.localEnabled)
-)
-const globalGithubOn = computed(
-  () => projects.value.length > 0 && projects.value.every((p) => !!pb.itemFor(p.path)?.githubEnabled)
-)
-const globalBackupHint = computed(() => {
-  if (!pb.available) return '当前环境不支持项目备份'
-  const n = projects.value.length
-  if (!n) return '还没有项目，先扫描一次'
-  const localCount = projects.value.filter((p) => pb.itemFor(p.path)?.localEnabled).length
-  const githubCount = projects.value.filter((p) => pb.itemFor(p.path)?.githubEnabled).length
-  return `本地 ${localCount}/${n} · GitHub ${githubCount}/${n}`
-})
-
-/**
- * 全局开关：把某个备份去向一次性应用到全部项目。
- * 复用 prepareBatch 的单次配置写入，不在配置里的项目会自动加入。
- * 两个去向同时关闭 = 全部项目退出 Git 备份（配置保留，随时可再开）。
- */
-async function setGlobalTarget(kind: 'local' | 'github', on: boolean) {
-  if (!pb.available || backupBusy.value) return
-  if (on && kind === 'github' && !pb.githubConnected.value) {
-    message.warning('还没有填 GitHub Token：请先到 设置 → 项目备份 里填写')
-    return
-  }
-  if (on && kind === 'local' && !pb.backupRoot.value) {
-    message.warning('还没有设置备份目录：请先到 设置 → 项目备份 里选择')
-    return
-  }
-  const paths = projects.value.map((p) => p.path)
-  if (!paths.length) {
-    message.warning('项目列表为空，先扫描一次')
-    return
-  }
-  const targets =
-    kind === 'local'
-      ? { local: on, github: globalGithubOn.value }
-      : { local: globalLocalOn.value, github: on }
-  if (!targets.local && !targets.github) {
-    const ok = window.confirm(
-      `将把全部 ${paths.length} 个项目移出 Git 备份（不再自动备份，已备份的版本与配置都保留）。\n\n确认？`
-    )
-    if (!ok) return
-  }
-  backupBusy.value = true
-  const loadingMsg = message.loading(
-    `正在${on ? '启用' : '停用'}全部 ${paths.length} 个项目的${kind === 'local' ? '本地' : 'GitHub'}备份...`,
-    { duration: 0 }
-  )
-  try {
-    await pb.prepareBatch(paths, targets)
-    loadingMsg.destroy()
-    message.success(
-      `已${on ? '启用' : '停用'}全部 ${paths.length} 个项目的${kind === 'local' ? '本地' : 'GitHub'}备份`
-    )
-  } catch (e) {
-    loadingMsg.destroy()
-    message.error(e instanceof Error ? e.message : String(e))
-  } finally {
-    backupBusy.value = false
-  }
-}
-
-// ─── 只读检查远端更新（GitHub API，不写本地 .git） ─────────────────────
+// ─── 只读检查更新（远端走 GitHub API，本地比 statusMatrix，两边都不写东西） ──
 const remoteStatuses = ref<Record<string, RemoteStatus>>({})
+const localFreshnesses = ref<Record<string, LocalFreshness>>({})
 const remoteChecking = ref(false)
 
-/** 检查远端有没有比本地更新的提交；force=false 时主进程有 60 秒缓存。 */
+/** 检查远端有没有比本地更新的提交 + 本地备份是否最新；force=false 时主进程有 60 秒缓存。 */
 async function checkRemoteUpdates(force = false, quiet = false) {
   const backupApi = window.electronAPI?.projectBackup
   if (!backupApi?.checkRemote || remoteChecking.value) return
   remoteChecking.value = true
   try {
-    const list = await backupApi.checkRemote(undefined, force)
-    if (!Array.isArray(list)) return
-    if (list.length === 0) {
-      // 什么都没启用时给个说明，否则点了按钮像没反应。
-      if (!quiet) message.info('还没有启用 Git 备份的项目，先在左侧「Git 备份 · 全局设置」打开开关')
-      return
+    const [remoteSettled, localSettled] = await Promise.allSettled([
+      backupApi.checkRemote(undefined, force),
+      backupApi.checkLocal ? backupApi.checkLocal(undefined, force) : Promise.resolve([])
+    ])
+
+    if (localSettled.status === 'fulfilled' && Array.isArray(localSettled.value)) {
+      const nextLocal: Record<string, LocalFreshness> = {}
+      for (const fresh of localSettled.value) nextLocal[pathKey(fresh.path)] = fresh
+      localFreshnesses.value = nextLocal
     }
-    const next: Record<string, RemoteStatus> = {}
-    for (const status of list) next[pathKey(status.path)] = status
-    remoteStatuses.value = next
+
+    if (remoteSettled.status === 'fulfilled' && Array.isArray(remoteSettled.value)) {
+      const list = remoteSettled.value
+      const localList = localSettled.status === 'fulfilled' && Array.isArray(localSettled.value) ? localSettled.value : []
+      if (list.length === 0 && localList.length === 0) {
+        // 什么都没启用时给个说明，否则点了按钮像没反应。
+        if (!quiet) message.info('还没有启用 Git 备份的项目：先勾选项目，点「Git 备份」加入并选择去向')
+        return
+      }
+      const next: Record<string, RemoteStatus> = {}
+      for (const status of list) next[pathKey(status.path)] = status
+      remoteStatuses.value = next
+    }
   } catch (error) {
-    console.warn('[checkRemoteUpdates] 检查远端更新失败:', error)
+    console.warn('[checkRemoteUpdates] 检查更新失败:', error)
   } finally {
     remoteChecking.value = false
   }
@@ -404,12 +408,17 @@ async function confirmBackupTargets() {
     message.warning('本地和 GitHub 至少要勾一个')
     return
   }
+  // 没设备份目录时不拦：勾了「本地」也自动降级为只推 GitHub，备份目录以后补设即可。
+  const localOn = targetLocal.value && !!pb.backupRoot.value
+  if (targetLocal.value && !localOn) {
+    message.info('未设置备份目录，本次只推 GitHub')
+  }
   const paths = checkedPaths.value.slice()
   showTargetsModal.value = false
   backupBusy.value = true
   try {
     // 1) 未加入的项目自动加入，并把这次选定的去向写进所有目标项目（一次写盘）。
-    await pb.prepareBatch(paths, { local: targetLocal.value, github: targetGithub.value })
+    await pb.prepareBatch(paths, { local: localOn, github: targetGithub.value })
 
     // 2) 首次备份必须先起名。
     const unnamed = paths
@@ -617,7 +626,8 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '项目名',
     key: 'name',
-    width: 200,
+    // 不给固定宽度：项目名和简介两列弹性伸缩，吃掉窗口多出来的空间。
+    minWidth: 180,
     render: (row) => h('div', { style: 'display:flex;flex-direction:column' }, [
       h('strong', row.name),
       h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, row.path),
@@ -626,7 +636,7 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '开发工具',
     key: 'tools',
-    width: 130,
+    width: 110,
     render: (row) =>
       row.tools.map((t) =>
         h(NTag, { size: 'small', style: 'margin-right:4px', type: 'info' }, { default: () => t })
@@ -635,7 +645,7 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '占用空间',
     key: 'size_bytes',
-    width: 100,
+    width: 88,
     sorter: (a, b) => a.size_bytes - b.size_bytes,
     render: (row) => humanSize(row.size_bytes),
   },
@@ -643,7 +653,7 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     ? [{
         title: '文件数',
         key: 'file_count',
-        width: 72,
+        width: 64,
         render: (row: AgentProject) =>
           row.file_count != null && row.file_count > 0 ? row.file_count.toLocaleString() : '-',
       }]
@@ -651,7 +661,7 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '最后修改',
     key: 'modified',
-    width: 132,
+    width: 108,
     sorter: (a, b) => new Date(a.modified).getTime() - new Date(b.modified).getTime(),
     render: (row) => {
       if (!row.modified) return '-'
@@ -665,7 +675,7 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '规范同步',
     key: 'specStatus',
-    width: 106,
+    width: 92,
     render: (row) => {
       const s = specStatus(row.path)
       if (!s || s.type === 'none') return h(NTag, { size: 'small', bordered: false }, { default: () => '未同步' })
@@ -678,42 +688,52 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: 'Git 备份',
     key: 'backup',
-    width: 176,
-    // 只读状态显示：勾选去向已改为左侧栏的全局开关（方案 A 统一设置）。
+    width: 150,
+    // 本地备份状态 + 是否最新（对照「远端」列）。去向勾选走工具栏「Git 备份」弹窗。
     render: (row) => {
       const item = pb.itemFor(row.path)
       if (!item) {
         return h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, '未加入备份')
       }
-      const chip = (label: string, on: boolean) =>
+      const lines = [
         h(
-          'span',
-          {
-            style:
-              'font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--border-default);' +
-              (on
-                ? 'color:var(--accent-primary);background:var(--accent-soft);'
-                : 'color:var(--n-text-color-3);')
-          },
-          `${on ? '✓ ' : '· '}${label}`
-        )
-      return h('div', { style: 'display:flex;flex-direction:column;gap:2px' }, [
-        h('div', { style: 'display:flex;gap:6px;align-items:center' }, [
-          chip('本地', !!item.localEnabled),
-          chip('GitHub', !!item.githubEnabled),
-        ]),
-        h(
-          'span',
+          'div',
           { style: 'font-size:11px;color:var(--n-text-color-3)' },
           backupStatusText(item)
-        ),
-      ])
+        )
+      ]
+      const fresh = localFreshnesses.value[pathKey(row.path)]
+      if (fresh?.joined && fresh.repoExists && typeof fresh.upToDate === 'boolean') {
+        if (fresh.upToDate) {
+          lines.push(
+            h(NTag, { size: 'small', type: 'success', bordered: false }, { default: () => '已最新' })
+          )
+        } else {
+          lines.push(
+            h(
+              NTag,
+              {
+                size: 'small',
+                type: 'warning',
+                bordered: false,
+                title: `工作区有 ${fresh.changedFiles ?? '?'} 个文件还没备份`
+              },
+              { default: () => `${fresh.changedFiles ?? '?'} 项改动` }
+            )
+          )
+        }
+      }
+      return h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:2px;align-items:flex-start' },
+        lines
+      )
     },
   },
   {
     title: '远端',
     key: 'remote',
-    width: 96,
+    width: 84,
     render: (row) => {
       const badge = remoteBadge(row.path)
       if (!badge) {
@@ -730,7 +750,7 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '项目简介',
     key: 'intro',
-    minWidth: 160,
+    minWidth: 140,
     ellipsis: {
       // 固定宽度 + 强制换行，交给 naive-ui follower 的 flip/shift 做边界检测，
       // 避免长简介单行铺满屏幕、超出窗口边界。
@@ -756,7 +776,7 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 236,
+    width: 224,
     fixed: 'right',
     render: (row) =>
       h(NSpace, { size: 4, wrap: false, align: 'center' }, {
@@ -1116,29 +1136,6 @@ onMounted(async () => {
           <span v-if="!navCollapsed" class="tool-nav__name">{{ opt.label }}</span>
           <span v-if="!navCollapsed" class="tool-nav__badge">{{ opt.count }}</span>
         </div>
-        <!-- Git 备份统一设置（方案 A）：开关即时应用到全部项目 -->
-        <div v-if="!navCollapsed" class="tool-nav__backup">
-          <div class="tool-nav__group">Git 备份 · 全局设置</div>
-          <div class="tool-nav__switch-row">
-            <span class="tool-nav__switch-label" title="备份到本机备份目录">本地备份</span>
-            <NSwitch
-              size="small"
-              :value="globalLocalOn"
-              :disabled="!pb.available || backupBusy"
-              @update:value="(v: boolean) => setGlobalTarget('local', v)"
-            />
-          </div>
-          <div class="tool-nav__switch-row">
-            <span class="tool-nav__switch-label" title="推送到 GitHub 备份仓库">GitHub 备份</span>
-            <NSwitch
-              size="small"
-              :value="globalGithubOn"
-              :disabled="!pb.available || backupBusy"
-              @update:value="(v: boolean) => setGlobalTarget('github', v)"
-            />
-          </div>
-          <div class="tool-nav__switch-hint" :title="globalBackupHint">{{ globalBackupHint }}</div>
-        </div>
       </aside>
 
       <!-- 右侧内容 -->
@@ -1387,14 +1384,14 @@ onMounted(async () => {
       </p>
       <div class="backup-modal__targets">
         <NCheckbox v-model:checked="targetLocal">
-          本地{{ pbBackupRoot ? `（${pbBackupRoot}）` : '（未设置备份目录，需先到设置里选一个）' }}
+          本地{{ pbBackupRoot ? `（${pbBackupRoot}）` : '（未设置备份目录，将只推 GitHub）' }}
         </NCheckbox>
         <NCheckbox v-model:checked="targetGithub" :disabled="!pbGithubConnected">
           GitHub{{ pbGithubConnected ? `（${pbGithubLogin || '已连接'}）` : '（未配置 Token）' }}
         </NCheckbox>
       </div>
-      <p v-if="!pbBackupRoot" class="ui-help backup-modal__hint">
-        备份目录留空时只把 git 推送到 GitHub：勾掉「本地」、只勾 GitHub 即可。
+      <p class="ui-help backup-modal__hint">
+        两边至少勾一个就能进行；没设置备份目录时勾「本地」也不会拦，自动只推 GitHub，备份目录以后补设即可。
       </p>
       <p class="ui-help backup-modal__hint">
         两个都勾就是先本地提交、再推 GitHub。这里的选择会同时写进这些项目的长期设置，勾一次以后定时备份也按它跑。
@@ -1708,12 +1705,6 @@ onMounted(async () => {
 .tool-nav__name { flex: 1; min-width: 0; font-size: 13px; color: var(--content-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-nav__badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; line-height: 18px; text-align: center; font-size: 11px; border-radius: 9px; background: var(--surface-tertiary); color: var(--content-secondary); }
 .tool-nav__item--active .tool-nav__badge { background: var(--accent-primary); color: #fff; }
-
-/* Git 备份全局设置（左侧栏底部） */
-.tool-nav__backup { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border-default); }
-.tool-nav__switch-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; }
-.tool-nav__switch-label { font-size: 12px; color: var(--content-primary); }
-.tool-nav__switch-hint { padding: 2px 8px 4px; font-size: 11px; color: var(--content-tertiary); }
 
 /* Git 备份相关的两个弹窗 */
 .backup-modal__lead { margin: 0 0 12px; font-size: 13px; color: var(--content-primary); }

@@ -84,7 +84,7 @@ export const SETTINGS_SYNC_REGISTRY_VERSION = 1;
 /**
  * 全量设置存储点。新增设置时：先加条目，再跑 `yarn test:run test/settings/settings-sync-registry.test.ts`。
  */
-export const SETTINGS_SYNC_REGISTRY: ReadonlyArray<SettingsSyncEntry> = Object.freeze([
+export const SETTINGS_SYNC_REGISTRY: readonly SettingsSyncEntry[] = Object.freeze([
   // ── 桌面端配置文件（userData） ────────────────────────────────────────────
   entry('preferences', '用户偏好', 'sync', 'userData-json', 'file:user-preferences.json', {
     deviceLocalFields: [
@@ -190,6 +190,9 @@ export const SETTINGS_SYNC_REGISTRY: ReadonlyArray<SettingsSyncEntry> = Object.f
   }),
   entry('prompt-library-sort-order', '提示词库排序方向', 'sync', 'localStorage', 'localStorage:prompt_library_sort_order', {
     source: ['src/renderer/composables/prompt/usePromptLibraryFilters.ts']
+  }),
+  entry('agent-projects-ui', '项目管理页界面状态', 'sync', 'localStorage', 'localStorage:xiaoma-guohe:agent-projects-ui', {
+    source: ['src/renderer/pages/AgentProjectsPage.vue']
   }),
   entry('skill-download-rate', '技能下载限速', 'sync', 'localStorage', 'localStorage:xiaomaGuohe.skillDownloadRate', {
     source: ['src/renderer/pages/SkillStorePage.vue']
@@ -369,7 +372,7 @@ export const SETTINGS_SYNC_REGISTRY: ReadonlyArray<SettingsSyncEntry> = Object.f
 ]);
 
 /** 源码扫描时的豁免清单：这些是构建产物 / 第三方标记文件，不是设置存储点 */
-export const SETTINGS_SYNC_SCAN_EXCLUSIONS: ReadonlyArray<{ locator: string; reason: string }> = Object.freeze([
+export const SETTINGS_SYNC_SCAN_EXCLUSIONS: readonly { locator: string; reason: string }[] = Object.freeze([
   { locator: 'file:backup-manifest.json', reason: '云备份产物清单' },
   { locator: 'file:manifest.json', reason: '云同步产物清单' },
   { locator: 'file:manifest.backup.json', reason: '云同步产物清单备份' },
@@ -390,7 +393,7 @@ export function getSyncableSettings(): SettingsSyncEntry[] {
 }
 
 /** 取所有需要应用级口令加密的字段路径（按条目分组） */
-export function getSecretFieldEntries(): Array<{ id: string; locator: string; fields: string[] }> {
+export function getSecretFieldEntries(): { id: string; locator: string; fields: string[] }[] {
   return SETTINGS_SYNC_REGISTRY
     .filter(item => item.secretFields.length > 0)
     .map(item => ({ id: item.id, locator: item.locator, fields: item.secretFields }));

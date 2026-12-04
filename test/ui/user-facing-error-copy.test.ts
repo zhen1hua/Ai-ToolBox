@@ -1,11 +1,10 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { PromptWithRelations } from '@shared/types/database'
 import i18n from '@/i18n'
 import { classifyAIError, describeAIError, extractAIErrorDetail } from '@/lib/utils/ai-error'
 import { describeTemplateError, readTemplateErrorLine, renderPrompt } from '@/lib/utils/prompt-template'
-import { useUpdate } from '@/composables/useUpdate'
 
 // 「暴露给用户的，一定是可以被用户自主解决的」：AI 生成、模板渲染、模型配置保存和检查更新的提示
 // 只说用户能处理的事，原始报错（服务商 JSON、Nunjucks 内部信息、数据库报错、GitHub 状态码）不进界面
@@ -182,83 +181,3 @@ describe('文案改成用户的说法', () => {
   })
 })
 
-describe('检查更新：失败只给一句能照着做的说明', () => {
-  const release = (overrides: Record<string, unknown> = {}) => ({
-    tag_name: 'v9.0.0', name: '9.0.0', body: '', html_url: 'https://example.com/r', published_at: '2026-10-01T00:00:00Z',
-    prerelease: false, draft: false, ...overrides,
-  })
-  const respond = (body: unknown, init: { ok?: boolean; status?: number; statusText?: string } = {}) => ({
-    ok: init.ok ?? true, status: init.status ?? 200, statusText: init.statusText ?? 'OK', json: async () => body,
-  })
-  let fetchMock: ReturnType<typeof vi.fn>
-
-  beforeEach(() => {
-    fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-    ;(window as any).electronAPI = { app: { getVersion: async () => '3.0.0' } }
-    vi.spyOn(console, 'error').mockImplementation(() => undefined)
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
-    delete (window as any).electronAPI
-  })
-
-  it('GitHub 限流（403）和断网都只标记失败，不把状态码或浏览器报错交给界面', async () => {
-    fetchMock.mockResolvedValueOnce(respond({ message: 'API rate limit exceeded' }, { ok: false, status: 403, statusText: 'rate limit exceeded' }))
-    const update = useUpdate()
-    const limited = await update.checkForUpdates()
-    expect(limited).toEqual({ success: false, data: null })
-    expect(update.checkFailed.value).toBe(true)
-    expect(update.checking.value).toBe(false)
-
-    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    const offline = await update.checkForUpdates()
-    expect(offline).toEqual({ success: false, data: null })
-    expect(update.checkFailed.value).toBe(true)
-  })
-
-  it('最新的是预发布或草稿版本时按「已是最新」处理', async () => {
-    fetchMock.mockResolvedValueOnce(respond(release({ prerelease: true })))
-    const update = useUpdate()
-    const result = await update.checkForUpdates()
-    expect(result.success).toBe(true)
-    expect(result.data?.hasUpdate).toBe(false)
-    expect(update.hasUpdate.value).toBe(false)
-    expect(update.checkFailed.value).toBe(false)
-  })
-
-  it('没写更新说明时留空，不塞一句固定的中文', async () => {
-    fetchMock.mockResolvedValueOnce(respond(release({ body: '  ' })))
-    const update = useUpdate()
-    const result = await update.checkForUpdates()
-    expect(result.data?.hasUpdate).toBe(true)
-    expect(update.releaseNotes.value).toBe('')
-  })
-
-  it('检查还没结束时再点一次，什么都不做也不提示', async () => {
-    let resolve!: (value: unknown) => void
-    fetchMock.mockReturnValueOnce(new Promise(done => { resolve = done }))
-    const update = useUpdate()
-    const first = update.checkForUpdates()
-    await Promise.resolve()
-    const second = await update.checkForUpdates()
-    expect(second).toEqual({ success: false, data: null, skipped: true })
-    resolve(respond(release()))
-    expect((await first).success).toBe(true)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('关于页失败时只在页面上说一次，不再弹出原始报错', () => {
-    for (const file of ['src/renderer/components/settings/AboutSettings.vue', 'src/renderer/pages/mobile/MobileAboutPage.vue']) {
-      const source = read(file)
-      expect(source, file).toContain("t('about.checkFailed')")
-      expect(source, file).not.toContain('result.error')
-      expect(source, file).not.toContain('checkError')
-    }
-    const composable = read('src/renderer/composables/useUpdate.ts')
-    for (const text of ['正在检查更新中', '最新发布版本是预发布版本或草稿版本', '暂无更新说明', '打开下载页面失败\'', 'GitHub API 请求失败']) {
-      expect(composable).not.toContain(text)
-    }
-  })
-})

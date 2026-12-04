@@ -22,12 +22,10 @@ export function installWebRuntimeBridge(): void {
       isMacAppStore: false,
       getVersion: async () => __APP_VERSION__,
       getPath: async () => '',
-      checkUpdates: async () => ({ success: false, error: 'Web 端不支持 Electron 更新检查' }),
       openDownloadPage: async (url: string) => {
         window.open(url, '_blank', 'noopener,noreferrer');
         return { success: true };
-      },
-      onUpdateAvailable: () => () => undefined
+      }
     },
     shell: {
       openPath: async () => ({ success: false, error: 'Web 端没有可打开的系统路径' }),

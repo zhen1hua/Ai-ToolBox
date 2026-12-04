@@ -44,6 +44,20 @@ import type { RemoteStatus } from './remote-status'
 import { checkRemoteStatus } from './remote-status'
 import type { ProjectBackupConfig, ProjectBackupSchedule, ProjectBackupTargets } from './types'
 
+/** 本地备份新鲜度：工作区相对本地备份仓库还有没有未备份的改动。 */
+export interface LocalFreshness {
+  /** 项目路径（回传给渲染层对应到行）。 */
+  path: string
+  /** 项目是否已启用备份（false 时后面几项都没有）。 */
+  joined: boolean
+  /** 本地备份仓库是否已存在（还没首次备份过为 false）。 */
+  repoExists?: boolean
+  /** 工作区与备份仓库是否一致（repoExists 时才有意义）。 */
+  upToDate?: boolean
+  /** 未备份的改动文件数（新增+修改+删除）。 */
+  changedFiles?: number
+}
+
 export interface ProjectOverviewItem {
   path: string
   /** 备份目录里用的名字（首次备份时由用户确认）。 */
@@ -127,6 +141,7 @@ export class ProjectBackupService {
   private internalRoot: string
   /** 远端更新检查结果的短期缓存（60 秒），避免切换页面就重复打 GitHub API。 */
   private remoteStatusCache = new Map<string, { at: number; status: RemoteStatus }>()
+  private localFreshnessCache = new Map<string, { at: number; status: LocalFreshness }>()
 
   constructor(
     configStore?: ProjectBackupConfigStore,
@@ -584,6 +599,80 @@ export class ProjectBackupService {
     return results.filter(Boolean)
   }
 
+  /**
+   * 只读检查本地备份是否最新：拿工作区和本地备份裸仓比 statusMatrix（不写入、不提交）。
+   * 和 checkRemoteUpdates 一样带 60 秒缓存；备份完成后由 backupNow 清掉该项目的缓存。
+   */
+  async checkLocalFreshness(
+    paths?: string[],
+    options: { force?: boolean } = {}
+  ): Promise<LocalFreshness[]> {
+    const config = await this.configStore.load()
+    const wanted =
+      paths && paths.length > 0 ? paths : config.projects.filter((p) => p.enabled).map((p) => p.path)
+    if (wanted.length === 0) return []
+
+    const ttl = 60_000
+    const now = Date.now()
+    const results: LocalFreshness[] = new Array(wanted.length)
+
+    const run = async (index: number): Promise<void> => {
+      const target = wanted[index]
+      const cached = this.localFreshnessCache.get(target)
+      if (!options.force && cached && now - cached.at < ttl) {
+        results[index] = cached.status
+        return
+      }
+      const status = await this.computeLocalFreshness(config, target)
+      this.localFreshnessCache.set(target, { at: Date.now(), status })
+      results[index] = status
+    }
+
+    let cursor = 0
+    const worker = async (): Promise<void> => {
+      while (cursor < wanted.length) {
+        const index = cursor
+        cursor += 1
+        await run(index)
+      }
+    }
+    const concurrency = Math.min(3, wanted.length)
+    await Promise.all(Array.from({ length: concurrency }, worker))
+    return results.filter(Boolean)
+  }
+
+  private async computeLocalFreshness(
+    config: ProjectBackupConfig,
+    projectPath: string
+  ): Promise<LocalFreshness> {
+    const target = this.findTarget(config, projectPath)
+    if (!target || (!target.localEnabled && !target.githubEnabled)) {
+      return { path: projectPath, joined: false }
+    }
+    const gitdir = await this.gitdirFor(projectPath, config)
+    try {
+      await fsp.stat(gitdir)
+    } catch {
+      // 还没首次备份过：谈不上新鲜度，界面显示「尚未备份」。
+      return { path: projectPath, joined: true, repoExists: false }
+    }
+    const customRules = target.customRulesText ? parseIgnoreLines(target.customRulesText) : undefined
+    try {
+      const preview = await previewBackupChanges({ fs, dir: projectPath, gitdir, customRules })
+      const changedFiles = preview.added.length + preview.modified.length + preview.deleted.length
+      return {
+        path: projectPath,
+        joined: true,
+        repoExists: true,
+        upToDate: changedFiles === 0,
+        changedFiles
+      }
+    } catch {
+      // 比不出来（目录被删、权限等）按「未备份」处理，不拦其它功能。
+      return { path: projectPath, joined: true, repoExists: false }
+    }
+  }
+
   /** 预览某项目下次备份会产生的变更清单（AI commit 信息的数据源）。 */
   async previewChanges(projectPath: string): Promise<PreviewChangesResult> {
     const config = await this.configStore.load()
@@ -786,6 +875,8 @@ export class ProjectBackupService {
         if (item) item.githubRepo = undefined
       })
     }
+    // 备份会改写备份仓库，之前算过的新鲜度作废。
+    this.localFreshnessCache.delete(projectPath)
     return outcome
   }
 

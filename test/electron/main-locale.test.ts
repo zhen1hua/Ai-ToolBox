@@ -154,13 +154,13 @@ describe('main-process UI locale', () => {
       expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['打开 小马过河Ai-ToolBox', '退出'])
 
       setUiLocale('en-US')
-      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['Open 小马过河Ai-ToolBox', 'Quit'])
-      expect(tray.tooltips.at(-1)).toBe('小马过河Ai-ToolBox')
+      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['Open Xiaoma Guohe Ai-ToolBox', 'Quit'])
+      expect(tray.tooltips.at(-1)).toBe('Xiaoma Guohe Ai-ToolBox')
 
       trayManager.destroy()
       setUiLocale('ja-JP')
       // 托盘销毁后不再响应语言切换
-      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['Open 小马过河Ai-ToolBox', 'Quit'])
+      expect(tray.menus.at(-1)!.map(item => item.label).filter(Boolean)).toEqual(['Open Xiaoma Guohe Ai-ToolBox', 'Quit'])
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform })
     }

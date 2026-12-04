@@ -296,7 +296,7 @@
     "backupDirectoryIssueAbsolute": "Scegli un percorso assoluto completo",
     "backupDirectoryIssueWritable": "La cartella non è scrivibile. Scegline un’altra o controlla i permessi.",
     "backupDirectoryIssueInvalid": "Cartella di backup non valida. Riprova.",
-    "legacyBackupHint": "{count} backup rimangono nella vecchia posizione sull’unità C; copiali nella nuova cartella",
+    "legacyBackupHint": "1 backup rimane nella vecchia posizione sull’unità C; copialo nella nuova cartella | {count} backup rimangono nella vecchia posizione sull’unità C; copiali nella nuova cartella",
     "legacyBackupMigrate": "Sposta ora",
     "legacyBackupMigrateDone": "Spostati {copied} backup ({skipped} file con lo stesso nome ignorati). Gli originali sono conservati.",
     "legacyBackupMigrateFailed": "Spostamento dei vecchi backup non riuscito",
@@ -447,7 +447,7 @@
     "backupPasswordCleared": "Password di backup locale cancellata",
     "backupPasswordRequiredToBackup": "Questo backup include configurazioni AI. Imposta prima una password per crittografare le chiavi API.",
     "mobileEncryptedNotSupported": "Questo backup è crittografato. Importalo dall'app desktop con la password.",
-    "importIncludesConnections": "Questo backup contiene anche {count} impostazioni di connessione (database, WebDAV, chiavi API dei modelli). L'importazione sovrascriverà le impostazioni locali con i valori del backup."
+    "importIncludesConnections": "Questo backup contiene anche 1 impostazione di connessione (database, WebDAV, chiavi API dei modelli). L'importazione sovrascriverà le impostazioni locali con i valori del backup. | Questo backup contiene anche {count} impostazioni di connessione (database, WebDAV, chiavi API dei modelli). L'importazione sovrascriverà le impostazioni locali con i valori del backup."
   },
   "dataManagement": {
     "aiConfigCount": "{count}",

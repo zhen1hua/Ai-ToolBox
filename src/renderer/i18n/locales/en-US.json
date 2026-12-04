@@ -296,7 +296,7 @@
     "backupDirectoryIssueAbsolute": "Please choose a full absolute path",
     "backupDirectoryIssueWritable": "That folder is not writable. Choose another one or check permissions.",
     "backupDirectoryIssueInvalid": "Invalid backup folder. Please choose again.",
-    "legacyBackupHint": "{count} backups remain in the old location on drive C; copy them to the new folder",
+    "legacyBackupHint": "1 backup remains in the old location on drive C; copy it to the new folder | {count} backups remain in the old location on drive C; copy them to the new folder",
     "legacyBackupMigrate": "Migrate now",
     "legacyBackupMigrateDone": "Migrated {copied} backups ({skipped} same-name files skipped). Originals are kept.",
     "legacyBackupMigrateFailed": "Failed to migrate old backups",
@@ -447,7 +447,7 @@
     "backupPasswordCleared": "Local backup password cleared",
     "backupPasswordRequiredToBackup": "This backup includes AI configurations. Set a backup password first to encrypt API keys.",
     "mobileEncryptedNotSupported": "This backup is encrypted. Import it on the desktop app with the password.",
-    "importIncludesConnections": "This backup also contains {count} connection settings (database, WebDAV, model API keys). Importing will overwrite the local settings with the values from the backup."
+    "importIncludesConnections": "This backup also contains 1 connection setting (database, WebDAV, model API keys). Importing will overwrite the local settings with the values from the backup. | This backup also contains {count} connection settings (database, WebDAV, model API keys). Importing will overwrite the local settings with the values from the backup."
   },
   "dataManagement": {
     "aiConfigCount": "{count}",

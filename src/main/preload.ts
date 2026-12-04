@@ -328,6 +328,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project-backup:diff-file', projectPath, from, to, filepath),
     checkRemote: (projectPaths?: string[], force?: boolean) =>
       ipcRenderer.invoke('project-backup:check-remote', projectPaths, force),
+    checkLocal: (projectPaths?: string[], force?: boolean) =>
+      ipcRenderer.invoke('project-backup:check-local', projectPaths, force),
     previewChanges: (projectPath: string) =>
       ipcRenderer.invoke('project-backup:preview-changes', projectPath),
     setRemote: (projectPath: string, url: string, token?: string) =>
@@ -344,17 +346,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   app: {
     isMacAppStore: process.mas === true,
     getVersion: () => ipcRenderer.invoke('app:get-version'),
-    // 检查我们自己的仓库有没有发新版本（私有仓库，主进程带备份配置里的 Token 去查）
-    checkRelease: () => ipcRenderer.invoke('app:check-release'),
     getDeviceName: () => ipcRenderer.invoke('app:get-device-name'),
     getPath: (name: string) => ipcRenderer.invoke('app:get-path', name),
     openDownloadPage: (url: string) => ipcRenderer.invoke('app:open-download-page', url),
-    onUpdateAvailable: (callback: (updateInfo: any) => void) => {
-      const listener = (_: any, updateInfo: any) => callback(updateInfo);
-      ipcRenderer.on('update-available', listener);
-      // 返回移除监听器的函数
-      return () => ipcRenderer.removeListener('update-available', listener);
-    },
     logImportError: (payload: { phase: string; message: string; stack?: string; file?: string }) =>
       ipcRenderer.invoke('app:log-import-error', payload),
   },

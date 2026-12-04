@@ -29,6 +29,7 @@ export type {
 
 export type { PrecheckResult, RepoCandidate } from '../../main/project-backup/precheck'
 /** 远端更新检查结果（只读，不写本地 .git）。 */
+export type { LocalFreshness } from '../../main/project-backup/service'
 export type { RemoteStatus, RemoteStatusReason } from '../../main/project-backup/remote-status'
 
 export interface ProjectBackupActionResult {

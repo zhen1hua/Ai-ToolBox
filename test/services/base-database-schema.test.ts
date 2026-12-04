@@ -43,7 +43,7 @@ describe('BaseDatabaseService schema health and upgrades', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
   })
 
-  it('creates the complete v12 schema, including exact key paths and unique flags', async () => {
+  it('creates the complete v14 schema, including exact key paths and unique flags', async () => {
     const service = new InspectableDatabaseService()
     await service.initialize()
 
@@ -51,7 +51,7 @@ describe('BaseDatabaseService schema health and upgrades', () => {
 
     expect(health).toMatchObject({
       healthy: true,
-      currentVersion: 12,
+      currentVersion: 14,
       needsRepair: false,
       missingStores: [],
       schemaIssues: []
@@ -72,7 +72,9 @@ describe('BaseDatabaseService schema health and upgrades', () => {
     service.close()
   })
 
-  it('reports store keyPath, index keyPath, and unique mismatches instead of only checking names', async () => {
+  it('aborts opening with an actionable error when a store key path mismatches the declared schema', async () => {
+    // v13+ 起升级流程会对已有 store 做主键路径校验：对不上直接拒绝打开（fail-fast），
+    // 而不是带着坏 schema 继续跑，交给健康检查事后报警。
     const malformed = await openDatabase(12, db => {
       const categories = db.createObjectStore('categories', { keyPath: 'uuid' })
       categories.createIndex('name', 'label', { unique: false })
@@ -80,39 +82,9 @@ describe('BaseDatabaseService schema health and upgrades', () => {
     malformed.close()
 
     const service = new InspectableDatabaseService()
-    await service.initialize()
-    const health = await service.checkDatabaseHealth()
-
-    expect(health.healthy).toBe(false)
-    expect(health.missingStores).toContain('prompts')
-    expect(health.schemaIssues).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        kind: 'store-key-path',
-        storeName: 'categories',
-        expected: '"id"',
-        actual: '"uuid"',
-        repairableDuringUpgrade: false
-      }),
-      expect.objectContaining({
-        kind: 'index-key-path',
-        storeName: 'categories',
-        indexName: 'name',
-        expected: '"name"',
-        actual: '"label"'
-      }),
-      expect.objectContaining({
-        kind: 'index-unique',
-        storeName: 'categories',
-        indexName: 'name',
-        expected: 'true',
-        actual: 'false'
-      }),
-      expect.objectContaining({
-        kind: 'missing-index',
-        storeName: 'categories',
-        indexName: 'uuid'
-      })
-    ]))
+    await expect(service.initialize()).rejects.toThrow(
+      /DATABASE_STORE_KEY_PATH_MISMATCH.*categories 主键路径错误: 期望 "id"，实际 "uuid"/
+    )
     service.close()
   })
 
@@ -167,8 +139,10 @@ describe('BaseDatabaseService schema health and upgrades', () => {
   })
 
   it('never deletes a malformed current-version database during repair', async () => {
-    const malformed = await openDatabase(12, db => {
-      db.createObjectStore('categories', { keyPath: 'id', autoIncrement: true })
+    // 造一个「当前版本但 schema 坏了」的库：版本号已经是 14，升级流程不会再跑，
+    // 修复只能拒绝并提示走下一次版本迁移，绝不能删库。
+    const malformed = await openDatabase(14, db => {
+      db.createObjectStore('categories', { keyPath: 'uuid' })
     })
     malformed.close()
     const deleteSpy = vi.spyOn(indexedDB, 'deleteDatabase')
@@ -191,7 +165,7 @@ describe('BaseDatabaseService schema health and upgrades', () => {
     const service = new InspectableDatabaseService()
 
     await expect(service.initialize()).rejects.toThrow(
-      /DATABASE_UPGRADE_BLOCKED.*从版本 11 升级到 12.*关闭其他应用窗口/
+      /DATABASE_UPGRADE_BLOCKED.*从版本 11 升级到 14.*关闭其他应用窗口/
     )
 
     blocker.close()
@@ -204,7 +178,8 @@ describe('BaseDatabaseService schema health and upgrades', () => {
     await service.initialize()
     expect(service.connection).not.toBeNull()
 
-    const newerDb = await openDatabase(13)
+    // 比当前版本号（14）更高，才会触发 versionchange；低版本会直接 VersionError。
+    const newerDb = await openDatabase(15)
     expect(service.connection).toBeNull()
     newerDb.close()
   })

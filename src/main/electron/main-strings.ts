@@ -92,14 +92,14 @@ export const MAIN_STRINGS: Record<SupportedLocale, MainStrings> = {
   },
   'en-US': {
     tray: {
-      tooltip: '小马过河Ai-ToolBox',
-      showWindow: 'Open 小马过河Ai-ToolBox',
+      tooltip: 'Xiaoma Guohe Ai-ToolBox',
+      showWindow: 'Open Xiaoma Guohe Ai-ToolBox',
       quit: 'Quit',
     },
     closeDialog: {
-      title: '小马过河Ai-ToolBox',
-      message: 'Quit 小马过河Ai-ToolBox or minimize it to the tray?',
-      detail: 'In the tray, 小马过河Ai-ToolBox keeps running in the background with the launcher and sync available.',
+      title: 'Xiaoma Guohe Ai-ToolBox',
+      message: 'Quit Xiaoma Guohe Ai-ToolBox or minimize it to the tray?',
+      detail: 'In the tray, Xiaoma Guohe Ai-ToolBox keeps running in the background with the launcher and sync available.',
       quit: 'Quit app',
       minimize: 'Minimize to tray',
       cancel: 'Cancel',
@@ -146,14 +146,14 @@ export const MAIN_STRINGS: Record<SupportedLocale, MainStrings> = {
   },
   'it-IT': {
     tray: {
-      tooltip: '小马过河Ai-ToolBox',
-      showWindow: 'Apri 小马过河Ai-ToolBox',
+      tooltip: 'Xiaoma Guohe Ai-ToolBox',
+      showWindow: 'Apri Xiaoma Guohe Ai-ToolBox',
       quit: 'Esci',
     },
     closeDialog: {
-      title: '小马过河Ai-ToolBox',
-      message: "Vuoi uscire da 小马过河Ai-ToolBox o ridurlo nell'area di notifica?",
-      detail: "Nell'area di notifica 小马过河Ai-ToolBox continua in background: launcher e sincronizzazione restano disponibili.",
+      title: 'Xiaoma Guohe Ai-ToolBox',
+      message: "Vuoi uscire da Xiaoma Guohe Ai-ToolBox o ridurlo nell'area di notifica?",
+      detail: "Nell'area di notifica Xiaoma Guohe Ai-ToolBox continua in background: launcher e sincronizzazione restano disponibili.",
       quit: "Esci dall'applicazione",
       minimize: "Riduci nell'area di notifica",
       cancel: 'Annulla',
