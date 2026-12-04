@@ -14,7 +14,15 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { ProjectBackupConfigStore } from './config'
-import { backupProject, gitdirForProject, listVersions, previewBackupChanges, pushBackupToRemote } from './engine'
+import {
+  backupProject,
+  checkRemoteDivergence,
+  gitdirForProject,
+  listVersions,
+  previewBackupChanges,
+  pushBackupToRemote,
+  type RemoteDivergence
+} from './engine'
 import { diffSingleFile, diffVersions } from './diff'
 import { scanProjects } from './scanner'
 import { parseIgnoreLines } from './ignore'
@@ -92,6 +100,19 @@ export class ProjectNeedsNameError extends Error {
   constructor(readonly projectPath: string) {
     super('该项目还没有备份名称，请先给它起个名字')
     this.name = 'ProjectNeedsNameError'
+  }
+}
+
+/** 远端分叉需要人来决定时抛出；带检测结果供界面拼提示。 */
+export class RemoteConflictError extends Error {
+  constructor(readonly divergence: RemoteDivergence) {
+    const n = divergence.remoteAhead
+    super(
+      n !== undefined
+        ? `远端有 ${n} 个本地没有的提交，强推会覆盖它们`
+        : '远端状态无法确认有共同的提交，强推可能覆盖远端内容'
+    )
+    this.name = 'RemoteConflictError'
   }
 }
 
@@ -630,7 +651,7 @@ export class ProjectBackupService {
   async backupNow(
     projectPath: string,
     message?: string,
-    options: { pushWhenSkipped?: boolean } = {}
+    options: { pushWhenSkipped?: boolean; conflictPolicy?: 'skip' | 'overwrite' | 'ask' } = {}
   ): Promise<BackupOutcome> {
     const config = await this.configStore.load()
     const target = this.findTarget(config, projectPath)
@@ -686,6 +707,29 @@ export class ProjectBackupService {
       }
     }
 
+    // 推送前一致性检测：远端有本地没有的提交时，强推会覆盖它们。
+    // 缺省策略 skip（定时/批量不打扰人），手动单项目由 IPC 层抛成弹窗问一次。
+    const conflictPolicy = options.conflictPolicy ?? 'skip'
+    let remoteConflict: RemoteDivergence | null = null
+    if (remote?.url) {
+      const divergence = await checkRemoteDivergence({
+        fs,
+        gitdir,
+        url: remote.url,
+        token: remote.token
+      })
+      if (divergence.conflict) {
+        if (conflictPolicy === 'overwrite') {
+          // 用户明确选择覆盖：照常推。
+        } else if (conflictPolicy === 'ask') {
+          throw new RemoteConflictError(divergence)
+        } else {
+          remoteConflict = divergence
+          remote = undefined // 本地照常备份，但不推送
+        }
+      }
+    }
+
     const outcome = await backupProject({
       fs,
       dir: target.path,
@@ -697,7 +741,19 @@ export class ProjectBackupService {
 
     // 无变更时也补一次推送：上次可能提交成功但推送失败。
     // 定时备份不允许这么做（没更新就不动远端），由调用方传 pushWhenSkipped: false 关掉。
-    if (
+    if (remoteConflict) {
+      const n = remoteConflict.remoteAhead
+      outcome.pushResult = {
+        ok: false,
+        conflict: true,
+        remoteAhead: remoteConflict.remoteAhead,
+        repo: githubRepo,
+        error:
+          n !== undefined
+            ? `远端有 ${n} 个本地没有的新提交，为避免覆盖已跳过推送；本地备份已完成。可在另一台机器拉取后再推，或确认后选择覆盖`
+            : '无法确认远端与本地的共同历史，为避免覆盖已跳过推送；本地备份已完成'
+      }
+    } else if (
       !outcome.pushResult &&
       target.githubEnabled &&
       remote &&

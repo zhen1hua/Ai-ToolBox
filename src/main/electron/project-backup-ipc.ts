@@ -5,11 +5,11 @@
  * 备份完成由前端重新拉 overview（第三批定时备份时再考虑主动推送）。
  */
 
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, dialog, ipcMain } from 'electron'
 
 import type { ProjectBackupActionResult } from '../../shared/types/project-backup'
 import { ProjectBackupScheduler } from '../project-backup/scheduler'
-import { projectBackupService } from '../project-backup/service'
+import { projectBackupService, RemoteConflictError } from '../project-backup/service'
 
 function ok(): ProjectBackupActionResult {
   return { success: true }
@@ -182,14 +182,38 @@ export function registerProjectBackupIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('project-backup:backup-now', async (_event, projectPath: unknown, message?: unknown) =>
-    handle(() =>
-      projectBackupService.backupNow(
-        typeof projectPath === 'string' ? projectPath : '',
-        typeof message === 'string' && message !== '' ? message : undefined
-      )
-    )
-  )
+  ipcMain.handle('project-backup:backup-now', async (_event, projectPath: unknown, message?: unknown) => {
+    const path = typeof projectPath === 'string' ? projectPath : ''
+    const msg = typeof message === 'string' && message !== '' ? message : undefined
+    try {
+      // 手动备份：远端分叉时问一次，其余交给 service 缺省策略。
+      return await projectBackupService.backupNow(path, msg, { conflictPolicy: 'ask' })
+    } catch (error) {
+      if (!(error instanceof RemoteConflictError)) return failure(error)
+      const d = error.divergence
+      const lines: string[] = []
+      if (d.remoteAhead !== undefined) lines.push(`远端比本机多 ${d.remoteAhead} 个提交，强行推送会覆盖它们。`)
+      else lines.push('无法确认远端与本机有没有共同的提交，强行推送可能覆盖远端内容。')
+      if (d.remoteLatest) {
+        lines.push(`远端最新提交：${d.remoteLatest.message}${d.remoteLatest.date ? `（${d.remoteLatest.date}）` : ''}`)
+      }
+      lines.push('常见原因：另一台机器往同一个备份仓推过备份。')
+      const win = BrowserWindow.getAllWindows()[0]
+      const opts = {
+        type: 'warning' as const,
+        title: '远端有新提交',
+        message: '检测到远端备份仓有本机没有的提交，这次推送怎么处理？',
+        detail: lines.join('\n'),
+        buttons: ['跳过推送，仅备份到本机', '仍然覆盖推送'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true
+      }
+      const result = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
+      const policy = result.response === 1 ? 'overwrite' : 'skip'
+      return handle(() => projectBackupService.backupNow(path, msg, { conflictPolicy: policy }))
+    }
+  })
 
   ipcMain.handle('project-backup:list-versions', async (_event, projectPath: unknown, depth?: unknown) =>
     handle(() =>

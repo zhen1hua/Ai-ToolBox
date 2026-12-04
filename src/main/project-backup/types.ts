@@ -69,7 +69,15 @@ export interface BackupOutcome {
   /** 超过单文件大小上限被跳过的文件（相对路径）。 */
   skippedFiles: string[]
   /** 可选：提交后推送远端的结果（配置了 remoteUrl 或勾了 GitHub 时才存在）。 */
-  pushResult?: { ok: boolean; error?: string; repo?: string }
+  pushResult?: {
+    ok: boolean
+    error?: string
+    repo?: string
+    /** 因远端分叉被跳过的推送（本地备份已完成）。 */
+    conflict?: boolean
+    /** 被跳过时：远端比本地多的提交数。 */
+    remoteAhead?: number
+  }
 }
 
 /** 版本时间线上的一条记录（从备份裸仓库的 git log 读出）。 */

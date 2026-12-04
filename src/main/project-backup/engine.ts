@@ -14,6 +14,7 @@ import path from 'node:path'
 import git from 'isomorphic-git'
 import nodeHttp from 'isomorphic-git/http/node'
 
+import { compareCommits, getBranchHead } from './github'
 import { loadGitignoreRules, shouldExclude, type IgnoreRule } from './ignore'
 import type { BackupOutcome, BackupVersionEntry } from './types'
 
@@ -296,6 +297,112 @@ export async function listVersions(options: {
 /** 推荐的裸仓库路径：`<备份根>/<项目名>.git`（重名时调用方自行处理）。 */
 export function gitdirForProject(backupRoot: string, projectName: string): string {
   return path.join(backupRoot, `${projectName}.git`)
+}
+
+/**
+ * 推送前的远端一致性检测结果。
+ *
+ * 备份推送是镜像强推（远端以本地为准）。单人单机永远安全，
+ * 但两台机器共用同一个备份仓时，后推的一方会把先推的提交覆盖掉——
+ * 这个检测就是为那种场景踩刹车：远端有本地没有的提交时报告冲突。
+ */
+export interface RemoteDivergence {
+  /** 是否真的查了远端（非 GitHub、网络失败等算没查成）。 */
+  checked: boolean
+  /** true = 强推会覆盖远端提交，需要人决定。 */
+  conflict: boolean
+  /** 远端比本地多的提交数（会被覆盖掉的部分）。算不出时缺省。 */
+  remoteAhead?: number
+  /** 本地比远端多的提交数（推上去的部分）。算不出时缺省。 */
+  localAhead?: number
+  reason?:
+    | 'not-github'
+    | 'no-local-head'
+    | 'no-remote-head'
+    | 'same-head'
+    | 'remote-ahead'
+    | 'cannot-verify'
+    | 'check-error'
+    | 'fast-forward'
+  /** 远端最新提交的说明与时间，用于让用户判断那是什么。 */
+  remoteLatest?: { message: string; date: string }
+}
+
+/** 从远端地址解析 GitHub 仓库全名（owner/repo）；非 GitHub 返回 null。 */
+function parseGithubRepo(url: string): string | null {
+  const m = url.match(/github\.com[/:]([^/]+)\/([^/.]+?)(?:\.git)?\/?$/)
+  return m ? `${m[1]}/${m[2]}` : null
+}
+
+/**
+ * 推送前查一次远端：本机的备份裸仓库和远端同名分支是否分叉。
+ *
+ * 判定规则（宁可误报也不漏报——误报只是多问一句，漏报是真丢数据）：
+ * - 远端头 == 本地头：正常。
+ * - 远端头是本地头的祖先（远端落后）：强推只补提交，不丢东西，放行。
+ * - 远端有本地没有的提交：冲突。
+ * - 本地提交在服务端查不到（本地有没推过的提交）没法验证祖先关系：按冲突处理。
+ * - 空 repo（远端还没有分支）或本地还没做过首次备份：没有可覆盖的东西，放行。
+ * - 检测本身失败（网络等）：不拦备份，让推送按原样走、失败时自然报错。
+ */
+export async function checkRemoteDivergence(options: {
+  fs: typeof import('node:fs')
+  gitdir: string
+  url: string
+  token?: string
+  branch?: string
+  fetchImpl?: typeof fetch
+}): Promise<RemoteDivergence> {
+  const { fs, gitdir, url, branch = 'main' } = options
+  const fullName = parseGithubRepo(url)
+  if (!fullName) return { checked: false, conflict: false, reason: 'not-github' }
+
+  let localSha: string
+  try {
+    // 备份裸仓库是 bare：dir 与 gitdir 都指到它，对象和引用都在这层。
+    localSha = await git.resolveRef({ fs, dir: gitdir, gitdir, ref: branch })
+  } catch {
+    // 本地还没有提交：首次备份，远端最多被建出来，不存在覆盖。
+    return { checked: true, conflict: false, reason: 'no-local-head' }
+  }
+
+  const token = options.token ?? ''
+  try {
+    const head = await getBranchHead(token, fullName, branch, options.fetchImpl)
+    if (!head) {
+      // 远端还没有这个分支：空仓库，随便推。
+      return { checked: true, conflict: false, reason: 'no-remote-head' }
+    }
+    if (head.sha === localSha) {
+      return { checked: true, conflict: false, reason: 'same-head' }
+    }
+    // base=本地, head=远端：aheadBy = 远端比本地多的（强推会覆盖的），behindBy = 本地领先的。
+    const compare = await compareCommits(token, fullName, localSha, head.sha, options.fetchImpl)
+    if (!compare) {
+      // 本地提交服务端不认识（本地有没推过的提交）或查询失败，验证不了祖先关系。
+      return {
+        checked: true,
+        conflict: true,
+        reason: 'cannot-verify',
+        remoteLatest: { message: head.message, date: head.date }
+      }
+    }
+    if (compare.aheadBy > 0) {
+      return {
+        checked: true,
+        conflict: true,
+        reason: 'remote-ahead',
+        remoteAhead: compare.aheadBy,
+        localAhead: compare.behindBy,
+        remoteLatest: { message: head.message, date: head.date }
+      }
+    }
+    // 远端是本地祖先：强推只补上本地的新提交，不丢东西。
+    return { checked: true, conflict: false, reason: 'fast-forward', localAhead: compare.behindBy }
+  } catch {
+    // 检测自身失败（网络断、Token 失效等）：不拦备份，推送时自然报真实错误。
+    return { checked: false, conflict: false, reason: 'check-error' }
+  }
 }
 
 /**
