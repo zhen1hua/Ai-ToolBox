@@ -135,6 +135,24 @@ export function registerProjectBackupIpcHandlers(): void {
     })
   )
 
+  ipcMain.handle('project-backup:precheck', async (_event, projectPath: unknown) =>
+    handle(async () => {
+      if (typeof projectPath !== 'string' || projectPath === '') throw new Error('项目路径无效')
+      return projectBackupService.precheck(projectPath)
+    })
+  )
+
+  ipcMain.handle(
+    'project-backup:bind-repo',
+    async (_event, projectPath: unknown, fullName: unknown) =>
+      handle(async () => {
+        if (typeof projectPath !== 'string' || projectPath === '') throw new Error('项目路径无效')
+        if (typeof fullName !== 'string' || fullName === '') throw new Error('仓库名无效')
+        await projectBackupService.bindGithubRepo(projectPath, fullName)
+        return ok()
+      })
+  )
+
   ipcMain.handle('project-backup:set-github-token', async (_event, token: unknown) =>
     handle(async () => {
       if (typeof token !== 'string') throw new Error('Token 无效')

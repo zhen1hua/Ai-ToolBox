@@ -1,0 +1,245 @@
+/**
+ * 备份前预检：这个项目在 GitHub 上是不是已经有仓库了？
+ *
+ * 起因是一个具体问题：项目改过名之后（例如 AI-Gist → Ai-ToolBox），
+ * 旧名字的备份仓还留在账号里，而新名字会生成另一套仓名，两者字符上毫无关系，
+ * 靠名字相似度永远认不出来。所以除了名字，还要比一次**内容**：
+ * 根目录条目重合度 + package.json 的 name。
+ *
+ * 这里只读：读本地根目录、读远端 contents，不建仓、不推送、不改任何东西。
+ */
+
+import {
+  getRepoFileText,
+  getRepoRootEntries,
+  getRepoSummary,
+  listOwnerRepos,
+  repoNameFor,
+  type GithubFetch,
+  type GithubRepoSummary
+} from './github'
+import { readPackageName, readProjectGit, readRootEntries, type ProjectGitInfo } from './project-git'
+
+/** 名字命中或内容够像，都会进候选；低于这个分数只作为名字提示保留。 */
+const SIMILARITY_THRESHOLD = 45
+const BACKUP_SUFFIX = '-backup'
+const MAX_COMPARE = 10
+
+interface GitPoolEntry {
+  repo: GithubRepoSummary
+  nameHint: boolean
+}
+
+export interface RepoCandidate {
+  fullName: string
+  name: string
+  sizeKb: number
+  updatedAt: string
+  /** 0-100。 */
+  similarity: number
+  /** 为什么认为它像（给用户看的依据，不是内部日志）。 */
+  reasons: string[]
+  /** 名字本身就和目标仓名相关（即使内容不像）。 */
+  nameHint: boolean
+  private: boolean
+}
+
+export interface PrecheckResult {
+  /** 将要创建的仓名（不含 owner）。 */
+  repoName: string
+  /** 这个仓名是否已经存在。 */
+  exists: boolean
+  /** 已存在时的仓库信息。 */
+  existing: { fullName: string; updatedAt: string; sizeKb: number } | null
+  /** 项目自身的 git 信息（有无 origin、当前分支）。 */
+  git: ProjectGitInfo
+  localPackageName: string | null
+  localEntries: string[]
+  candidates: RepoCandidate[]
+  /** 实际比对过的仓库数。 */
+  compared: number
+  /** 列表里一共有多少个仓库（说明扫描范围）。 */
+  scanned: number
+  /** 非致命问题（限流、候选太多只比了一部分等）。 */
+  warning: string | null
+}
+
+/** 去掉非字母数字，用于名字相关性判断（`ai-toolbox-backup` → `aitoolboxbackup`）。 */
+export function normalizeRepoName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '')
+}
+
+/** 候选仓名和目标仓名是否「看起来是同一个项目」。 */
+export function isNameRelated(candidate: string, target: string): boolean {
+  const strip = (value: string) => normalizeRepoName(value.replace(/-?backup(-.*)?$/i, ''))
+  const a = strip(candidate)
+  const b = strip(target)
+  if (!a || !b) return false
+  return a === b || a.includes(b) || b.includes(a)
+}
+
+/**
+ * 内容相似度：0-100。
+ *
+ * - 包名相同是最硬的证据（改名的项目通常不改 package.json 的 name）
+ * - 根目录高度重合是次要证据；只有一两个通用目录（src / README）重合不算
+ */
+export function scoreRepoSimilarity(
+  local: { entries: string[]; packageName: string | null },
+  remote: { entries: string[]; packageName: string | null }
+): { score: number; reasons: string[] } {
+  const reasons: string[] = []
+  let score = 0
+
+  if (
+    local.packageName &&
+    remote.packageName &&
+    local.packageName.toLowerCase() === remote.packageName.toLowerCase()
+  ) {
+    score += 60
+    reasons.push(`package.json 的 name 相同：${local.packageName}`)
+  }
+
+  const a = new Set(local.entries.map((name) => name.toLowerCase()))
+  const b = new Set(remote.entries.map((name) => name.toLowerCase()))
+  const shared = [...a].filter((name) => b.has(name))
+  const union = new Set([...a, ...b])
+  const jaccard = union.size === 0 ? 0 : shared.length / union.size
+
+  if (shared.length >= 4 && jaccard >= 0.6) {
+    score += 50
+    reasons.push(`根目录 ${shared.length}/${union.size} 项重合`)
+  } else if (shared.length >= 2 && jaccard >= 0.3) {
+    score += 20
+    reasons.push(`根目录 ${shared.length}/${union.size} 项重合`)
+  }
+
+  return { score: Math.min(100, score), reasons }
+}
+
+/** 读远端仓库的比对特征；读不到就返回空，不阻断预检。 */
+async function readRemoteFeature(
+  token: string,
+  fullName: string,
+  fetchImpl: GithubFetch
+): Promise<{ entries: string[]; packageName: string | null } | null> {
+  const entries = await getRepoRootEntries(token, fullName, fetchImpl)
+  if (!entries) return null
+  let packageName: string | null = null
+  if (entries.some((name) => name.toLowerCase() === 'package.json')) {
+    const text = await getRepoFileText(token, fullName, 'package.json', fetchImpl)
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as { name?: unknown }
+        if (typeof parsed.name === 'string' && parsed.name.trim()) packageName = parsed.name.trim()
+      } catch {
+        // 包描述文件坏了就当没有，不影响其余比对。
+      }
+    }
+  }
+  return { entries, packageName }
+}
+
+export interface PrecheckOptions {
+  /** 源项目目录。 */
+  dir: string
+  /** 配置里的项目名（决定仓名）。 */
+  name: string
+  token: string
+  owner: string
+  fetchImpl?: GithubFetch
+  listPages?: number
+  compareLimit?: number
+}
+
+export async function precheckProject(options: PrecheckOptions): Promise<PrecheckResult> {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const { dir, name, token, owner } = options
+  const compareLimit = options.compareLimit ?? MAX_COMPARE
+
+  const git = readProjectGit(dir)
+  const localEntries = await readRootEntries(dir)
+  const localPackageName = await readPackageName(dir)
+  const repoName = repoNameFor(name, dir)
+  const fullName = `${owner}/${repoName}`
+
+  // 目标仓名是否已存在：单独查一次，比从列表里筛更准（列表可能超过分页上限）。
+  const existingSummary = await getRepoSummary(token, fullName, fetchImpl)
+
+  const allRepos = await listOwnerRepos(token, { maxPages: options.listPages ?? 3 }, fetchImpl)
+  const others = allRepos.filter((repo) => repo.fullName.toLowerCase() !== fullName.toLowerCase())
+
+  // 候选池：名字相关的优先，其次是所有备份仓（按最近更新排），避免 API 调用爆炸。
+  const nameHits = others.filter((repo) => isNameRelated(repo.name, repoName))
+  const backupRepos = others
+    .filter((repo) => repo.name.toLowerCase().endsWith(BACKUP_SUFFIX))
+    .sort((left, right) => (right.updatedAt > left.updatedAt ? 1 : -1))
+  const queue: GitPoolEntry[] = []
+  const seen = new Set<string>()
+  const push = (repo: GithubRepoSummary, nameHint: boolean) => {
+    const key = repo.fullName.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    queue.push({ repo, nameHint })
+  }
+  for (const repo of nameHits.slice(0, compareLimit)) push(repo, true)
+  for (const repo of backupRepos) {
+    if (queue.length >= compareLimit) break
+    push(repo, false)
+  }
+
+  const candidates: RepoCandidate[] = []
+  let compared = 0
+  let failed = 0
+  for (const entry of queue) {
+    compared += 1
+    const feature = await readRemoteFeature(token, entry.repo.fullName, fetchImpl)
+    if (!feature) {
+      failed += 1
+      continue
+    }
+    const { score, reasons } = scoreRepoSimilarity(
+      { entries: localEntries, packageName: localPackageName },
+      feature
+    )
+    if (score < SIMILARITY_THRESHOLD && !entry.nameHint) continue
+    candidates.push({
+      fullName: entry.repo.fullName,
+      name: entry.repo.name,
+      sizeKb: entry.repo.sizeKb,
+      updatedAt: entry.repo.updatedAt,
+      similarity: score,
+      reasons: reasons.length > 0 ? reasons : ['仓库名与这个项目相近'],
+      nameHint: entry.nameHint,
+      private: entry.repo.private
+    })
+  }
+
+  candidates.sort((left, right) => right.similarity - left.similarity)
+
+  let warning: string | null = null
+  if (failed > 0) {
+    warning = `有 ${failed} 个仓库没能读取内容（可能没有权限或已触发限流），比对结果可能不完整。`
+  } else if (queue.length >= compareLimit && backupRepos.length > compareLimit) {
+    warning = `账号下备份仓库较多，只比对了最近更新的 ${compareLimit} 个。`
+  }
+
+  return {
+    repoName,
+    exists: Boolean(existingSummary),
+    existing: existingSummary
+      ? {
+          fullName: existingSummary.fullName,
+          updatedAt: existingSummary.updatedAt,
+          sizeKb: existingSummary.sizeKb
+        }
+      : null,
+    git,
+    localPackageName,
+    localEntries,
+    candidates,
+    compared,
+    scanned: allRepos.length,
+    warning
+  }
+}

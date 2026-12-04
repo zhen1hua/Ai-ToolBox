@@ -171,3 +171,113 @@ export async function ensureGithubRepo(
 export function repoHttpsUrl(fullName: string): string {
   return `https://github.com/${fullName}.git`
 }
+
+export interface GithubRepoSummary {
+  fullName: string
+  name: string
+  /** 仓库大小（KB），GitHub 的 size 单位。 */
+  sizeKb: number
+  updatedAt: string
+  private: boolean
+}
+
+/**
+ * 列账号下自己的仓库（最多 maxPages 页 × 100）。
+ *
+ * 预检要回答「同功能不同名的仓库存不存在」，名字不可靠时必须先有一份候选清单，
+ * 所以这里会真的拉列表——但只在首次备份时调用一次。
+ */
+export async function listOwnerRepos(
+  token: string,
+  options: { perPage?: number; maxPages?: number } = {},
+  fetchImpl: GithubFetch = fetch
+): Promise<GithubRepoSummary[]> {
+  const perPage = options.perPage ?? 100
+  const maxPages = options.maxPages ?? 3
+  const out: GithubRepoSummary[] = []
+  for (let page = 1; page <= maxPages; page += 1) {
+    const { status, data } = await ghRequest<
+      { full_name?: string; name?: string; size?: number; updated_at?: string; private?: boolean }[]
+    >(
+      token,
+      `/user/repos?per_page=${perPage}&page=${page}&affiliation=owner&sort=updated`,
+      {},
+      fetchImpl
+    )
+    if (status !== 200 || !Array.isArray(data)) break
+    for (const repo of data) {
+      if (!repo.full_name || !repo.name) continue
+      out.push({
+        fullName: repo.full_name,
+        name: repo.name,
+        sizeKb: repo.size ?? 0,
+        updatedAt: repo.updated_at ?? '',
+        private: repo.private ?? false
+      })
+    }
+    if (data.length < perPage) break
+  }
+  return out
+}
+
+/** 读单个仓库的概要；不存在返回 null。 */
+export async function getRepoSummary(
+  token: string,
+  fullName: string,
+  fetchImpl: GithubFetch = fetch
+): Promise<GithubRepoSummary | null> {
+  const { status, data } = await ghRequest<{
+    full_name?: string
+    name?: string
+    size?: number
+    updated_at?: string
+    private?: boolean
+  }>(token, `/repos/${fullName}`, {}, fetchImpl)
+  if (status !== 200 || !data?.full_name) return null
+  return {
+    fullName: data.full_name,
+    name: data.name ?? data.full_name.split('/')[1] ?? '',
+    sizeKb: data.size ?? 0,
+    updatedAt: data.updated_at ?? '',
+    private: data.private ?? false
+  }
+}
+
+/** 读仓库根目录条目名。失败返回 null（比对失败不该阻断预检）。 */
+export async function getRepoRootEntries(
+  token: string,
+  fullName: string,
+  fetchImpl: GithubFetch = fetch
+): Promise<string[] | null> {
+  const { status, data } = await ghRequest<{ name?: string }[]>(
+    token,
+    `/repos/${fullName}/contents/`,
+    {},
+    fetchImpl
+  )
+  if (status !== 200 || !Array.isArray(data)) return null
+  return data.map((item) => item.name ?? '').filter(Boolean)
+}
+
+/** 读仓库里某个文本文件的内容（用于比对 package.json 的 name）。失败返回 null。 */
+export async function getRepoFileText(
+  token: string,
+  fullName: string,
+  filePath: string,
+  fetchImpl: GithubFetch = fetch
+): Promise<string | null> {
+  const { status, data } = await ghRequest<{ content?: string; encoding?: string }>(
+    token,
+    `/repos/${fullName}/contents/${filePath}`,
+    {},
+    fetchImpl
+  )
+  if (status !== 200 || !data?.content) return null
+  if (data.encoding && data.encoding !== 'base64') return null
+  try {
+    // GitHub 返回的 base64 带换行，Buffer 能容忍。
+    return Buffer.from(data.content, 'base64').toString('utf8')
+  } catch {
+    return null
+  }
+}

@@ -34,6 +34,7 @@ import type {
   DiscoveredProject,
   GithubTestResult,
   GithubTokenSaveResult,
+  PrecheckResult,
   PreviewChangesResult,
   ProjectBackupActionResult,
   ProjectBackupOverview,
@@ -357,6 +358,8 @@ export default interface ElectronApi {
     testGithub: () => Promise<GithubTestResult | ProjectBackupActionResult>
     /** 批量备份（串行），返回逐项结果 */
     backupMany: (projectPaths: string[]) => Promise<ProjectBackupResult[] | ProjectBackupActionResult>
+    precheck: (projectPath: string) => Promise<PrecheckResult | ProjectBackupActionResult>
+    bindRepo: (projectPath: string, fullName: string) => Promise<ProjectBackupActionResult>
     backupNow: (projectPath: string, message?: string) => Promise<BackupOutcome | ProjectBackupActionResult>
     listVersions: (projectPath: string, depth?: number) => Promise<BackupVersionEntry[] | ProjectBackupActionResult>
     diffVersions: (projectPath: string, from: string, to: string) => Promise<VersionDiffResult | ProjectBackupActionResult>

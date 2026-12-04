@@ -27,6 +27,8 @@ export type {
   ProjectBackupTargets
 }
 
+export type { PrecheckResult, RepoCandidate } from '../../main/project-backup/precheck'
+
 export interface ProjectBackupActionResult {
   success: boolean
   error?: string

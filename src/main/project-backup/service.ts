@@ -30,6 +30,8 @@ import {
   type GithubFetch
 } from './github'
 import type { DiffLineRow, VersionDiffResult } from './diff'
+import type { PrecheckResult } from './precheck'
+import { precheckProject } from './precheck'
 import type { ProjectBackupConfig, ProjectBackupSchedule, ProjectBackupTargets } from './types'
 
 export interface ProjectOverviewItem {
@@ -443,6 +445,60 @@ export class ProjectBackupService {
       if (error instanceof GithubError) throw error
       throw new Error(error instanceof Error ? error.message : String(error))
     }
+  }
+
+  /**
+   * 首次推送前的预检：这个项目在 GitHub 上是不是已经有仓库了。
+   *
+   * 只读：读本地根目录特征 + 调 GitHub 只读接口，不建仓、不推送。
+   * 目的是让用户先看到「会建成什么名字、账号里有没有长得像的旧备份仓」。
+   */
+  async precheck(projectPath: string): Promise<PrecheckResult> {
+    const config = await this.configStore.load()
+    if (!config.github.token) {
+      throw new Error('还没有填 GitHub Token，请先到 设置 → 项目备份 里填写')
+    }
+    const target = this.findTarget(config, projectPath)
+    const dir = target ? target.path : path.resolve(projectPath)
+    const name = target?.name || path.basename(dir)
+
+    let login = config.github.login ?? ''
+    if (!login) {
+      login = await getGithubLogin(config.github.token, this.githubFetch ?? fetch)
+      await this.configStore.update((cfg) => {
+        cfg.github.login = login
+      })
+    }
+
+    return precheckProject({
+      dir,
+      name,
+      token: config.github.token,
+      owner: login,
+      fetchImpl: this.githubFetch
+    })
+  }
+
+  /**
+   * 把项目绑定到一个已存在的仓库（预检面板里「用这个仓库」）。
+   *
+   * 注意：备份推送是镜像语义，绑定后首次备份会覆盖该仓库原有历史。
+   * 界面必须已经做过「不可恢复」的二次确认。
+   */
+  async bindGithubRepo(projectPath: string, fullName: string): Promise<void> {
+    const trimmed = fullName.trim()
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed)) {
+      throw new Error('仓库名格式应为 owner/repo')
+    }
+    const config = await this.configStore.load()
+    if (!this.findTarget(config, projectPath)) throw new Error(`项目未启用备份：${projectPath}`)
+    await this.configStore.update((cfg) => {
+      const item = this.findTarget(cfg, projectPath)
+      if (!item) return
+      item.githubRepo = trimmed
+      item.githubEnabled = true
+      item.enabled = item.localEnabled || item.githubEnabled
+    })
   }
 
   /** 记录一次自动备份的尝试时间（无论成败，防止每分钟重试打爆）。 */

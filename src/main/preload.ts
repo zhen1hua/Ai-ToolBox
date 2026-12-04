@@ -314,6 +314,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project-backup:prepare-batch', projectPaths, targets),
     setGithubToken: (token: string) => ipcRenderer.invoke('project-backup:set-github-token', token),
     testGithub: () => ipcRenderer.invoke('project-backup:test-github'),
+    precheck: (projectPath: string) => ipcRenderer.invoke('project-backup:precheck', projectPath),
+    bindRepo: (projectPath: string, fullName: string) =>
+      ipcRenderer.invoke('project-backup:bind-repo', projectPath, fullName),
     backupMany: (projectPaths: string[]) => ipcRenderer.invoke('project-backup:backup-many', projectPaths),
     backupNow: (projectPath: string, message?: string) =>
       ipcRenderer.invoke('project-backup:backup-now', projectPath, message),

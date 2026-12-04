@@ -14,6 +14,7 @@ import { useProjectBackup } from '~/composables/useProjectBackup'
 import { useSpecSync } from '~/composables/useSpecSync'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
+import type { PrecheckResult } from '@shared/types/project-backup'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
 
 const message = useMessage()
@@ -85,6 +86,22 @@ const showNameModal = ref(false)
 const nameDrafts = ref<{ path: string; name: string }[]>([])
 const pendingBackupPaths = ref<string[]>([])
 
+/** 首次推 GitHub 前的预检：会建成什么仓名、账号里有没有长得像的旧备份仓。 */
+const showPrecheckModal = ref(false)
+const precheckBusy = ref(false)
+const precheckResult = ref<PrecheckResult | null>(null)
+const precheckPath = ref('')
+/** 除了当前展示的这个，还有几个项目会各自新建仓库。 */
+const precheckRestCount = ref(0)
+const precheckRuleText = computed(() =>
+  precheckResult.value?.localEntries.length
+    ? precheckResult.value.localEntries.slice(0, 6).join('、') +
+      (precheckResult.value.localEntries.length > 6
+        ? ` 等 ${precheckResult.value.localEntries.length} 项`
+        : '')
+    : '（读不到根目录）'
+)
+
 const drawerOpen = ref(false)
 const drawerPath = ref('')
 const drawerName = ref('')
@@ -149,6 +166,81 @@ function openBackupTargets() {
   showTargetsModal.value = true
 }
 
+/**
+ * 首次推 GitHub 前的预检。
+ *
+ * @returns true 表示可以直接继续备份；false 表示已经弹出预检面板，等用户确认。
+ * 预检本身失败（限流、网络）不阻断备份，只提示一下。
+ */
+async function maybePrecheck(paths: string[]): Promise<boolean> {
+  if (!targetGithub.value) return true
+  const pending = paths.filter((p) => {
+    const item = pb.itemFor(p)
+    return Boolean(item && item.githubEnabled && !item.githubRepo)
+  })
+  if (pending.length === 0) return true
+
+  const api = window.electronAPI?.projectBackup
+  if (!api?.precheck) return true
+  precheckBusy.value = true
+  try {
+    const result = await api.precheck(pending[0])
+    if (!result || 'success' in result) {
+      const reason = (result as { error?: string } | null)?.error ?? '未知原因'
+      message.warning(`备份前预检没跑成（${reason}），已直接继续备份`)
+      return true
+    }
+    precheckResult.value = result as PrecheckResult
+    precheckPath.value = pending[0]
+    precheckRestCount.value = pending.length - 1
+    showPrecheckModal.value = true
+    return false
+  } catch (e) {
+    message.warning(`备份前预检失败：${e instanceof Error ? e.message : String(e)}，已直接继续备份`)
+    return true
+  } finally {
+    precheckBusy.value = false
+  }
+}
+
+/** 预检面板里的时间与大小展示。 */
+function formatIsoTime(value: string): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function formatRepoSize(kb: number): string {
+  if (!kb || kb <= 0) return '空仓库'
+  if (kb < 1024) return `${kb} KB`
+  return `${(kb / 1024).toFixed(1)} MB`
+}
+
+/** 预检面板：用已有的仓库。 */
+async function useExistingRepo(fullName: string) {
+  const api = window.electronAPI?.projectBackup
+  if (!api?.bindRepo) return
+  try {
+    const result = await api.bindRepo(precheckPath.value, fullName)
+    if (result && !result.success) throw new Error(result.error ?? '绑定失败')
+    await pb.load()
+    showPrecheckModal.value = false
+    message.success(`已改为推送到 ${fullName}`)
+    await runBackup(pendingBackupPaths.value.length > 0 ? pendingBackupPaths.value : [precheckPath.value])
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  }
+}
+
+/** 预检面板：按新仓名继续。 */
+async function confirmPrecheck() {
+  showPrecheckModal.value = false
+  const paths = pendingBackupPaths.value.length > 0 ? pendingBackupPaths.value : [precheckPath.value]
+  await runBackup(paths)
+}
+
 async function confirmBackupTargets() {
   if (!targetLocal.value && !targetGithub.value) {
     message.warning('本地和 GitHub 至少要勾一个')
@@ -171,6 +263,7 @@ async function confirmBackupTargets() {
       showNameModal.value = true
       return
     }
+    if (!(await maybePrecheck(paths))) return
     await runBackup(paths)
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e))
@@ -221,7 +314,10 @@ async function confirmNames() {
     }
     // 改名失败的项目不进入这次备份（备份时会要求先起名）。
     const failed = new Set(errors.map((e) => e.path))
-    await runBackup(paths.filter((p) => !failed.has(p)))
+    const rest = paths.filter((p) => !failed.has(p))
+    pendingBackupPaths.value = rest
+    if (!(await maybePrecheck(rest))) return
+    await runBackup(rest)
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e))
   } finally {
@@ -1127,6 +1223,100 @@ onMounted(async () => {
       </template>
     </NModal>
 
+    <!-- 首次推 GitHub 前的预检：会建成什么名字、账号里有没有同一个项目的旧备份仓 -->
+    <NModal v-model:show="showPrecheckModal" preset="card" title="备份前预检" style="width: 660px">
+      <NSpin :show="precheckBusy">
+        <div v-if="precheckResult" class="precheck">
+          <p class="backup-modal__lead">
+            将把 <strong>{{ precheckPath }}</strong> 备份到 GitHub 仓库
+            <strong>{{ pbGithubLogin ? `${pbGithubLogin}/` : '' }}{{ precheckResult.repoName }}</strong>
+          </p>
+
+          <NAlert v-if="precheckResult.git.originFullName" type="info" :bordered="false" class="precheck__alert">
+            这个项目本身已经有 GitHub 仓库
+            <strong>{{ precheckResult.git.originFullName }}</strong>（当前分支
+            {{ precheckResult.git.branch || '未知' }}）。备份会另外新建一个仓库，不会改动它。
+          </NAlert>
+
+          <NAlert v-if="precheckResult.exists" type="warning" :bordered="false" class="precheck__alert">
+            这个仓名已经存在：{{ precheckResult.existing?.fullName }}，
+            最后更新 {{ formatIsoTime(precheckResult.existing?.updatedAt || '') }}，
+            大小 {{ formatRepoSize(precheckResult.existing?.sizeKb || 0) }}。
+            继续备份会以本机快照覆盖它的全部历史。
+          </NAlert>
+
+          <div class="precheck__section">
+            <div class="precheck__section-title">比对依据</div>
+            <div class="precheck__basis">
+              <span class="precheck__chip">
+                根目录：{{ precheckRuleText }}
+              </span>
+              <span v-if="precheckResult.localPackageName" class="precheck__chip">
+                package.json 的 name：{{ precheckResult.localPackageName }}
+              </span>
+            </div>
+          </div>
+
+          <div class="precheck__section">
+            <div class="precheck__section-title">
+              账号里可能相关的仓库
+              <span class="precheck__count">
+                （共扫了 {{ precheckResult.scanned }} 个，比对了 {{ precheckResult.compared }} 个）
+              </span>
+            </div>
+            <p v-if="precheckResult.candidates.length === 0" class="ui-help">
+              没找到像是同一个项目的旧仓库。可以直接新建。
+            </p>
+            <div v-for="repo in precheckResult.candidates" :key="repo.fullName" class="precheck__repo">
+              <div class="precheck__repo-main">
+                <div class="precheck__repo-name">
+                  {{ repo.fullName }}
+                  <NTag v-if="repo.similarity >= 60" type="warning" size="small" :bordered="false">
+                    很可能就是它
+                  </NTag>
+                  <NTag v-else-if="repo.nameHint" size="small" :bordered="false">仅名字相近</NTag>
+                  <NTag v-else size="small" :bordered="false">内容部分重合</NTag>
+                </div>
+                <div class="precheck__repo-meta">
+                  {{ repo.reasons.join('；') }} · 更新于
+                  {{ formatIsoTime(repo.updatedAt) }} · {{ formatRepoSize(repo.sizeKb) }}
+                </div>
+              </div>
+              <NPopconfirm
+                positive-text="覆盖并继续"
+                negative-text="再想想"
+                @positive-click="useExistingRepo(repo.fullName)"
+              >
+                <template #trigger>
+                  <NButton size="small" quaternary>用这个仓库</NButton>
+                </template>
+                会用本机快照覆盖 {{ repo.fullName }} 的全部历史，且不可恢复。确定吗？
+              </NPopconfirm>
+            </div>
+          </div>
+
+          <p v-if="precheckResult.warning" class="ui-help precheck__warn">
+            {{ precheckResult.warning }}
+          </p>
+          <p v-if="precheckRestCount > 0" class="ui-help">
+            另外还有 {{ precheckRestCount }} 个项目没有建过 GitHub 仓库，会各自新建一个。
+          </p>
+        </div>
+      </NSpin>
+      <template #footer>
+        <div style="display: flex; gap: 8px; justify-content: flex-end">
+          <NButton @click="showPrecheckModal = false">取消</NButton>
+          <NButton
+            :type="precheckResult?.exists ? 'warning' : 'primary'"
+            :loading="backupBusy"
+            @click="confirmPrecheck"
+          >
+            {{ precheckResult?.exists ? '仍然覆盖并备份' : '新建仓库并备份' }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
     <!-- 版本历史 / diff / 排除规则 -->
     <ProjectBackupDrawer
       :show="drawerOpen"
@@ -1296,4 +1486,16 @@ onMounted(async () => {
 .backup-modal__names { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow: auto; margin-top: 10px; }
 .backup-modal__name-row { display: flex; align-items: center; gap: 10px; }
 .backup-modal__name-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--content-tertiary); }
+
+.precheck__alert { margin-bottom: 12px; }
+.precheck__section { margin-top: 16px; }
+.precheck__section-title { margin-bottom: 8px; font-size: 13px; font-weight: 500; color: var(--content-primary); }
+.precheck__count { font-size: 12px; font-weight: 400; color: var(--content-tertiary); }
+.precheck__basis { display: flex; flex-wrap: wrap; gap: 6px; }
+.precheck__chip { padding: 2px 8px; border: 1px solid var(--border-default); border-radius: 999px; background: var(--surface-secondary); font-size: 12px; color: var(--content-tertiary); }
+.precheck__repo { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-small); }
+.precheck__repo-main { min-width: 0; }
+.precheck__repo-name { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--content-primary); }
+.precheck__repo-meta { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--content-tertiary); }
+.precheck__warn { color: var(--accent-warning); }
 </style>
