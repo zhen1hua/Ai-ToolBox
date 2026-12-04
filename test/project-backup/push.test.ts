@@ -26,10 +26,10 @@ afterEach(() => {
 /** 注入的假 http client：按脚本依次响应。 */
 function fakeHttp(responses: { throws?: Error; statusCode?: number; statusMessage?: string }[]) {
   let call = 0
-  const calls: { url?: string; headers: Record<string, string> }[] = []
+  const calls: { url?: string; headers: Record<string, string>; agent?: unknown }[] = []
   const client = {
-    request: async (req: { url?: string; headers?: Record<string, string> }) => {
-      calls.push({ url: req.url, headers: { ...(req.headers ?? {}) } })
+    request: async (req: { url?: string; headers?: Record<string, string>; agent?: unknown }) => {
+      calls.push({ url: req.url, headers: { ...(req.headers ?? {}) }, agent: req.agent })
       const script = responses[Math.min(call, responses.length - 1)]
       call += 1
       if (script.throws) throw script.throws
@@ -105,6 +105,25 @@ describe('pushBackupToRemote', () => {
     expect(result.ok).toBe(false)
     expect(result.error).not.toContain('已自动重试')
     expect(calls.length).toBe(1)
+  })
+
+  it('注入系统代理 agent：每次尝试的请求都带上 agent', async () => {
+    await backupProject({ fs, dir: proj, gitdir })
+    const { client, calls } = fakeHttp([{ throws: new Error('Request timed out') }])
+    const agent = { dummy: 'proxy-agent' }
+    await pushBackupToRemote({
+      fs,
+      gitdir,
+      url: 'https://example.com/r.git',
+      http: client as never,
+      retryBaseDelayMs: 1,
+      proxyAgent: agent
+    })
+    // 3 次尝试全走注入的 http client；前 2 次带 agent 走代理，最后 1 次直连兜底
+    expect(calls.length).toBe(3)
+    expect(calls[0].agent).toBe(agent)
+    expect(calls[1].agent).toBe(agent)
+    expect(calls[2].agent).toBeUndefined()
   })
 })
 

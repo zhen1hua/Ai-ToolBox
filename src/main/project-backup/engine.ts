@@ -54,6 +54,8 @@ export interface BackupProjectOptions {
   http?: typeof nodeHttp
   /** 推送重试基准间隔（毫秒），透传 pushBackupToRemote；测试可注入更小值。 */
   retryBaseDelayMs?: number
+  /** 系统代理 agent（HttpsProxyAgent），透传 pushBackupToRemote。 */
+  proxyAgent?: unknown
 }
 
 interface MatrixRow {
@@ -271,7 +273,8 @@ export async function backupProject(options: BackupProjectOptions): Promise<Back
         token: options.remote.token,
         branch,
         http: options.http,
-        retryBaseDelayMs: options.retryBaseDelayMs
+        retryBaseDelayMs: options.retryBaseDelayMs,
+        proxyAgent: options.proxyAgent
       })
     }
     return outcome
@@ -447,6 +450,22 @@ export async function checkRemoteDivergence(options: {
  */
 const PUSH_RETRYABLE = /timed out|timeout|econnreset|econnrefused|etimedout|esockettimedout|socket hang up|network|fetch failed|enotfound|eai_again|econnaborted/i
 
+/**
+ * 给某一次推送尝试生成 http client：有代理时前几次尝试注入 agent 走系统代理，
+ * 最后一次重试回直连——代理进程挂掉时还有兜底，不至于彻底推不上去。
+ */
+function httpForAttempt(
+  base: typeof nodeHttp,
+  proxyAgent: unknown,
+  attempt: number
+): typeof nodeHttp {
+  if (!proxyAgent || attempt >= 2) return base
+  return {
+    request: (req: Parameters<typeof base.request>[0]) =>
+      base.request({ ...req, agent: proxyAgent } as typeof req)
+  }
+}
+
 export async function pushBackupToRemote(options: {
   fs: typeof import('node:fs')
   gitdir: string
@@ -457,17 +476,20 @@ export async function pushBackupToRemote(options: {
   http?: typeof nodeHttp
   /** 重试基准间隔（毫秒），默认 1000；第 n 次重试等待 n × 该值。测试可注入更小值。 */
   retryBaseDelayMs?: number
+  /** 系统代理 agent（HttpsProxyAgent）；前两次尝试走代理，最后一次直连兜底。 */
+  proxyAgent?: unknown
 }): Promise<{ ok: boolean; error?: string }> {
   const { fs, gitdir, url } = options
   const branch = options.branch ?? 'main'
   const baseDelay = options.retryBaseDelayMs ?? 1000
+  const baseHttp = options.http ?? nodeHttp
   let lastError = ''
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt * baseDelay))
     try {
       await git.push({
         fs,
-        http: options.http ?? nodeHttp,
+        http: httpForAttempt(baseHttp, options.proxyAgent, attempt),
         gitdir,
         url,
         ref: branch,

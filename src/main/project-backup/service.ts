@@ -26,6 +26,7 @@ import {
 import { diffSingleFile, diffVersions } from './diff'
 import { scanProjects } from './scanner'
 import { parseIgnoreLines } from './ignore'
+import { getPushProxyAgent } from './proxy'
 import type { BackupOutcome, BackupVersionEntry, DiscoveredProject } from './types'
 import type { PreviewChangesResult } from './engine'
 import type { IgnoreRule } from './ignore'
@@ -829,7 +830,9 @@ export class ProjectBackupService {
       message,
       customRules,
       remote,
-      retryBaseDelayMs: this.pushRetryBaseDelayMs
+      retryBaseDelayMs: this.pushRetryBaseDelayMs,
+      // 推送走系统代理（有代理时）；检测失败/无代理自动直连，绝不影响备份本身。
+      proxyAgent: await getPushProxyAgent()
     })
 
     // 无变更时也补一次推送：上次可能提交成功但推送失败。
