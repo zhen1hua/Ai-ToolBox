@@ -1310,6 +1310,9 @@ onMounted(async () => {
                   <NTag v-if="repo.similarity >= 60" type="warning" size="small" :bordered="false">
                     很可能就是它
                   </NTag>
+                  <NTag v-else-if="repo.similarity >= 45" type="warning" size="small" :bordered="false">
+                    内容高度重合
+                  </NTag>
                   <NTag v-else-if="repo.nameHint" size="small" :bordered="false">仅名字相近</NTag>
                   <NTag v-else size="small" :bordered="false">内容部分重合</NTag>
                 </div>

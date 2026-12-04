@@ -20,6 +20,7 @@ import {
   type GithubRepoSummary
 } from './github'
 import { readPackageName, readProjectGit, readRootEntries, type ProjectGitInfo } from './project-git'
+import { isNoiseEntry } from './ignore'
 
 /** 名字命中或内容够像，都会进候选；低于这个分数只作为名字提示保留。 */
 const SIMILARITY_THRESHOLD = 45
@@ -90,7 +91,11 @@ export function isNameRelated(candidate: string, target: string): boolean {
  * 内容相似度：0-100。
  *
  * - 包名相同是最硬的证据（改名的项目通常不改 package.json 的 name）
- * - 根目录高度重合是次要证据；只有一两个通用目录（src / README）重合不算
+ *   ——但改名场景里这条会失效（远端还是旧包名），所以不能只靠它。
+ * - 根目录重合是次要证据，且要用**两种口径**同时看：
+ *   - 包含度 `重合 / 较小一侧`：容忍某一侧多出来的东西（本地构建产物、远端历史残留）；
+ *   - Jaccard：容忍某一侧特别小（只有两三个条目的小仓库，包含度容易满分）。
+ *   只用其中一个都会误判，必须两个都过关才给高分。
  */
 export function scoreRepoSimilarity(
   local: { entries: string[]; packageName: string | null },
@@ -112,14 +117,17 @@ export function scoreRepoSimilarity(
   const b = new Set(remote.entries.map((name) => name.toLowerCase()))
   const shared = [...a].filter((name) => b.has(name))
   const union = new Set([...a, ...b])
+  const smaller = Math.min(a.size, b.size)
   const jaccard = union.size === 0 ? 0 : shared.length / union.size
+  const containment = smaller === 0 ? 0 : shared.length / smaller
+  const detail = `根目录 ${shared.length} 项重合（占较小一侧 ${Math.round(containment * 100)}%）`
 
-  if (shared.length >= 4 && jaccard >= 0.6) {
+  if (shared.length >= 4 && containment >= 0.6 && jaccard >= 0.35) {
     score += 50
-    reasons.push(`根目录 ${shared.length}/${union.size} 项重合`)
-  } else if (shared.length >= 2 && jaccard >= 0.3) {
+    reasons.push(detail)
+  } else if (shared.length >= 2 && (containment >= 0.5 || jaccard >= 0.3)) {
     score += 20
-    reasons.push(`根目录 ${shared.length}/${union.size} 项重合`)
+    reasons.push(detail)
   }
 
   return { score: Math.min(100, score), reasons }
@@ -131,8 +139,10 @@ async function readRemoteFeature(
   fullName: string,
   fetchImpl: GithubFetch
 ): Promise<{ entries: string[]; packageName: string | null } | null> {
-  const entries = await getRepoRootEntries(token, fullName, fetchImpl)
-  if (!entries) return null
+  const raw = await getRepoRootEntries(token, fullName, fetchImpl)
+  if (!raw) return null
+  // 和本地用同一把尺子筛噪音，否则两边口径不一致会虚低重合度
+  const entries = raw.filter((name) => !isNoiseEntry(name))
   let packageName: string | null = null
   if (entries.some((name) => name.toLowerCase() === 'package.json')) {
     const text = await getRepoFileText(token, fullName, 'package.json', fetchImpl)
@@ -187,11 +197,12 @@ export async function precheckProject(options: PrecheckOptions): Promise<Prechec
 
   const others = allRepos.filter((repo) => repo.fullName.toLowerCase() !== fullName.toLowerCase())
 
-  // 候选池：名字相关的优先，其次是所有备份仓（按最近更新排），避免 API 调用爆炸。
+  // 候选池：名字相关的优先，其次是所有备份仓（按最近更新排），
+  // 最后把剩下的仓库也补进来——「同功能不同名」的旧备份仓可能既不带 -backup 后缀、
+  // 名字也毫不相干，只靠前两轮会直接漏掉。名额仍有上限，避免 API 调用爆炸。
   const nameHits = others.filter((repo) => isNameRelated(repo.name, repoName))
-  const backupRepos = others
-    .filter((repo) => repo.name.toLowerCase().endsWith(BACKUP_SUFFIX))
-    .sort((left, right) => (right.updatedAt > left.updatedAt ? 1 : -1))
+  const byUpdated = [...others].sort((left, right) => (right.updatedAt > left.updatedAt ? 1 : -1))
+  const backupRepos = byUpdated.filter((repo) => repo.name.toLowerCase().endsWith(BACKUP_SUFFIX))
   const queue: GitPoolEntry[] = []
   const seen = new Set<string>()
   const push = (repo: GithubRepoSummary, nameHint: boolean) => {
@@ -202,6 +213,10 @@ export async function precheckProject(options: PrecheckOptions): Promise<Prechec
   }
   for (const repo of nameHits.slice(0, compareLimit)) push(repo, true)
   for (const repo of backupRepos) {
+    if (queue.length >= compareLimit) break
+    push(repo, false)
+  }
+  for (const repo of byUpdated) {
     if (queue.length >= compareLimit) break
     push(repo, false)
   }
@@ -240,8 +255,8 @@ export async function precheckProject(options: PrecheckOptions): Promise<Prechec
     // 整段查询失败时不叠加「部分比对失败」这种次级提示，避免信息打架。
   } else if (failed > 0) {
     warning = `有 ${failed} 个仓库没能读取内容（可能没有权限或已触发限流），比对结果可能不完整。`
-  } else if (queue.length >= compareLimit && backupRepos.length > compareLimit) {
-    warning = `账号下备份仓库较多，只比对了最近更新的 ${compareLimit} 个。`
+  } else if (queue.length >= compareLimit && others.length > compareLimit) {
+    warning = `账号下仓库较多，只比对了最近更新的 ${compareLimit} 个。`
   }
 
   return {

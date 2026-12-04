@@ -8,24 +8,7 @@
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-
-/** 计算「根目录重合度」时忽略的目录：它们只反映技术栈，不反映是不是同一个项目。 */
-const IGNORED_DIRS = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'build',
-  'out',
-  '.next',
-  '.nuxt',
-  'target',
-  'coverage',
-  '__pycache__',
-  '.venv',
-  'venv',
-  '.idea',
-  '.vscode'
-])
+import { isNoiseEntry } from './ignore'
 
 export interface ProjectGitInfo {
   /** 是否为 git 仓库（存在 .git）。 */
@@ -95,7 +78,14 @@ export function readProjectGit(dir: string): ProjectGitInfo {
   }
 }
 
-/** 根目录条目名（目录与文件都算），已去掉噪音目录/文件。 */
+/**
+ * 根目录条目名（目录与文件都算），已去掉噪音条目。
+ *
+ * 注意：**点开头的条目要保留**（`.github` / `.gitignore` / `.yarnrc.yml` 这类），
+ * 它们也是项目长相的一部分，而远端仓库列表里同样带着它们。
+ * 早期版本把所有点条目一律丢掉，导致本地和远端两边口径不一致，
+ * 真的同一个仓库也只能算出很低的重合度。
+ */
 export async function readRootEntries(dir: string): Promise<string[]> {
   let entries: fs.Dirent[]
   try {
@@ -104,9 +94,8 @@ export async function readRootEntries(dir: string): Promise<string[]> {
     return []
   }
   return entries
-    .filter((entry) => !entry.name.startsWith('.'))
-    .filter((entry) => !(entry.isDirectory() && IGNORED_DIRS.has(entry.name)))
     .map((entry) => entry.name)
+    .filter((name) => !isNoiseEntry(name))
     .sort()
 }
 

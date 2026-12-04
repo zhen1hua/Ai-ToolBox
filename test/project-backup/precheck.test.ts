@@ -284,3 +284,118 @@ describe('GitHub 查不动时的降级', () => {
     expect(result.repoName).toBe('alpha-backup')
   })
 })
+
+/**
+ * 真机数据暴露的问题：本地目录是「脏」的（构建日志、临时目录、调试脚本），
+ * 而远端仓库是干净的历史快照，包名又因为改名而对不上。
+ * 老算法在这种情况下只给 20 分，改名 + 仓名无关的旧备份仓会被直接漏掉。
+ */
+describe('脏目录 + 改名：内容比对仍要认得出', () => {
+  let dirty: string
+
+  beforeAll(async () => {
+    dirty = path.join(tmp, 'dirty-project')
+    for (const dir of [
+      'src',
+      'test',
+      'docs',
+      'config',
+      'resources',
+      'scripts',
+      'dist',
+      'tmp',
+      'tmp2',
+      '_shots',
+      'build-esbuild-test',
+      'build-esbuild-cli-test',
+      'build-esbuild-cmd-test',
+      'build-esbuild-detached',
+      'build-esbuild-exec-test',
+      'build-esbuild-subset'
+    ]) {
+      await fsp.mkdir(path.join(dirty, dir), { recursive: true })
+    }
+    for (const file of [
+      'package.json',
+      'README.md',
+      'LICENSE',
+      'tsconfig.json',
+      'yarn.lock',
+      '.gitignore',
+      '.github',
+      '.nvmrc',
+      'build.log',
+      'pack.log',
+      'tmp-cdp.js',
+      '.patch_bridge.py',
+      '.patch_main.py',
+      'node_modules.stale-bak'
+    ]) {
+      await fsp.writeFile(path.join(dirty, file), 'x\n', 'utf8')
+    }
+    await fsp.writeFile(path.join(dirty, 'package.json'), JSON.stringify({ name: 'xiaoma-guohe' }), 'utf8')
+  })
+
+  it('远端还是旧包名、仓名完全无关，也能靠根目录重合认出来', async () => {
+    const { fetchImpl } = fakeGithub({
+      // 仓名既不带 -backup 后缀，也和目标仓名毫无关系
+      'alice/legacy-snapshot-2024': {
+        entries: [
+          'package.json',
+          'README.md',
+          'LICENSE',
+          'tsconfig.json',
+          'yarn.lock',
+          '.gitignore',
+          '.github',
+          '.nvmrc',
+          'src',
+          'test',
+          'docs',
+          'config',
+          'resources',
+          'scripts'
+        ],
+        packageName: 'ai-gist', // 改名前的旧包名
+        updatedAt: '2026-10-01T00:00:00Z'
+      },
+      // 同账号下另一个小工具：结构像但条目很少，不该被当成同一个项目
+      'alice/probe-script': {
+        entries: ['README.md', 'package.json', 'src', 'scripts'],
+        packageName: 'probe-script',
+        updatedAt: '2026-10-06T00:00:00Z'
+      }
+    })
+
+    const result = await precheckProject({
+      dir: dirty,
+      name: 'Ai-ToolBox',
+      token: 'fake',
+      owner: 'alice',
+      fetchImpl
+    })
+
+    const hit = result.candidates.find((c) => c.fullName === 'alice/legacy-snapshot-2024')
+    expect(hit).toBeTruthy()
+    expect(hit!.similarity).toBeGreaterThanOrEqual(45)
+    expect(hit!.nameHint).toBe(false)
+    expect(hit!.reasons.join()).toMatch(/重合/)
+
+    // 不相关的同名结构小仓库不能被混进来
+    expect(result.candidates.some((c) => c.fullName === 'alice/probe-script')).toBe(false)
+  })
+
+  it('本地噪音条目不参与比对（点文件要保留，构建产物要排除）', async () => {
+    const result = await precheckProject({
+      dir: dirty,
+      name: 'Ai-ToolBox',
+      token: 'fake',
+      owner: 'alice',
+      fetchImpl: fakeGithub({}).fetchImpl
+    })
+    expect(result.localEntries).toContain('.gitignore')
+    expect(result.localEntries).not.toContain('build.log')
+    expect(result.localEntries).not.toContain('pack.log')
+    expect(result.localEntries).not.toContain('dist')
+  })
+})

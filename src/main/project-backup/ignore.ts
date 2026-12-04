@@ -195,3 +195,15 @@ export async function loadGitignoreRules(
     return []
   }
 }
+
+/**
+ * 只按**内置默认集**判断一个根级条目是不是噪音。
+ *
+ * 用途是内容比对：本地目录和远端仓库列表必须用同一把尺子筛，
+ * 否则一边有 `dist/`、一边没有，重合度会被无谓拉低。
+ * 这里不知道条目是文件还是目录，所以两种解释都试一遍——任一说该排除就排除。
+ */
+export function isNoiseEntry(name: string): boolean {
+  if (name === '' || name === '.git') return true
+  return shouldExclude(name, true) || shouldExclude(name, false)
+}
