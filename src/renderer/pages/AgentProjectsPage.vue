@@ -2,7 +2,7 @@
 import { ref, onMounted, computed, h } from 'vue'
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
-  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
+  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox, NSwitch,
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
@@ -77,6 +77,72 @@ const pbGithubConnected = pb.githubConnected
 const pbGithubLogin = pb.githubLogin
 const backupBusy = ref(false)
 
+// ─── Git 备份统一设置（方案 A）：左侧栏全局开关，一次应用到全部项目 ───────
+/** 全局开关亮起条件：全部项目都启用了该去向；任何一个未启用即为灭。 */
+const globalLocalOn = computed(
+  () => projects.value.length > 0 && projects.value.every((p) => !!pb.itemFor(p.path)?.localEnabled)
+)
+const globalGithubOn = computed(
+  () => projects.value.length > 0 && projects.value.every((p) => !!pb.itemFor(p.path)?.githubEnabled)
+)
+const globalBackupHint = computed(() => {
+  if (!pb.available) return '当前环境不支持项目备份'
+  const n = projects.value.length
+  if (!n) return '还没有项目，先扫描一次'
+  const localCount = projects.value.filter((p) => pb.itemFor(p.path)?.localEnabled).length
+  const githubCount = projects.value.filter((p) => pb.itemFor(p.path)?.githubEnabled).length
+  return `本地 ${localCount}/${n} · GitHub ${githubCount}/${n}`
+})
+
+/**
+ * 全局开关：把某个备份去向一次性应用到全部项目。
+ * 复用 prepareBatch 的单次配置写入，不在配置里的项目会自动加入。
+ * 两个去向同时关闭 = 全部项目退出 Git 备份（配置保留，随时可再开）。
+ */
+async function setGlobalTarget(kind: 'local' | 'github', on: boolean) {
+  if (!pb.available || backupBusy.value) return
+  if (on && kind === 'github' && !pb.githubConnected.value) {
+    message.warning('还没有填 GitHub Token：请先到 设置 → 项目备份 里填写')
+    return
+  }
+  if (on && kind === 'local' && !pb.backupRoot.value) {
+    message.warning('还没有设置备份目录：请先到 设置 → 项目备份 里选择')
+    return
+  }
+  const paths = projects.value.map((p) => p.path)
+  if (!paths.length) {
+    message.warning('项目列表为空，先扫描一次')
+    return
+  }
+  const targets =
+    kind === 'local'
+      ? { local: on, github: globalGithubOn.value }
+      : { local: globalLocalOn.value, github: on }
+  if (!targets.local && !targets.github) {
+    const ok = window.confirm(
+      `将把全部 ${paths.length} 个项目移出 Git 备份（不再自动备份，已备份的版本与配置都保留）。\n\n确认？`
+    )
+    if (!ok) return
+  }
+  backupBusy.value = true
+  const loadingMsg = message.loading(
+    `正在${on ? '启用' : '停用'}全部 ${paths.length} 个项目的${kind === 'local' ? '本地' : 'GitHub'}备份...`,
+    { duration: 0 }
+  )
+  try {
+    await pb.prepareBatch(paths, targets)
+    loadingMsg.destroy()
+    message.success(
+      `已${on ? '启用' : '停用'}全部 ${paths.length} 个项目的${kind === 'local' ? '本地' : 'GitHub'}备份`
+    )
+  } catch (e) {
+    loadingMsg.destroy()
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    backupBusy.value = false
+  }
+}
+
 // ─── 只读检查远端更新（GitHub API，不写本地 .git） ─────────────────────
 const remoteStatuses = ref<Record<string, RemoteStatus>>({})
 const remoteChecking = ref(false)
@@ -91,7 +157,7 @@ async function checkRemoteUpdates(force = false, quiet = false) {
     if (!Array.isArray(list)) return
     if (list.length === 0) {
       // 什么都没启用时给个说明，否则点了按钮像没反应。
-      if (!quiet) message.info('还没有启用 Git 备份的项目，先勾选要备份的项目再检查')
+      if (!quiet) message.info('还没有启用 Git 备份的项目，先在左侧「Git 备份 · 全局设置」打开开关')
       return
     }
     const next: Record<string, RemoteStatus> = {}
@@ -222,28 +288,6 @@ function backupStatusText(item: ReturnType<typeof pb.itemFor>): string {
   }
   if (!item.localEnabled && !item.githubEnabled) return '未选择备份去向'
   return '尚未备份'
-}
-
-/** 勾选某个去向：自动把项目纳入备份，两个都取消则拒绝。 */
-async function toggleTarget(projectPath: string, kind: 'local' | 'github', checked: boolean) {
-  if (!pb.available || backupBusy.value) return
-  const item = pb.itemFor(projectPath)
-  const local = kind === 'local' ? checked : !!item?.localEnabled
-  const github = kind === 'github' ? checked : !!item?.githubEnabled
-  if (!local && !github) {
-    message.warning('本地和 GitHub 至少要留一个备份去向')
-    return
-  }
-  if (kind === 'local' && checked && !pb.backupRoot.value) {
-    message.warning('还没有设置备份目录：本地备份需要先到 设置 → 项目备份 里选一个，或只勾 GitHub')
-    return
-  }
-  try {
-    if (!item) await pb.addProject(projectPath)
-    await pb.setTargets(projectPath, { local, github })
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e))
-  }
 }
 
 /** 点「备份所选」：先确认这次备到哪，再处理起名，最后串行执行。 */
@@ -635,35 +679,28 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     title: 'Git 备份',
     key: 'backup',
     width: 176,
+    // 只读状态显示：勾选去向已改为左侧栏的全局开关（方案 A 统一设置）。
     render: (row) => {
       const item = pb.itemFor(row.path)
-      const local = !!item?.localEnabled
-      const github = !!item?.githubEnabled
-      const disabled = !pb.available || backupBusy.value
-      const githubReady = pb.githubConnected.value
+      if (!item) {
+        return h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, '未加入备份')
+      }
+      const chip = (label: string, on: boolean) =>
+        h(
+          'span',
+          {
+            style:
+              'font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--border-default);' +
+              (on
+                ? 'color:var(--accent-primary);background:var(--accent-soft);'
+                : 'color:var(--n-text-color-3);')
+          },
+          `${on ? '✓ ' : '· '}${label}`
+        )
       return h('div', { style: 'display:flex;flex-direction:column;gap:2px' }, [
-        h('div', { style: 'display:flex;gap:12px;align-items:center' }, [
-          h(
-            NCheckbox,
-            {
-              checked: local,
-              size: 'small',
-              disabled,
-              onUpdateChecked: (v: boolean) => void toggleTarget(row.path, 'local', v),
-            },
-            { default: () => '本地' }
-          ),
-          h(
-            NCheckbox,
-            {
-              checked: github,
-              size: 'small',
-              disabled: disabled || !githubReady,
-              title: githubReady ? '推送到 GitHub' : '还没有在设置里填 GitHub Token',
-              onUpdateChecked: (v: boolean) => void toggleTarget(row.path, 'github', v),
-            },
-            { default: () => 'GitHub' }
-          ),
+        h('div', { style: 'display:flex;gap:6px;align-items:center' }, [
+          chip('本地', !!item.localEnabled),
+          chip('GitHub', !!item.githubEnabled),
         ]),
         h(
           'span',
@@ -1078,6 +1115,29 @@ onMounted(async () => {
           <NIcon :component="Folder" class="tool-nav__icon" />
           <span v-if="!navCollapsed" class="tool-nav__name">{{ opt.label }}</span>
           <span v-if="!navCollapsed" class="tool-nav__badge">{{ opt.count }}</span>
+        </div>
+        <!-- Git 备份统一设置（方案 A）：开关即时应用到全部项目 -->
+        <div v-if="!navCollapsed" class="tool-nav__backup">
+          <div class="tool-nav__group">Git 备份 · 全局设置</div>
+          <div class="tool-nav__switch-row">
+            <span class="tool-nav__switch-label" title="备份到本机备份目录">本地备份</span>
+            <NSwitch
+              size="small"
+              :value="globalLocalOn"
+              :disabled="!pb.available || backupBusy"
+              @update:value="(v: boolean) => setGlobalTarget('local', v)"
+            />
+          </div>
+          <div class="tool-nav__switch-row">
+            <span class="tool-nav__switch-label" title="推送到 GitHub 备份仓库">GitHub 备份</span>
+            <NSwitch
+              size="small"
+              :value="globalGithubOn"
+              :disabled="!pb.available || backupBusy"
+              @update:value="(v: boolean) => setGlobalTarget('github', v)"
+            />
+          </div>
+          <div class="tool-nav__switch-hint" :title="globalBackupHint">{{ globalBackupHint }}</div>
         </div>
       </aside>
 
@@ -1648,6 +1708,12 @@ onMounted(async () => {
 .tool-nav__name { flex: 1; min-width: 0; font-size: 13px; color: var(--content-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-nav__badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; line-height: 18px; text-align: center; font-size: 11px; border-radius: 9px; background: var(--surface-tertiary); color: var(--content-secondary); }
 .tool-nav__item--active .tool-nav__badge { background: var(--accent-primary); color: #fff; }
+
+/* Git 备份全局设置（左侧栏底部） */
+.tool-nav__backup { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border-default); }
+.tool-nav__switch-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; }
+.tool-nav__switch-label { font-size: 12px; color: var(--content-primary); }
+.tool-nav__switch-hint { padding: 2px 8px 4px; font-size: 11px; color: var(--content-tertiary); }
 
 /* Git 备份相关的两个弹窗 */
 .backup-modal__lead { margin: 0 0 12px; font-size: 13px; color: var(--content-primary); }
