@@ -85,6 +85,9 @@ function loadAgentProjectsUiState(): AgentProjectsUiState {
 
 const savedUiState = loadAgentProjectsUiState()
 const navCollapsed = ref(savedUiState.navCollapsed)
+// searchText 必须在下面的 watch 之前声明：watch 的侦听源数组在注册时就会求值，
+// 放到后面会触发 TDZ（Cannot access before initialization），整个页面白屏。
+const searchText = ref(savedUiState.searchText)
 
 watch(
   [navCollapsed, activeTool, searchText],
@@ -117,7 +120,6 @@ const cleaningTemp = ref(false)
 const clearingEmpty = ref(false)
 
 // ─── 项目管理页整合规范同步：搜索 → 勾选 → 批量挂载并同步 ───────────────
-const searchText = ref(savedUiState.searchText)
 const checkedPaths = ref<string[]>([])
 const spec = useSpecSync()
 const showSpecModal = ref(false)
