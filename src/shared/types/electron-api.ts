@@ -41,6 +41,7 @@ import type {
   ProjectBackupResult,
   ProjectBackupSchedule,
   ProjectBackupTargets,
+  RemoteStatus,
   VersionDiffResult
 } from './project-backup';
 import type {
@@ -365,6 +366,9 @@ export default interface ElectronApi {
     diffVersions: (projectPath: string, from: string, to: string) => Promise<VersionDiffResult | ProjectBackupActionResult>
     diffFile: (projectPath: string, from: string, to: string, filepath: string) =>
       Promise<{ rows: DiffLineRow[]; tooLarge: boolean } | ProjectBackupActionResult>
+    /** 只读检查远端更新（GitHub API，不写本地 .git）；不传路径则检查全部已启用项目 */
+    checkRemote: (projectPaths?: string[], force?: boolean) =>
+      Promise<RemoteStatus[] | ProjectBackupActionResult>
     previewChanges: (projectPath: string) => Promise<PreviewChangesResult | ProjectBackupActionResult>
     setRemote: (projectPath: string, url: string, token?: string) => Promise<ProjectBackupActionResult>
     setAiEnabled: (enabled: boolean) => Promise<ProjectBackupActionResult>

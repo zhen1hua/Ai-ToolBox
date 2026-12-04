@@ -6,15 +6,15 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
-import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff, History } from '@vicons/tabler'
+import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff, History, CloudDownload } from '@vicons/tabler'
 import { api } from '~/lib/api'
 import { streamGeneration } from '~/lib/utils/ai-request'
 import { useAgentProjects } from '~/composables/useAgentProjects'
-import { useProjectBackup } from '~/composables/useProjectBackup'
+import { useProjectBackup, pathKey } from '~/composables/useProjectBackup'
 import { useSpecSync } from '~/composables/useSpecSync'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
-import type { PrecheckResult } from '@shared/types/project-backup'
+import type { PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
 import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
 
@@ -76,6 +76,98 @@ const pbBackupRoot = pb.backupRoot
 const pbGithubConnected = pb.githubConnected
 const pbGithubLogin = pb.githubLogin
 const backupBusy = ref(false)
+
+// ─── 只读检查远端更新（GitHub API，不写本地 .git） ─────────────────────
+const remoteStatuses = ref<Record<string, RemoteStatus>>({})
+const remoteChecking = ref(false)
+
+/** 检查远端有没有比本地更新的提交；force=false 时主进程有 60 秒缓存。 */
+async function checkRemoteUpdates(force = false, quiet = false) {
+  const backupApi = window.electronAPI?.projectBackup
+  if (!backupApi?.checkRemote || remoteChecking.value) return
+  remoteChecking.value = true
+  try {
+    const list = await backupApi.checkRemote(undefined, force)
+    if (!Array.isArray(list)) return
+    if (list.length === 0) {
+      // 什么都没启用时给个说明，否则点了按钮像没反应。
+      if (!quiet) message.info('还没有启用 Git 备份的项目，先勾选要备份的项目再检查')
+      return
+    }
+    const next: Record<string, RemoteStatus> = {}
+    for (const status of list) next[pathKey(status.path)] = status
+    remoteStatuses.value = next
+  } catch (error) {
+    console.warn('[checkRemoteUpdates] 检查远端更新失败:', error)
+  } finally {
+    remoteChecking.value = false
+  }
+}
+
+interface RemoteBadge {
+  text: string
+  type: 'default' | 'success' | 'warning' | 'info' | 'error'
+  title: string
+}
+
+/** 未查成的原因 → 一个短标签，避免整列都是空白看不出为什么。 */
+const REMOTE_REASON_LABEL: Record<string, string> = {
+  'no-git': '非 git',
+  'no-remote': '无远端',
+  'not-github': '非 GitHub',
+  'empty-repo': '无提交',
+  'no-branch': '分支不一致',
+  'need-token': '需 Token',
+  error: '检查失败',
+}
+
+function remoteBadge(projectPath: string): RemoteBadge | null {
+  const status = remoteStatuses.value[pathKey(projectPath)]
+  if (!status) return null
+
+  if (!status.checked) {
+    // 「非 git / 无远端」是绝大多数项目的常态，显示成短横线，别让整列都是标签。
+    if (status.reason === 'no-git' || status.reason === 'no-remote') {
+      return { text: '—', type: 'default', title: status.message ?? '' }
+    }
+    return {
+      text: REMOTE_REASON_LABEL[status.reason ?? 'error'] ?? '未检查',
+      type: 'default',
+      title: status.message ?? '没有检查',
+    }
+  }
+
+  const behind = status.behindBy
+  const ahead = status.aheadBy
+  const commit = status.latestCommit
+  const commitHint = commit
+    ? `${commit.message || '(无说明)'}\n${commit.author} · ${commit.date ? new Date(commit.date).toLocaleString() : ''}`.trim()
+    : ''
+
+  if (status.upToDate) {
+    return { text: '已最新', type: 'success', title: `与远端 ${status.branch} 一致\n${commitHint}`.trim() }
+  }
+
+  const parts: string[] = []
+  if (behind && behind > 0) parts.push(`↓${behind}`)
+  if (ahead && ahead > 0) parts.push(`↑${ahead}`)
+
+  if (parts.length === 0) {
+    // 指向不同提交但算不出差多少（没有共同祖先）。
+    return { text: '有差异', type: 'warning', title: status.message ?? '两边历史不一致' }
+  }
+
+  const lines: string[] = []
+  if (behind && behind > 0) lines.push(`远端有 ${behind} 个新提交，可以拉下来`)
+  if (ahead && ahead > 0) lines.push(`本地有 ${ahead} 个提交还没推上去`)
+  if (commitHint) lines.push(commitHint)
+
+  return {
+    text: parts.join(' '),
+    type: behind && behind > 0 ? 'warning' : 'info',
+    title: lines.join('\n\n'),
+  }
+}
 
 /** 批量备份前统一确认去向（本次操作的选择，不覆盖各行的长期设置）。 */
 const showTargetsModal = ref(false)
@@ -572,6 +664,23 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     },
   },
   {
+    title: '远端',
+    key: 'remote',
+    width: 96,
+    render: (row) => {
+      const badge = remoteBadge(row.path)
+      if (!badge) {
+        return h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, '—')
+      }
+      // title 用原生 tooltip：内容是多行提交摘要，比 NTooltip 省事且不占 DOM。
+      return h(
+        NTag,
+        { size: 'small', type: badge.type, bordered: false, title: badge.title, style: 'cursor:help' },
+        { default: () => badge.text }
+      )
+    },
+  },
+  {
     title: '项目简介',
     key: 'intro',
     minWidth: 160,
@@ -923,6 +1032,9 @@ onMounted(async () => {
   await loadProjects()
   await spec.loadAll()
   await pb.load()
+  // 打开页面后台查一次远端更新：多机协作时「有没有新提交」一眼可见。
+  // 延迟执行，避免和列表渲染抢时间；主进程侧有 60 秒缓存，来回切页不会重复打 API。
+  setTimeout(() => void checkRemoteUpdates(false, true), 1200)
 })
 </script>
 
@@ -1022,6 +1134,15 @@ onMounted(async () => {
               Git 备份<span v-if="checkedPaths.length"> ({{ checkedPaths.length }})</span>
             </NButton>
             <NButton
+              ghost
+              :loading="remoteChecking"
+              title="只读检查已启用备份的项目在 GitHub 上有没有比你新的提交（不改动本地仓库）"
+              @click="checkRemoteUpdates(true)"
+            >
+              <template #icon><NIcon :component="CloudDownload" /></template>
+              检查更新
+            </NButton>
+            <NButton
               v-if="!batchRunning"
               :disabled="missingIntroProjects.length === 0 || envOk === false"
               :title="`为当前视图中 ${missingIntroProjects.length} 个缺少简介的项目批量生成`"
@@ -1081,7 +1202,7 @@ onMounted(async () => {
               :columns="columns"
               :data="searchedProjects"
               v-model:checked-row-keys="checkedPaths"
-              :scroll-x="hasFileCount ? 1291 : 1219"
+              :scroll-x="hasFileCount ? 1387 : 1315"
               :row-key="(row: AgentProject) => row.path"
               size="small"
               flex-height

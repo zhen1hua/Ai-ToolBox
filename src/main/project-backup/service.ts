@@ -32,6 +32,8 @@ import {
 import type { DiffLineRow, VersionDiffResult } from './diff'
 import type { PrecheckResult } from './precheck'
 import { precheckProject } from './precheck'
+import type { RemoteStatus } from './remote-status'
+import { checkRemoteStatus } from './remote-status'
 import type { ProjectBackupConfig, ProjectBackupSchedule, ProjectBackupTargets } from './types'
 
 export interface ProjectOverviewItem {
@@ -102,6 +104,8 @@ export class ProjectBackupService {
    * 只推 GitHub 也需要一个本地仓库来生成提交，所以这里必须有个落点。
    */
   private internalRoot: string
+  /** 远端更新检查结果的短期缓存（60 秒），避免切换页面就重复打 GitHub API。 */
+  private remoteStatusCache = new Map<string, { at: number; status: RemoteStatus }>()
 
   constructor(
     configStore?: ProjectBackupConfigStore,
@@ -507,6 +511,56 @@ export class ProjectBackupService {
       const target = this.findTarget(config, projectPath)
       if (target) target.lastAutoBackupAt = at
     })
+  }
+
+  /**
+   * 只读检查多个项目的远端更新（GitHub API，不碰本地 .git 的 refs）。
+   *
+   * - 只查配置里启用了备份、且本地是 git 仓库的项目；
+   * - 并发 3，避免一次点下去几十个项目把速率打满；
+   * - 60 秒内重复调用复用结果，手动刷新传 `force: true`。
+   */
+  async checkRemoteUpdates(
+    paths?: string[],
+    options: { force?: boolean } = {}
+  ): Promise<RemoteStatus[]> {
+    const config = await this.configStore.load()
+    const token = config.github.token ?? ''
+    const wanted =
+      paths && paths.length > 0 ? paths : config.projects.filter((p) => p.enabled).map((p) => p.path)
+    if (wanted.length === 0) return []
+
+    const ttl = 60_000
+    const now = Date.now()
+    const results: RemoteStatus[] = new Array(wanted.length)
+
+    const run = async (index: number): Promise<void> => {
+      const target = wanted[index]
+      const cached = this.remoteStatusCache.get(target)
+      if (!options.force && cached && now - cached.at < ttl) {
+        results[index] = cached.status
+        return
+      }
+      const status = await checkRemoteStatus({
+        dir: target,
+        token,
+        fetchImpl: this.githubFetch
+      })
+      this.remoteStatusCache.set(target, { at: Date.now(), status })
+      results[index] = status
+    }
+
+    let cursor = 0
+    const worker = async (): Promise<void> => {
+      while (cursor < wanted.length) {
+        const index = cursor
+        cursor += 1
+        await run(index)
+      }
+    }
+    const concurrency = Math.min(3, wanted.length)
+    await Promise.all(Array.from({ length: concurrency }, worker))
+    return results.filter(Boolean)
   }
 
   /** 预览某项目下次备份会产生的变更清单（AI commit 信息的数据源）。 */

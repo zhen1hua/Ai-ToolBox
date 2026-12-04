@@ -33,13 +33,15 @@ interface GithubRepoInfo {
 }
 
 function authHeaders(token: string): Record<string, string> {
-  return {
-    Authorization: `Bearer ${token}`,
+  const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': USER_AGENT,
     'Content-Type': 'application/json'
   }
+  // 空 token = 匿名请求（只能读公开仓库），此时不能带 Authorization 头。
+  if (token) headers.Authorization = `Bearer ${token}`
+  return headers
 }
 
 async function ghRequest<T>(
@@ -71,7 +73,11 @@ async function ghRequest<T>(
   }
 
   if (response.status === 401) {
-    throw new GithubError('GitHub Token 无效或已过期，请到设置里重新填写', 401)
+    // 匿名请求收到 401 说明仓库是私有的，不是 token 失效。
+    throw new GithubError(
+      token ? 'GitHub Token 无效或已过期，请到设置里重新填写' : '这是一个私有仓库，需要先配置 GitHub Token 才能读取',
+      401
+    )
   }
   if (response.status === 403) {
     const message = (data as { message?: string } | null)?.message
@@ -254,4 +260,98 @@ export async function getRepoFileText(
   } catch {
     return null
   }
+}
+
+/** 远端最新提交的摘要信息。 */
+export interface GithubCommitInfo {
+  sha: string
+  /** 首行说明。 */
+  message: string
+  /** ISO 时间。 */
+  date: string
+  author: string
+  htmlUrl: string
+}
+
+/**
+ * 读远端某个分支的最新提交（只读）。
+ *
+ * 只取 1 个提交，响应体很小——这是「检查有没有更新」最省流量的做法，
+ * 比拉整段历史或 `git fetch` 都轻。
+ * 分支不存在返回 `null`；仓库为空时 GitHub 返回 409，也按「没有提交」处理。
+ */
+export async function getBranchHead(
+  token: string,
+  fullName: string,
+  branch: string,
+  fetchImpl: GithubFetch = fetch
+): Promise<GithubCommitInfo | null> {
+  const { status, data } = await ghRequest<{
+    sha?: string
+    html_url?: string
+    commit?: { message?: string; author?: { name?: string; date?: string } }
+  }>(token, `/repos/${fullName}/commits/${encodeURIComponent(branch)}?per_page=1`, {}, fetchImpl)
+  if ((status !== 200 && status !== 409) || !data?.sha) return null
+  return {
+    sha: data.sha,
+    message: (data.commit?.message ?? '').split('\n')[0].slice(0, 200),
+    date: data.commit?.author?.date ?? '',
+    author: data.commit?.author?.name ?? '',
+    htmlUrl: data.html_url ?? ''
+  }
+}
+
+/** 两个提交之间的关系。`aheadBy`/`behindBy` 都是相对 `base` 说的。 */
+export interface CompareResult {
+  /** head 独有、base 里没有的提交数（head 领先 base）。 */
+  aheadBy: number
+  /** base 独有、head 里没有的提交数（base 领先 head）。 */
+  behindBy: number
+  /** identical / ahead / behind / diverged。 */
+  status: string
+}
+
+/**
+ * 比较两个提交（只读）。用于算出「落后几个提交」。
+ *
+ * `base` 是本地 HEAD、`head` 是远端最新时：
+ * `aheadBy` = 远端比我多的（我需要拉下来的），`behindBy` = 我比远端多的（我需要推上去的）。
+ * 两边没有共同祖先或提交不在仓库里时返回 `null`，调用方降级处理。
+ */
+export async function compareCommits(
+  token: string,
+  fullName: string,
+  base: string,
+  head: string,
+  fetchImpl: GithubFetch = fetch
+): Promise<CompareResult | null> {
+  if (base === head) return { aheadBy: 0, behindBy: 0, status: 'identical' }
+  const { status, data } = await ghRequest<{ ahead_by?: number; behind_by?: number; status?: string }>(
+    token,
+    `/repos/${fullName}/compare/${base}...${head}`,
+    {},
+    fetchImpl
+  )
+  if (status !== 200 || !data) return null
+  return {
+    aheadBy: data.ahead_by ?? 0,
+    behindBy: data.behind_by ?? 0,
+    status: data.status ?? 'diverged'
+  }
+}
+
+/** 读仓库的默认分支名（远端裸空仓库也能读）。失败返回 null。 */
+export async function getDefaultBranch(
+  token: string,
+  fullName: string,
+  fetchImpl: GithubFetch = fetch
+): Promise<string | null> {
+  const { status, data } = await ghRequest<{ default_branch?: string }>(
+    token,
+    `/repos/${fullName}`,
+    {},
+    fetchImpl
+  )
+  if (status !== 200 || !data?.default_branch) return null
+  return data.default_branch
 }

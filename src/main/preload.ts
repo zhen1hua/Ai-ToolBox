@@ -326,6 +326,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project-backup:diff-versions', projectPath, from, to),
     diffFile: (projectPath: string, from: string, to: string, filepath: string) =>
       ipcRenderer.invoke('project-backup:diff-file', projectPath, from, to, filepath),
+    checkRemote: (projectPaths?: string[], force?: boolean) =>
+      ipcRenderer.invoke('project-backup:check-remote', projectPaths, force),
     previewChanges: (projectPath: string) =>
       ipcRenderer.invoke('project-backup:preview-changes', projectPath),
     setRemote: (projectPath: string, url: string, token?: string) =>

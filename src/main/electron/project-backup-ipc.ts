@@ -241,6 +241,16 @@ export function registerProjectBackupIpcHandlers(): void {
     })
   )
 
+  // 只读检查远端更新：走 GitHub API，不动本地 .git 的 refs。
+  ipcMain.handle('project-backup:check-remote', async (_event, projectPaths: unknown, force?: unknown) =>
+    handle(() => {
+      const list = Array.isArray(projectPaths)
+        ? (projectPaths as unknown[]).filter((p): p is string => typeof p === 'string' && p !== '')
+        : undefined
+      return projectBackupService.checkRemoteUpdates(list, { force: force === true })
+    })
+  )
+
   // 定时备份调度器：注册 IPC 时启动，每分钟对表。schedule 改动在下一个心跳生效。
   const scheduler = new ProjectBackupScheduler(projectBackupService, {
     onAutoBackup: (event) => {

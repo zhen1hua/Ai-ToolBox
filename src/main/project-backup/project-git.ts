@@ -34,26 +34,48 @@ export function parseGithubRemote(url: string): string | null {
 }
 
 /**
+ * 读 `.git/config` 里的全部 remote。
+ *
+ * 一个项目挂多个远端很常见：origin 指向原作者仓库（fork/上游），
+ * backup 才是自己推备份的地方。只看 origin 会得出「远端没有这个分支」的错误结论。
+ */
+export interface GitRemote {
+  /** remote 名，如 origin / backup。 */
+  name: string
+  url: string
+  /** 解析出的 GitHub `owner/repo`；非 GitHub 为 null。 */
+  fullName: string | null
+}
+
+export function readGitRemotes(dir: string): GitRemote[] {
+  let text = ''
+  try {
+    text = fs.readFileSync(path.join(dir, '.git', 'config'), 'utf8')
+  } catch {
+    return []
+  }
+  const out: GitRemote[] = []
+  const sections = text.matchAll(/\[remote\s+"([^"]+)"\]([\s\S]*?)(?=\n\s*\[|$)/g)
+  for (const section of sections) {
+    const name = section[1]
+    const urlMatch = section[2].match(/^\s*url\s*=\s*(.+)$/m)
+    if (!urlMatch) continue
+    const url = urlMatch[1].trim()
+    out.push({ name, url, fullName: parseGithubRemote(url) })
+  }
+  return out
+}
+
+/**
  * 读 `.git/config` 里的 origin。
  *
  * 直接读文件而不是调 git：预检要在「用户还没决定要不要备份」的时候跑，
  * 这时候不该启动子进程，也不该依赖机器上装了 git。
  */
 export function readGitOrigin(dir: string): { url: string | null; fullName: string | null } {
-  const configPath = path.join(dir, '.git', 'config')
-  let text = ''
-  try {
-    text = fs.readFileSync(configPath, 'utf8')
-  } catch {
-    return { url: null, fullName: null }
-  }
-  // 只取 [remote "origin"] 这一段
-  const section = text.match(/\[remote\s+"origin"\]([\s\S]*?)(?=\n\s*\[|$)/)
-  if (!section) return { url: null, fullName: null }
-  const urlMatch = section[1].match(/^\s*url\s*=\s*(.+)$/m)
-  if (!urlMatch) return { url: null, fullName: null }
-  const url = urlMatch[1].trim()
-  return { url, fullName: parseGithubRemote(url) }
+  const origin = readGitRemotes(dir).find((remote) => remote.name === 'origin')
+  if (!origin) return { url: null, fullName: null }
+  return { url: origin.url, fullName: origin.fullName }
 }
 
 /** 读当前分支（`.git/HEAD` 形如 `ref: refs/heads/main`）。 */
