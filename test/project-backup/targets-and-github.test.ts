@@ -46,6 +46,10 @@ function makeService(fetchImpl: typeof fetch): ProjectBackupService {
 /** 一个最小的 GitHub 假实现：账号 alice，仓库默认不存在。 */
 function fakeGithub(options: { repoExists?: boolean; repoSize?: number; failPush?: boolean } = {}) {
   const calls: string[] = []
+  // 建仓之后仓库就有内容了（真实 GitHub 的 size 会变成 > 0）。
+  // 这样一旦代码「每次备份都去探测」，第二次就会被当成别人的非空仓库而失败。
+  let repoExists = options.repoExists ?? false
+  let repoSize = repoExists ? options.repoSize ?? 0 : 0
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
@@ -55,9 +59,9 @@ function fakeGithub(options: { repoExists?: boolean; repoSize?: number; failPush
       return new Response(JSON.stringify({ login: 'alice' }), { status: 200 })
     }
     if (method === 'GET' && url.includes('/repos/alice/')) {
-      if (options.repoExists) {
+      if (repoExists) {
         return new Response(
-          JSON.stringify({ full_name: 'alice/x-backup', size: options.repoSize ?? 0, private: true }),
+          JSON.stringify({ full_name: 'alice/x-backup', size: repoSize, private: true }),
           { status: 200 }
         )
       }
@@ -65,6 +69,8 @@ function fakeGithub(options: { repoExists?: boolean; repoSize?: number; failPush
     }
     if (method === 'POST' && url.endsWith('/user/repos')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string }
+      repoExists = true
+      repoSize = 1
       return new Response(
         JSON.stringify({ full_name: `alice/${body.name}`, size: 0, private: true }),
         { status: 201 }
@@ -213,6 +219,29 @@ describe('GitHub 推送', () => {
     const second = await service.backupNow(projB)
     expect(second.status).toBe('skipped')
   })
+
+  it('推过一次之后再次备份直接推，不会把自家仓库当成别人的非空仓库拒绝', async () => {
+    const { fetchImpl, calls } = fakeGithub()
+    const service = makeService(fetchImpl)
+    await service.setBackupRoot(path.join(tmp, 'backup-twice'))
+    await service.setGithubToken('fake-token')
+    await service.addProject(projB)
+    await service.renameMany([{ path: projB, name: 'plain-app' }])
+    await service.setTargets(projB, { local: true, github: true })
+
+    const first = await service.backupNow(projB)
+    expect(first.status).toBe('committed')
+    const probes = () => calls.filter((c) => c.startsWith('GET') && c.includes('/repos/alice/')).length
+    expect(probes()).toBe(1)
+
+    // 造一点新内容，让第二次一定有变更
+    await write(projB, 'b2.txt', 'again\n')
+    // 修复前：第二次会先探测到「非空仓库」并直接抛错，整个备份（含本地）失败
+    const second = await service.backupNow(projB)
+    expect(second.status).toBe('committed')
+    // 已经有仓库记录了，就不该再问 GitHub
+    expect(probes()).toBe(1)
+  }, 90_000)
 })
 
 describe('批量备份', () => {

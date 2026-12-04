@@ -548,6 +548,15 @@ export class ProjectBackupService {
       if (!config.github.token) throw new Error('还没有填 GitHub Token，请先到 设置 → 项目备份 里填写')
       if (target.remoteUrl) {
         remote = { url: target.remoteUrl, token: target.remoteToken ?? config.github.token }
+      } else if (target.githubRepo) {
+        // 已经确认过的仓库：直接推，不再向 GitHub 询问。
+        // 这里不能每次都探测——备份仓库推过一次之后就是「非空仓库」，
+        // 再探测会被当成别人的仓库而拒绝，等于第二次备份必然失败。
+        remote = {
+          url: repoHttpsUrl(target.githubRepo),
+          token: config.github.token,
+          username: config.github.login || 'x-access-token'
+        }
       } else {
         const login = config.github.login || (await getGithubLogin(config.github.token, this.githubFetch ?? fetch))
         const repoName = repoNameFor(target.name, target.path)
@@ -559,13 +568,11 @@ export class ProjectBackupService {
         )
         githubRepo = ensured.fullName
         remote = { url: repoHttpsUrl(ensured.fullName), token: config.github.token, username: login }
-        if (ensured.created || githubRepo !== target.githubRepo) {
-          await this.configStore.update((cfg) => {
-            const item = this.findTarget(cfg, projectPath)
-            if (item) item.githubRepo = githubRepo
-            if (cfg.github.login !== login) cfg.github.login = login
-          })
-        }
+        await this.configStore.update((cfg) => {
+          const item = this.findTarget(cfg, projectPath)
+          if (item) item.githubRepo = githubRepo
+          if (cfg.github.login !== login) cfg.github.login = login
+        })
       }
     }
 
@@ -597,6 +604,21 @@ export class ProjectBackupService {
       outcome.pushResult = { ...pushed, repo: githubRepo }
     } else if (outcome.pushResult && githubRepo) {
       outcome.pushResult.repo = githubRepo
+    }
+
+    // 远端仓库被删除或改名：忘掉这个仓库名，下次备份重新探测/建仓。
+    // 否则会一直对着一个不存在的地址推送，用户只能手动删项目重来。
+    if (
+      outcome.pushResult &&
+      !outcome.pushResult.ok &&
+      target.githubRepo &&
+      // 只认「仓库不存在」这一类，DNS 失败（ENOTFOUND）等网络问题不能清记录。
+      /HTTP Error: 404|repository not found/i.test(outcome.pushResult.error ?? '')
+    ) {
+      await this.configStore.update((cfg) => {
+        const item = this.findTarget(cfg, projectPath)
+        if (item) item.githubRepo = undefined
+      })
     }
     return outcome
   }
