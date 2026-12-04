@@ -100,7 +100,9 @@ export type VersionProbe = (bin: string) => Promise<string>
 
 const defaultProbe: VersionProbe = async (bin) => {
   const r = await execFileAsync(bin, ['--version'], {
-    timeout: 10_000,
+    // 首次运行随包解释器时，杀软常先把 exe 扫一遍，10 秒会不够用
+    // （实测冷启动超时后连续几次探测都失败，用户看到「未就绪」）。
+    timeout: 20_000,
     windowsHide: true,
     env: probeEnv(),
     // 随包 embeddable 用 python311._pth 定位标准库，cwd 放在它自己目录最稳。
@@ -139,11 +141,26 @@ export async function diagnosePython(
         detail: text === '' ? '没有输出版本号（可能是应用商店别名）' : `不是 Python 3：${text.slice(0, 80)}`
       })
     } catch (error) {
-      const err = error as NodeJS.ErrnoException
+      // 只写 err.message 时，很多失败会退化成「Command failed: …」一句话，
+      // 看不出到底是权限、超时还是退出码；把关键字段拼出来，界面才有诊断价值。
+      const err = error as NodeJS.ErrnoException & {
+        signal?: string
+        killed?: boolean
+        stdout?: string
+        stderr?: string
+      }
+      const parts = [
+        err.code ? `code=${err.code}` : '',
+        err.signal ? `signal=${err.signal}` : '',
+        err.killed ? 'killed' : '',
+        (err.stderr ?? '').trim(),
+        (err.stdout ?? '').trim(),
+        err.message
+      ].filter(Boolean)
       attempts.push({
         bin: candidate,
         ok: false,
-        detail: err.code === 'ENOENT' ? '文件不存在' : String(err.message ?? err).slice(0, 160)
+        detail: err.code === 'ENOENT' ? '文件不存在' : parts.join(' | ').slice(0, 200)
       })
     }
   }

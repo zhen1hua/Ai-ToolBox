@@ -73,7 +73,7 @@ export function useAgentProjects() {
     try {
       const results = await window.electronAPI?.agentProjects?.scan();
       if (results && results.length > 0) {
-        await safeDbOperation(() =>
+        const imported = await safeDbOperation(() =>
           agentProjectService.importScanResults(
             results.map((r) => ({
               uuid: "",
@@ -85,18 +85,19 @@ export function useAgentProjects() {
               is_complete: r.is_complete,
               created: r.created,
               modified: r.modified,
+              git_origin: r.git_origin ?? null,
+              package_name: r.package_name ?? null,
             }))
           )
         );
+        if (imported && imported.migrated > 0) {
+          console.log(`[scanProjects] 识别到 ${imported.migrated} 个项目搬过家，已沿用原记录`);
+        }
       }
       await loadProjects();
-      // 扫描即重算：入库后立刻按当前磁盘真实占用再算一遍并覆盖写回，
-      // 避免统计停留在过期缓存（历史 bug：数字长期不更新）。
-      try {
-        await recalcSizes();
-      } catch (e) {
-        console.warn('[scanProjects] 扫描后重算占用失败，保留扫描值:', e);
-      }
+      // 扫描器本身已做完整大小统计（不再截断），入库即最新；
+      // 这里不再重复跑一遍 recalc —— 那是历史上为「数字长期不更新」加的双保险，
+      // 现在只会让一次扫描白扫两遍（大项目可达十余秒）。
       return projects.value.length;
     } finally {
       isScanning.value = false;

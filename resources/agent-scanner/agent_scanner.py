@@ -307,9 +307,21 @@ def fmt_time(ts):
         return "-"
 
 
-def dir_size(path, max_entries=30000):
+# 完整统计的安全阀：只防「误把盘根当项目」这类跑飞，不参与常规统计。
+# 一个真实项目极少超过 200 万个文件；旧实现用 3 万，node_modules 稍大就截断，
+# 直接把几 G 的项目压到 2G 以下（用户实测 2.81G / 7.9 万文件只报 1.x G）。
+SIZE_WALK_SAFETY_CAP = 2_000_000
+
+
+def dir_size_ex(path, max_entries=SIZE_WALK_SAFETY_CAP):
+    """完整统计目录占用：返回 (bytes, file_count, complete)。
+
+    旧版数到 3 万个文件就 return，导致文件多、体积大的项目全部低报；
+    现在默认走完整遍历，只有撞到 200 万文件的防跑飞上限才标 complete=False。
+    """
     total = 0
     count = 0
+    complete = True
     try:
         for root, dirs, files in os.walk(path):
             dirs[:] = [d for d in dirs if not d.lower().startswith("ntuser")]
@@ -322,12 +334,17 @@ def dir_size(path, max_entries=30000):
                     total += st.st_size
                     count += 1
                     if count >= max_entries:
-                        return total
+                        return total, count, False
                 except OSError:
                     continue
     except Exception:
         pass
-    return total
+    return total, count, complete
+
+
+def dir_size(path, max_entries=SIZE_WALK_SAFETY_CAP):
+    """只要字节数时的兼容包装（清理统计等场景）。"""
+    return dir_size_ex(path, max_entries)[0]
 
 
 def re_escape(s):
@@ -552,11 +569,31 @@ def _discover_with_es_inner(t0):
 SCAN_STATE = {"deadline": None, "budget": 90}
 
 
+def _is_scan_container(path):
+    """盘根与用户主目录只是扫描容器，本身不能算项目（它们下面是整片目录树）。"""
+    p = os.path.normcase(os.path.abspath(path)).rstrip("\\/")
+    if re.fullmatch(r"[a-z]:", p):
+        return True
+    return p == _HOME.rstrip("\\/")
+
+
 def scan_tree(root, found, depth, max_depth, all_marker_names):
     if depth > max_depth:
         return
     if SCAN_STATE["deadline"] is not None and time.time() > SCAN_STATE["deadline"]:
         return
+    # 根目录本身也要参与识别。default_roots() 把「每个盘的一级子目录」直接当 root，
+    # 旧实现只检测 root 的子目录，于是直接放在盘根下的项目（如 D:\某项目）
+    # 永远扫不到，只有 Everything 引擎才碰巧能命中——这正是「迁移后项目消失」的根因。
+    # 语义与 es 分支保持一致：命中即视为项目，不再向项目内部下钻。
+    if depth == 0 and not _is_scan_container(root):
+        hits = detect_markers(root)
+        if hits:
+            meta = build_project(root, [h[0] for h in hits],
+                                 ", ".join(h[1] for h in hits))
+            if meta:
+                found.append(meta)
+            return
     try:
         entries = os.listdir(root)
     except OSError:
@@ -647,16 +684,50 @@ def stat_with_diskusage(projects):
 # ---------------------------------------------------------------------------
 # 项目元数据构造
 # ---------------------------------------------------------------------------
+def read_project_identity(path):
+    """读取项目的稳定身份特征：git origin 与 package.json 的 name。
+
+    项目改名/搬家后路径全变，只有这两个字段还能把新扫描结果与旧记录对上。
+    只读文件、不执行 git 命令；缺失或格式异常返回 None，不影响扫描本身。
+    """
+    origin = None
+    try:
+        with open(os.path.join(path, ".git", "config"), "r",
+                  encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        section = re.search(r'\[remote\s+"origin"\]([^\[]*)', text)
+        if section:
+            url = re.search(r'^\s*url\s*=\s*(.+)$', section.group(1), re.M)
+            if url and url.group(1).strip():
+                origin = url.group(1).strip()
+    except OSError:
+        origin = None
+    package_name = None
+    try:
+        with open(os.path.join(path, "package.json"), "r",
+                  encoding="utf-8", errors="replace") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict) and isinstance(data.get("name"), str):
+            if data["name"].strip():
+                package_name = data["name"].strip()
+    except (OSError, ValueError):
+        package_name = None
+    return origin, package_name
+
+
 def build_project(path, tools, marker):
     try:
         st = os.stat(path)
     except OSError:
         return None
+    git_origin, package_name = read_project_identity(path)
     return {
         "name": os.path.basename(path.rstrip("\\/")) or path,
         "path": os.path.abspath(path),
         "tools": list(tools) if isinstance(tools, (list, tuple)) else [tools],
         "marker": marker,
+        "git_origin": git_origin,
+        "package_name": package_name,
         "size_bytes": 0,
         "logical_bytes": 0,
         "file_count": 0,
@@ -943,9 +1014,11 @@ def cmd_scan(args):
             print(f"\n  命中 {len(projects)} 个项目，正在统计占用空间(并行递归回退)...")
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=min(16, max(4, len(projects) or 1))) as ex:
-                sizes = list(ex.map(lambda p: dir_size(p["path"]), projects))
-            for p, sz in zip(projects, sizes):
+                sizes = list(ex.map(lambda p: dir_size_ex(p["path"]), projects))
+            for p, (sz, files, complete) in zip(projects, sizes):
                 p["size_bytes"] = sz
+                p["file_count"] = files
+                p["is_complete"] = complete
 
     # 内容签名层(默认关闭)
     if args.fingerprint:
@@ -1040,9 +1113,11 @@ def cmd_recalc_sizes(args):
     else:
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=min(16, max(4, len(alive)))) as ex:
-            sizes = list(ex.map(lambda p: dir_size(p["path"]), alive))
-        for p, sz in zip(alive, sizes):
+            sizes = list(ex.map(lambda p: dir_size_ex(p["path"]), alive))
+        for p, (sz, files, complete) in zip(alive, sizes):
             p["size_bytes"] = sz
+            p["file_count"] = files
+            p["is_complete"] = complete
         matched = len(alive)
         print(f"[recalc] 递归回退统计 {matched} 个项目")
 

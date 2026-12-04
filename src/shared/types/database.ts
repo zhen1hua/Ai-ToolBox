@@ -450,7 +450,7 @@ export interface RemoteStoreCacheEntry {
   sourceId: string;
   loadedAt: Date;
   catalogComplete: boolean;
-  skills: Array<{
+  skills: {
     slug: string;
     name: string;
     description: string;
@@ -463,7 +463,7 @@ export interface RemoteStoreCacheEntry {
     version: string;
     content: string;
     icon_url?: string;
-  }>;
+  }[];
   totalCount: number;
   createdAt: Date;
   updatedAt: Date;
@@ -486,6 +486,10 @@ export interface AgentProject {
   intro?: string;
   created: string;
   modified: string;
+  /** 项目自身 git 远端的 origin（扫描时只读 .git/config 得到）。 */
+  git_origin?: string | null;
+  /** package.json 的 name；项目改名后它常常还保留着旧值，可用来认亲。 */
+  package_name?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
