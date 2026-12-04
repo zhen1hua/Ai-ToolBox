@@ -123,7 +123,7 @@ onBeforeUnmount(() => removeShortcutNavigation?.())
                 <SpecSyncPage v-else-if="currentView === 'specsync'" />
             </main>
         </div>
-        <AppStatusBar @open-settings="handleOpenSettings" />
+        <AppStatusBar @open-settings="handleOpenSettings" @navigate="handleNavigate" />
         <SyncConflictModal />
     </div>
 </template>

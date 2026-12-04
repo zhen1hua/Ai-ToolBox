@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch, h } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch, h } from 'vue'
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
   NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
@@ -12,6 +12,7 @@ import { streamGeneration } from '~/lib/utils/ai-request'
 import { useAgentProjects } from '~/composables/useAgentProjects'
 import { useProjectBackup, pathKey } from '~/composables/useProjectBackup'
 import { useSpecSync } from '~/composables/useSpecSync'
+import { useStatusBarFeed } from '~/composables/useStatusBarFeed'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
 import type { LocalFreshness, PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
@@ -60,12 +61,15 @@ interface AgentProjectsUiState {
   navCollapsed: boolean
   activeTool: string
   searchText: string
+  /** 用户拖拽调整后的列宽（列 key → 像素），未拖过的列不在里面。 */
+  colWidths: Record<string, number>
 }
 
 const DEFAULT_UI_STATE: AgentProjectsUiState = {
   navCollapsed: false,
   activeTool: 'all',
   searchText: '',
+  colWidths: {},
 }
 
 function loadAgentProjectsUiState(): AgentProjectsUiState {
@@ -73,10 +77,17 @@ function loadAgentProjectsUiState(): AgentProjectsUiState {
     const raw = localStorage.getItem(UI_STATE_KEY)
     if (!raw) return { ...DEFAULT_UI_STATE }
     const parsed = JSON.parse(raw) as Partial<AgentProjectsUiState>
+    const colWidths: Record<string, number> = {}
+    if (parsed.colWidths && typeof parsed.colWidths === 'object') {
+      for (const [key, value] of Object.entries(parsed.colWidths)) {
+        if (typeof value === 'number' && value >= 40 && value <= 1200) colWidths[key] = Math.round(value)
+      }
+    }
     return {
       navCollapsed: parsed.navCollapsed === true,
       activeTool: typeof parsed.activeTool === 'string' ? parsed.activeTool : 'all',
       searchText: typeof parsed.searchText === 'string' ? parsed.searchText : '',
+      colWidths,
     }
   } catch {
     return { ...DEFAULT_UI_STATE }
@@ -88,22 +99,26 @@ const navCollapsed = ref(savedUiState.navCollapsed)
 // searchText 必须在下面的 watch 之前声明：watch 的侦听源数组在注册时就会求值，
 // 放到后面会触发 TDZ（Cannot access before initialization），整个页面白屏。
 const searchText = ref(savedUiState.searchText)
+const colWidths = ref<Record<string, number>>({ ...savedUiState.colWidths })
+
+const feed = useStatusBarFeed()
 
 watch(
-  [navCollapsed, activeTool, searchText],
+  [navCollapsed, activeTool, searchText, colWidths],
   () => {
     try {
       const state: AgentProjectsUiState = {
         navCollapsed: navCollapsed.value,
         activeTool: String(activeTool.value),
         searchText: searchText.value,
+        colWidths: { ...colWidths.value },
       }
       localStorage.setItem(UI_STATE_KEY, JSON.stringify(state))
     } catch {
       // localStorage 不可用时界面状态存不进去就算了，不影响功能。
     }
   },
-  { deep: false }
+  { deep: true }
 )
 
 // 恢复上次的工具筛选（activeTool 在 composable 里，setup 阶段直接 set 即可，
@@ -444,23 +459,25 @@ async function confirmBackupTargets() {
 /** 批量备份：串行执行，结果按成功/失败汇总，失败带第一条原因。 */
 async function runBackup(paths: string[]) {
   backupBusy.value = true
-  const loading = message.loading(`正在备份 ${paths.length} 个项目...`, { duration: 0 })
+  // 进度常驻底部状态栏（不再用悬浮 toast）：备份没结束就一直显示。
+  feed.setBackup({ text: `正在备份 ${paths.length} 个项目...`, kind: 'running' })
   try {
     const results = await pb.backupMany(paths)
-    loading.destroy()
     const ok = results.filter((r) => r.ok).length
     const failed = results.filter((r) => !r.ok)
+    // 每个失败项目都挂到状态栏常驻错误区（用户点 × 才消失）。
+    for (const item of failed) {
+      feed.pushError(`备份失败：${item.name}（${item.error ?? '未知原因'}）`)
+    }
     if (failed.length === 0) {
-      message.success(`备份完成：${ok} 个成功`)
+      feed.setBackup({ text: `备份完成：${ok} 个成功`, kind: 'done' })
     } else {
-      const first = failed[0]
-      message.warning(
-        `备份完成：成功 ${ok}，失败 ${failed.length}。首个失败：${first.name}（${first.error ?? '未知原因'}）`
-      )
+      feed.setBackup({ text: `备份完成：成功 ${ok}，失败 ${failed.length}（详情见右侧）`, kind: 'error' })
     }
   } catch (e) {
-    loading.destroy()
-    message.error(e instanceof Error ? e.message : '备份失败')
+    const text = e instanceof Error ? e.message : String(e)
+    feed.setBackup({ text: `备份失败：${text}`, kind: 'error' })
+    feed.pushError(text)
   } finally {
     backupBusy.value = false
   }
@@ -623,13 +640,26 @@ async function checkEnv(force = false) {
 /** 扫描器在没有 Everything 时 file_count 恒为 0，此时不显示该列 */
 const hasFileCount = computed(() => projects.value.some((p) => (p.file_count ?? 0) > 0))
 
+// ─── 列宽自定义：拖过的列用保存的宽度，没拖过的用默认 ────────────────────
+/** 取用户保存的列宽；没有返回 undefined（走默认宽度）。 */
+function savedWidth(key: string): number | undefined {
+  return colWidths.value[key]
+}
+/** 生成 onResizeWidth 回调：拖拽结束写回 colWidths（自动持久化 + 同步）。 */
+function onColResize(key: string) {
+  return (width: number) => {
+    colWidths.value = { ...colWidths.value, [key]: Math.max(40, Math.round(width)) }
+  }
+}
+
 const columns = computed<DataTableColumns<AgentProject>>(() => [
   { type: 'selection', fixed: 'left', width: 44 },
   {
     title: '项目名',
     key: 'name',
     // 不给固定宽度：项目名和简介两列弹性伸缩，吃掉窗口多出来的空间。
-    minWidth: 180,
+    minWidth: savedWidth('name') ?? 180,
+    ...(savedWidth('name') ? { width: savedWidth('name'), resizable: true, onResizeWidth: onColResize('name') } : {}),
     render: (row) => h('div', { style: 'display:flex;flex-direction:column' }, [
       h('strong', row.name),
       h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, row.path),
@@ -638,7 +668,9 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '开发工具',
     key: 'tools',
-    width: 110,
+    width: savedWidth('tools') ?? 110,
+    resizable: true,
+    onResizeWidth: onColResize('tools'),
     render: (row) =>
       row.tools.map((t) =>
         h(NTag, { size: 'small', style: 'margin-right:4px', type: 'info' }, { default: () => t })
@@ -647,7 +679,9 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '占用空间',
     key: 'size_bytes',
-    width: 88,
+    width: savedWidth('size_bytes') ?? 88,
+    resizable: true,
+    onResizeWidth: onColResize('size_bytes'),
     sorter: (a, b) => a.size_bytes - b.size_bytes,
     render: (row) => humanSize(row.size_bytes),
   },
@@ -655,7 +689,9 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     ? [{
         title: '文件数',
         key: 'file_count',
-        width: 64,
+        width: savedWidth('file_count') ?? 64,
+        resizable: true,
+        onResizeWidth: onColResize('file_count'),
         render: (row: AgentProject) =>
           row.file_count != null && row.file_count > 0 ? row.file_count.toLocaleString() : '-',
       }]
@@ -663,7 +699,9 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '最后修改',
     key: 'modified',
-    width: 108,
+    width: savedWidth('modified') ?? 108,
+    resizable: true,
+    onResizeWidth: onColResize('modified'),
     sorter: (a, b) => new Date(a.modified).getTime() - new Date(b.modified).getTime(),
     render: (row) => {
       if (!row.modified) return '-'
@@ -677,7 +715,9 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '规范同步',
     key: 'specStatus',
-    width: 92,
+    width: savedWidth('specStatus') ?? 92,
+    resizable: true,
+    onResizeWidth: onColResize('specStatus'),
     render: (row) => {
       const s = specStatus(row.path)
       if (!s || s.type === 'none') return h(NTag, { size: 'small', bordered: false }, { default: () => '未同步' })
@@ -690,7 +730,9 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: 'Git 备份',
     key: 'backup',
-    width: 150,
+    width: savedWidth('backup') ?? 150,
+    resizable: true,
+    onResizeWidth: onColResize('backup'),
     // 本地备份状态 + 是否最新（对照「远端」列）。去向勾选走工具栏「Git 备份」弹窗。
     render: (row) => {
       const item = pb.itemFor(row.path)
@@ -735,7 +777,9 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '远端',
     key: 'remote',
-    width: 84,
+    width: savedWidth('remote') ?? 84,
+    resizable: true,
+    onResizeWidth: onColResize('remote'),
     render: (row) => {
       const badge = remoteBadge(row.path)
       if (!badge) {
@@ -752,7 +796,8 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '项目简介',
     key: 'intro',
-    minWidth: 140,
+    minWidth: savedWidth('intro') ?? 140,
+    ...(savedWidth('intro') ? { width: savedWidth('intro'), resizable: true, onResizeWidth: onColResize('intro') } : {}),
     ellipsis: {
       // 固定宽度 + 强制换行，交给 naive-ui follower 的 flip/shift 做边界检测，
       // 避免长简介单行铺满屏幕、超出窗口边界。
@@ -1096,6 +1141,19 @@ async function handleCleanTemp() {
   }
 }
 
+// ─── 底部状态栏：项目统计（本页挂载时才显示，卸载即清） ───────────────────
+watch(
+  [searchedProjects, totalSizeFormatted, checkedPaths],
+  () => {
+    feed.setProjectStats({
+      count: searchedProjects.value.length,
+      size: totalSizeFormatted.value,
+      checked: checkedPaths.value.length,
+    })
+  },
+  { immediate: true }
+)
+
 onMounted(async () => {
   await checkEnv()
   await loadProjects()
@@ -1104,6 +1162,10 @@ onMounted(async () => {
   // 打开页面后台查一次远端更新：多机协作时「有没有新提交」一眼可见。
   // 延迟执行，避免和列表渲染抢时间；主进程侧有 60 秒缓存，来回切页不会重复打 API。
   setTimeout(() => void checkRemoteUpdates(false, true), 1200)
+})
+
+onBeforeUnmount(() => {
+  feed.setProjectStats(null)
 })
 </script>
 
@@ -1175,10 +1237,6 @@ onMounted(async () => {
           >
             <template #prefix><NIcon :component="Search" /></template>
           </NInput>
-          <span class="agentprojects-page__stats">
-            共 {{ searchedProjects.length }} 个项目 · {{ totalSizeFormatted }}
-            <template v-if="checkedPaths.length"> · 已选 {{ checkedPaths.length }}</template>
-          </span>
           <NSpace :size="8">
             <NButton size="small" quaternary @click="toggleAllChecked">
               {{ checkedPaths.length === searchedProjects.length && searchedProjects.length > 0 ? '取消全选' : '全选' }}
