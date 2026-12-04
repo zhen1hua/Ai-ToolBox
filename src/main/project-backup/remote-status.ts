@@ -23,6 +23,7 @@ import {
   compareCommits,
   getBranchHead,
   getDefaultBranch,
+  listBranchCommits,
   type CompareResult,
   type GithubFetch,
   type GithubCommitInfo
@@ -65,6 +66,14 @@ export interface RemoteStatus {
   behindBy?: number | null
   /** 本地与远端指向同一个提交。 */
   upToDate?: boolean
+  /**
+   * 本地有还没推上去的提交。
+   *
+   * 不编具体数字：只有拿到「最近的共同提交」才能准确数出本地领先几个，
+   * 而这需要遍历本地历史（大仓库很慢），所以只给一个是/否。
+   * 为 true 时 `aheadBy` 一定是 null——两者不会同时有值。
+   */
+  localHasUnpushed?: boolean
   /** 远端最新提交摘要，用来判断这波更新值不值得拉。 */
   latestCommit?: GithubCommitInfo
   /** 检查时间（毫秒时间戳）。 */
@@ -264,13 +273,39 @@ async function buildComparableResult(
     }
   }
   if (!compare) {
+    // compare 404 几乎只有一个原因：本地 HEAD 有还没推送的提交，服务端不认识 base。
+    // 此时退一步找「最近的共同提交」再算一次，能算出就报准确数字，算不出就老实说算不出。
+    const behind = await recoverDivergence({
+      dir: context.path,
+      remoteName: context.remoteName ?? '',
+      remote: context.remote ?? '',
+      branch,
+      remoteSha: head.sha,
+      localSha,
+      token,
+      fetchImpl
+    })
+    if (behind !== null) {
+      return {
+        ...result,
+        checked: true,
+        upToDate: false,
+        behindBy: behind,
+        aheadBy: null,
+        localHasUnpushed: true,
+        message:
+          behind > 0
+            ? `远端有 ${behind} 个新提交；本地也有提交还没推上去`
+            : '远端没有新提交；本地有提交还没推上去'
+      }
+    }
     return {
       ...result,
       checked: true,
       upToDate: false,
       aheadBy: null,
       behindBy: null,
-      message: '远端有本地没有的提交，但算不出相差几个（可能两边历史没有共同的起点）'
+      message: '远端有本地没有的提交，但算不出相差几个（本地提交还没推送过，两边历史对不上）'
     }
   }
 
@@ -281,4 +316,120 @@ async function buildComparableResult(
     behindBy: compare.aheadBy,
     aheadBy: compare.behindBy
   }
+}
+
+/** 找共同提交时最多看远端最近多少个提交。够覆盖「另一台机器推过一两次」的常见情况。 */
+const COMMON_SEARCH_LIMIT = 100
+/**
+ * 本地往回最多看多少个提交。
+ *
+ * 用 `git.log` 一次取批：实测 200 条约 225ms，而逐个 `readCommit` 要 58ms/次
+ * （每次都重新解析 pack），走 1000 个提交就会把检查拖到一分钟以上。
+ */
+const ANCESTOR_WALK_LIMIT = 500
+
+/** 读 `refs/remotes/<remote>/<branch>`：上次 fetch/push 留下的远端位置。 */
+async function readTrackingRef(dir: string, remoteName: string, branch: string): Promise<string | null> {
+  if (!remoteName || !branch) return null
+  try {
+    const sha = await git.resolveRef({ fs, dir, ref: `refs/remotes/${remoteName}/${branch}` })
+    return /^[0-9a-f]{40}$/i.test(sha) ? sha : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 从本地 HEAD 往回走，找最近的「远端也列出来的」提交。
+ *
+ * 不能只看「本地对象库有没有这个提交」：fetch 过的对象会留在库里，
+ * 但未必在当前分支的历史上，拿它当共同提交会把差额算错。
+ * 所以一定从 localSha 逐层向上走，走到且出现在候选里的才算数。
+ *
+ * 用一次 `git.log` 取回最近一段历史再在内存里走，避免逐条读对象。
+ */
+async function findNearestCommon(
+  dir: string,
+  localSha: string,
+  candidates: Set<string>,
+  depth = ANCESTOR_WALK_LIMIT
+): Promise<string | null> {
+  let logs: { oid: string; commit: { parent: string[] } }[]
+  try {
+    logs = (await git.log({ fs, dir, ref: localSha, depth })) as {
+      oid: string
+      commit: { parent: string[] }
+    }[]
+  } catch {
+    return null // 浅克隆/对象缺失，读不出历史就不猜
+  }
+
+  const parents = new Map<string, string[]>()
+  for (const entry of logs) parents.set(entry.oid, entry.commit.parent)
+
+  const seen = new Set<string>()
+  const queue: string[] = [localSha]
+  while (queue.length > 0) {
+    const oid = queue.shift() as string
+    if (seen.has(oid)) continue
+    seen.add(oid)
+    if (candidates.has(oid)) return oid
+    for (const parent of parents.get(oid) ?? []) {
+      if (!seen.has(parent)) queue.push(parent)
+    }
+  }
+  return null
+}
+
+/**
+ * 本地有未推送提交时，算出「远端比本地多几个」。
+ *
+ * 候选来自本地 `refs/remotes/<remote>/<branch>`（零请求）与远端分支最近的提交列表（一次请求）；
+ * 再从本地 HEAD 往回走，取最近的、确实在本地历史上的那个候选作为共同提交。
+ * 共同提交一旦确定，祖先关系就确定了，再 compare 一次即得准确数字。
+ *
+ * 找不到就返回 null，调用方降级为「算不出几个」——这里不给估算值，
+ * 宁可少一个数字，也不把「大概」写成确数。
+ */
+async function recoverDivergence(args: {
+  dir: string
+  remoteName: string
+  remote: string
+  branch: string
+  remoteSha: string
+  localSha: string
+  token: string
+  fetchImpl: GithubFetch
+}): Promise<number | null> {
+  const { dir, remoteName, remote, branch, remoteSha, localSha, token, fetchImpl } = args
+
+  /** base 必须是远端头的祖先，否则数字不可信。 */
+  const countFrom = async (base: string): Promise<number | null> => {
+    let result: CompareResult | null = null
+    try {
+      result = await compareCommits(token, remote, base, remoteSha, fetchImpl)
+    } catch {
+      return null
+    }
+    if (!result) return null
+    if (result.status === 'diverged' || result.status === 'behind') return null
+    return result.aheadBy
+  }
+
+  const candidates = new Set<string>()
+  const tracking = await readTrackingRef(dir, remoteName, branch)
+  if (tracking && tracking !== localSha) candidates.add(tracking)
+
+  const commits = await listBranchCommits(token, remote, branch, {
+    perPage: COMMON_SEARCH_LIMIT,
+    fetchImpl
+  })
+  for (const commit of commits) {
+    if (commit.sha !== localSha) candidates.add(commit.sha)
+  }
+  if (candidates.size === 0) return null
+
+  const common = await findNearestCommon(dir, localSha, candidates)
+  if (!common) return null
+  return countFrom(common)
 }

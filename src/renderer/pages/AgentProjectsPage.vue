@@ -148,18 +148,28 @@ function remoteBadge(projectPath: string): RemoteBadge | null {
     return { text: '已最新', type: 'success', title: `与远端 ${status.branch} 一致\n${commitHint}`.trim() }
   }
 
+  // 本地有未推送的提交、远端又没有新提交：这不是「两边有差异」，只是还没推。
+  if (status.localHasUnpushed && status.behindBy === 0) {
+    return {
+      text: '待推送',
+      type: 'info',
+      title: `本地有提交还没推上去\n与远端 ${status.branch} 相比没有新提交`
+    }
+  }
+
   const parts: string[] = []
   if (behind && behind > 0) parts.push(`↓${behind}`)
   if (ahead && ahead > 0) parts.push(`↑${ahead}`)
 
   if (parts.length === 0) {
-    // 指向不同提交但算不出差多少（没有共同祖先）。
+    // 指向不同提交但算不出差多少（本地提交还没推、远端历史对不上）。
     return { text: '有差异', type: 'warning', title: status.message ?? '两边历史不一致' }
   }
 
   const lines: string[] = []
   if (behind && behind > 0) lines.push(`远端有 ${behind} 个新提交，可以拉下来`)
   if (ahead && ahead > 0) lines.push(`本地有 ${ahead} 个提交还没推上去`)
+  if (status.localHasUnpushed && !(ahead && ahead > 0)) lines.push('本地也有提交还没推上去')
   if (commitHint) lines.push(commitHint)
 
   return {

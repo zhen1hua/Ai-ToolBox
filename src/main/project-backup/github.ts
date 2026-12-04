@@ -301,6 +301,46 @@ export async function getBranchHead(
   }
 }
 
+/**
+ * 读远端分支最近的提交列表（只读）。
+ *
+ * 只在一条退路上用：本地 HEAD 里有还没推送的提交时，compare 的 base 在服务端不存在，
+ * GitHub 直接 404，算不出差额。此时拿远端分支最近若干个 sha，逐个问本地「有没有这个提交」，
+ * 找到最近的共同提交后再比较一次。
+ */
+export async function listBranchCommits(
+  token: string,
+  fullName: string,
+  branch: string,
+  options: { perPage?: number; page?: number; fetchImpl?: GithubFetch } = {}
+): Promise<GithubCommitInfo[]> {
+  const perPage = options.perPage ?? 100
+  const page = options.page ?? 1
+  const fetchImpl = options.fetchImpl ?? fetch
+  const { status, data } = await ghRequest<
+    {
+      sha?: string
+      html_url?: string
+      commit?: { message?: string; author?: { name?: string; date?: string } }
+    }[]
+  >(
+    token,
+    `/repos/${fullName}/commits?sha=${encodeURIComponent(branch)}&per_page=${perPage}&page=${page}`,
+    {},
+    fetchImpl
+  )
+  if (status !== 200 || !Array.isArray(data)) return []
+  return data
+    .filter((item): item is typeof item & { sha: string } => Boolean(item.sha))
+    .map((item) => ({
+      sha: item.sha,
+      message: (item.commit?.message ?? '').split('\n')[0].slice(0, 200),
+      date: item.commit?.author?.date ?? '',
+      author: item.commit?.author?.name ?? '',
+      htmlUrl: item.html_url ?? ''
+    }))
+}
+
 /** 两个提交之间的关系。`aheadBy`/`behindBy` 都是相对 `base` 说的。 */
 export interface CompareResult {
   /** head 独有、base 里没有的提交数（head 领先 base）。 */

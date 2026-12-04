@@ -344,3 +344,130 @@ describe('github 只读接口', () => {
     expect(await compareCommits('t', 'a/b', 'x', 'y', impl)).toBeNull()
   })
 })
+
+/**
+ * compare 404 的真实原因：本地有未推送的提交，服务端不认识 base。
+ * 这时代码会找「最近的共同提交」再算一次——这三条分支都要能单独验证。
+ */
+describe('本地有未推送提交时，补算远端领先几个', () => {
+  const REMOTE_SHA = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0'
+
+  /** 只服务本组用例的假 GitHub：分支头 + compare + 提交列表。 */
+  function divergenceMock(routes: {
+    /** 远端分支头，默认用假 sha。 */
+    remoteSha?: string
+    compare?: (base: string, head: string) => Response | null
+    commits?: (page: number) => Response | null
+  }): { impl: typeof fetch; calls: string[] } {
+    const remoteSha = routes.remoteSha ?? REMOTE_SHA
+    const calls: string[] = []
+    const impl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      const pathname = decodeURIComponent(url.pathname)
+      calls.push(`${pathname}${url.search}`)
+
+      const compare = pathname.match(/^\/repos\/[^/]+\/[^/]+\/compare\/([^.]+)\.\.\.(.+)$/)
+      if (compare) return routes.compare?.(compare[1], compare[2]) ?? json({ message: 'Not Found' }, 404)
+
+      // 列表接口是 /commits?sha=branch，比分支头少一段路径，必须先判。
+      if (pathname.endsWith('/commits') && url.searchParams.get('sha')) {
+        return routes.commits?.(Number(url.searchParams.get('page') ?? '1')) ?? json({ message: 'Not Found' }, 404)
+      }
+      if (/^\/repos\/[^/]+\/[^/]+\/commits\/.+$/.test(pathname)) return head({ sha: remoteSha })
+      return json({ message: 'Not Found' }, 404)
+    }) as unknown as typeof fetch
+    return { impl, calls }
+  }
+
+  /** 造一个「本地有两个提交」的仓库：返回共同提交与只在本地的那一个。 */
+  async function localAheadRepo(name: string): Promise<{ dir: string; common: string; local: string }> {
+    const { dir, sha: common } = await makeRepo(name, { origin: `https://github.com/alice/${name}.git` })
+    await fsp.writeFile(path.join(dir, 'b.txt'), 'only-local\n', 'utf8')
+    await git.add({ fs, dir, filepath: 'b.txt' })
+    const local = await git.commit({
+      fs,
+      dir,
+      message: 'local only',
+      author: { name: 'tester', email: 'tester@example.com' }
+    })
+    return { dir, common, local }
+  }
+
+  it('远端提交列表里有本地存在的提交：算出 ↓3', async () => {
+    const { dir, common } = await localAheadRepo('recover-by-list')
+    const { impl } = divergenceMock({
+      compare: (base) => {
+        if (base === common) return json({ ahead_by: 3, behind_by: 0, status: 'ahead' })
+        return json({ message: 'Not Found' }, 404)
+      },
+      commits: () =>
+        json([
+          { sha: REMOTE_SHA, commit: { message: '远端新提交', author: { name: 'o', date: 'd' } } },
+          { sha: common, commit: { message: '共同提交', author: { name: 'o', date: 'd' } } },
+          // 本地没有的更早提交，不该被选中
+          { sha: 'ffeeddccbbaa99887766554433221100ffeeddcc', commit: { message: 'old' } }
+        ])
+    })
+
+    const result = await checkRemoteStatus({ dir, token: 't', fetchImpl: impl })
+    expect(result.checked).toBe(true)
+    expect(result.upToDate).toBe(false)
+    expect(result.behindBy).toBe(3)
+    expect(result.aheadBy).toBeNull()
+    expect(result.localHasUnpushed).toBe(true)
+    expect(result.message).toContain('3 个新提交')
+  })
+
+  it('列表里找不到本地有的提交：不编数字，说明算不出', async () => {
+    const { dir } = await localAheadRepo('recover-no-common')
+    const { impl } = divergenceMock({
+      compare: () => json({ message: 'Not Found' }, 404),
+      commits: () =>
+        json([
+          { sha: REMOTE_SHA, commit: { message: '远端新提交' } },
+          { sha: 'ffeeddccbbaa99887766554433221100ffeeddcc', commit: { message: 'old' } }
+        ])
+    })
+
+    const result = await checkRemoteStatus({ dir, token: 't', fetchImpl: impl })
+    expect(result.checked).toBe(true)
+    expect(result.behindBy).toBeNull()
+    expect(result.aheadBy).toBeNull()
+    expect(result.localHasUnpushed).toBeUndefined()
+    expect(result.message).toContain('相差几个')
+  })
+
+  it('本地跟踪引用已指向远端某个提交：不用拉列表就能算出 ↓2', async () => {
+    const { dir, common } = await localAheadRepo('recover-by-tracking')
+    await git.writeRef({ fs, dir, ref: 'refs/remotes/origin/main', value: common })
+
+    const { impl, calls } = divergenceMock({
+      compare: (base) => {
+        if (base === common) return json({ ahead_by: 2, behind_by: 0, status: 'ahead' })
+        return json({ message: 'Not Found' }, 404)
+      },
+      commits: () => json({ message: 'Should Not Be Called' }, 500)
+    })
+
+    const result = await checkRemoteStatus({ dir, token: 't', fetchImpl: impl })
+    expect(result.behindBy).toBe(2)
+    expect(result.localHasUnpushed).toBe(true)
+    // 列表只拉一次，不按页反复请求。
+    expect(calls.filter((call) => call.includes('sha=')).length).toBe(1)
+  })
+
+  it('跟踪引用就是远端头，且本地已包含它：结论是「远端没新提交，只是本地没推」', async () => {
+    const { dir, common } = await localAheadRepo('recover-tracking-head')
+    await git.writeRef({ fs, dir, ref: 'refs/remotes/origin/main', value: common })
+
+    const { impl } = divergenceMock({
+      remoteSha: common,
+      compare: () => json({ message: 'Not Found' }, 404)
+    })
+
+    const result = await checkRemoteStatus({ dir, token: 't', fetchImpl: impl })
+    expect(result.behindBy).toBe(0)
+    expect(result.localHasUnpushed).toBe(true)
+    expect(result.message).toContain('没有新提交')
+  })
+})
