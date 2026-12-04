@@ -446,7 +446,8 @@
     "backupPasswordSaveFailed": "パスワードの保存に失敗しました",
     "backupPasswordCleared": "ローカルのパスワードをクリアしました",
     "backupPasswordRequiredToBackup": "バックアップに AI 設定が含まれます。API キーを暗号化するため、先にパスワードを設定してください。",
-    "mobileEncryptedNotSupported": "このバックアップは暗号化されています。デスクトップ版でパスワードを入力して読み込んでください。"
+    "mobileEncryptedNotSupported": "このバックアップは暗号化されています。デスクトップ版でパスワードを入力して読み込んでください。",
+    "importIncludesConnections": "このバックアップには {count} 件の接続設定（データベース、WebDAV、モデル API キーなど）も含まれています。インポートすると本機の設定がバックアップの値で上書きされます。"
   },
   "dataManagement": {
     "aiConfigCount": "{count} 件",
@@ -1292,6 +1293,10 @@
       "mysql-sync": {
         "title": "MySQL 同期",
         "description": "データを自前の MySQL データベースに同期します。複数の PC を同じデータベースに向けると相互に同期できます。"
+      },
+      "project-backup": {
+        "title": "プロジェクトバックアップ",
+        "description": "各プロジェクトのコミット履歴を独立した git リポジトリに保存します。元のプロジェクト自体は変更されません。"
       },
       "lan-clipboard": {
         "title": "LAN クリップボード",

@@ -19,6 +19,12 @@ async function write(base: string, rel: string, content: string): Promise<void> 
   await fsp.writeFile(full, content)
 }
 
+/** 加入备份并立刻确认备份名（首次备份前必须起名）。 */
+async function addNamed(svc: ProjectBackupService, projectPath: string): Promise<void> {
+  await svc.addProject(projectPath)
+  await svc.renameProject(projectPath, path.basename(projectPath))
+}
+
 beforeAll(async () => {
   tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'pgit-svc-'))
   projA = path.join(tmp, 'a', 'projA')
@@ -28,10 +34,14 @@ beforeAll(async () => {
   await write(projA, 'a.txt', 'hello\n')
   await write(projB, 'a.txt', 'world\n')
   await fsp.writeFile(path.join(tmp, 'config.json'), '{}')
-  service = new ProjectBackupService(new ProjectBackupConfigStore({ configPath: path.join(tmp, 'config.json') }))
+  service = new ProjectBackupService(
+    new ProjectBackupConfigStore({ configPath: path.join(tmp, 'config.json') }),
+    undefined,
+    { internalRoot: path.join(tmp, 'internal') }
+  )
   await service.setBackupRoot(path.join(tmp, 'backup'))
-  await service.addProject(projA)
-  await service.addProject(projB)
+  await addNamed(service, projA)
+  await addNamed(service, projB)
 })
 
 afterAll(async () => {
@@ -40,7 +50,7 @@ afterAll(async () => {
 
 describe('ProjectBackupService · 配置', () => {
   it('addProject 去重；同名项目分配不同仓库名', async () => {
-    await service.addProject(projA) // 重复添加应被忽略
+    await addNamed(service, projA) // 重复添加应被忽略
     const config = await service.getConfig()
     expect(config.projects).toHaveLength(2)
     const a = config.projects.find((p) => p.path === projA)!

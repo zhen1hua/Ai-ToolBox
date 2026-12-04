@@ -26,9 +26,16 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true })
 })
 
+/** 加入备份并立刻确认备份名（首次备份前必须起名）。 */
+async function addNamed(svc: ProjectBackupService, projectPath: string): Promise<void> {
+  await svc.addProject(projectPath)
+  await svc.renameProject(projectPath, path.basename(projectPath))
+}
+
 function makeService(): ProjectBackupService {
   const store = new ProjectBackupConfigStore({ configPath: path.join(tmp, 'config.json') })
-  return new ProjectBackupService(store)
+  // internalRoot 指向临时目录：备份目录留空时仓库落这里，测试不碰真实家目录。
+  return new ProjectBackupService(store, undefined, { internalRoot: path.join(tmp, 'internal') })
 }
 
 describe('isProjectDue', () => {
@@ -83,11 +90,16 @@ describe('ProjectBackupScheduler', () => {
   it('tick 时到点项目被备份并记录 lastAutoBackupAt', async () => {
     const service = makeService()
     await service.setBackupRoot(path.join(tmp, 'backup'))
-    await service.addProject(projA)
-    await service.addProject(projB)
+    await addNamed(service, projA)
+    await addNamed(service, projB)
+    // 定时备份只跟进「已手动备份过」的项目，先各备一次建立历史。
+    await service.backupNow(projA)
+    await service.backupNow(projB)
+    fs.writeFileSync(path.join(projA, 'a.txt'), 'hello again\n')
+    fs.writeFileSync(path.join(projB, 'b.txt'), 'world again\n')
     await service.setSchedule({ mode: 'interval', intervalHours: 6, dailyTime: '12:00' })
 
-    const events: Array<{ projectName: string; ok: boolean }> = []
+    const events: { projectName: string; ok: boolean }[] = []
     const fixedNow = new Date(2026, 11, 2, 10, 0).getTime()
     const scheduler = new ProjectBackupScheduler(service, {
       tickMs: 60_000,
@@ -103,15 +115,59 @@ describe('ProjectBackupScheduler', () => {
     for (const target of config.projects) {
       expect(target.lastAutoBackupAt).toBe(fixedNow)
     }
-    // 版本确实写进了备份仓库
+    // 手动那次 + 自动这次
     const versions = await service.listVersions(projA)
-    expect(versions.length).toBe(1)
+    expect(versions.length).toBe(2)
+  })
+
+  it('从没手动备份过的项目不参与定时备份（不标记、不建仓库）', async () => {
+    const service = makeService()
+    await service.setBackupRoot(path.join(tmp, 'backup'))
+    await addNamed(service, projA)
+    await service.setSchedule({ mode: 'interval', intervalHours: 6, dailyTime: '12:00' })
+
+    const fixedNow = new Date(2026, 11, 2, 10, 0).getTime()
+    const events: { ok: boolean; detail: string }[] = []
+    const scheduler = new ProjectBackupScheduler(service, {
+      now: () => fixedNow,
+      onAutoBackup: (e) => events.push({ ok: e.ok, detail: e.detail })
+    })
+    await scheduler.tick()
+
+    expect(events).toHaveLength(1)
+    expect(events[0].ok).toBe(false)
+    expect(events[0].detail).toContain('还没有手动备份过')
+    const config = await service.getConfig()
+    expect(config.projects[0].lastAutoBackupAt).toBeUndefined()
+    const versions = await service.listVersions(projA).catch(() => [])
+    expect(versions.length).toBe(0)
+  })
+
+  it('源码没有更新时不提交、不推送', async () => {
+    const service = makeService()
+    await service.setBackupRoot(path.join(tmp, 'backup'))
+    await addNamed(service, projA)
+    await service.backupNow(projA)
+    const before = await service.listVersions(projA)
+    await service.setSchedule({ mode: 'interval', intervalHours: 6, dailyTime: '12:00' })
+
+    const details: string[] = []
+    const scheduler = new ProjectBackupScheduler(service, {
+      now: () => new Date(2026, 11, 2, 10, 0).getTime(),
+      onAutoBackup: (e) => details.push(e.detail)
+    })
+    await scheduler.tick()
+
+    expect(details).toHaveLength(1)
+    expect(details[0]).toContain('没有变更')
+    const after = await service.listVersions(projA)
+    expect(after.length).toBe(before.length)
   })
 
   it('没到点的项目不会被备份', async () => {
     const service = makeService()
     await service.setBackupRoot(path.join(tmp, 'backup'))
-    await service.addProject(projA)
+    await addNamed(service, projA)
     await service.setSchedule({ mode: 'interval', intervalHours: 6, dailyTime: '12:00' })
 
     const fixedNow = 100 * 3600_000
@@ -133,9 +189,13 @@ describe('ProjectBackupScheduler', () => {
   it('备份失败也算尝试，不会每个心跳反复重试', async () => {
     const service = makeService()
     await service.setBackupRoot(path.join(tmp, 'backup'))
-    // 用一个不存在的源项目路径制造失败
+    // 先备份成功建立历史，再把源目录删掉制造失败
     const missing = path.join(tmp, 'missing')
-    await service.addProject(missing)
+    fs.mkdirSync(missing)
+    fs.writeFileSync(path.join(missing, 'm.txt'), 'x\n')
+    await addNamed(service, missing)
+    await service.backupNow(missing)
+    fs.rmSync(missing, { recursive: true, force: true })
     await service.setSchedule({ mode: 'interval', intervalHours: 6, dailyTime: '12:00' })
 
     const fixedNow = new Date(2026, 11, 2, 10, 0).getTime()
@@ -146,7 +206,7 @@ describe('ProjectBackupScheduler', () => {
     expect(config.projects[0].lastAutoBackupAt).toBe(fixedNow)
 
     // 同一时刻再 tick：不重复尝试
-    const events: Array<{ ok: boolean }> = []
+    const events: { ok: boolean }[] = []
     const scheduler2 = new ProjectBackupScheduler(service, {
       now: () => fixedNow,
       onAutoBackup: (e) => events.push({ ok: e.ok })
@@ -158,7 +218,7 @@ describe('ProjectBackupScheduler', () => {
   it('手动模式不产生任何自动备份', async () => {
     const service = makeService()
     await service.setBackupRoot(path.join(tmp, 'backup'))
-    await service.addProject(projA)
+    await addNamed(service, projA)
     await service.setSchedule({ mode: 'manual', intervalHours: 6, dailyTime: '12:00' })
 
     const events: unknown[] = []

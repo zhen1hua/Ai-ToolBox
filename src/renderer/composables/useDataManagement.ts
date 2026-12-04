@@ -10,6 +10,7 @@ import type { BackupScope } from '@shared/backup-scope';
 import { useDatabase } from './useDatabase';
 import { databaseService } from '@renderer/lib/db';
 import {
+  isBackupLocationNotReady,
   isLocalDataUnchangedAfterFailedRestore,
   localBackupService,
   type LocalBackupInfo
@@ -165,11 +166,34 @@ export function useDataManagement() {
     }
   };
 
+  /**
+   * 导入前的保护性快照。备份做不成时是否放行：
+   * - 本机没有任何业务数据（换机后的新装环境）：没什么可丢的，不能因为「还没设备份目录」把迁移整个拦住；
+   * - 本机已有数据：照旧拦下，让用户先设好备份目录——这才是保护性备份存在的意义。
+   */
+  const createPreImportSafetyBackup = async (): Promise<void> => {
+    try {
+      await localBackupService.createSafetyBackup('import');
+    } catch (err) {
+      if (!isBackupLocationNotReady(err)) throw err;
+      const stats = await databaseService.getDataStats();
+      const businessRecords = stats.categories + stats.prompts + stats.promptHistories +
+        stats.aiConfigs + stats.aiHistory;
+      if (businessRecords > 0) throw err;
+      console.warn('[导入] 本机无业务数据且未设置备份目录，跳过导入前保护性备份');
+    }
+  };
+
   // 完整备份导入：会替换本机全部数据，先由界面确认，确认后先做一份导入前备份，备份失败就不导入
   const importFullBackup = async (
     approve?: FullBackupImportOptions['approve'],
     scope?: BackupScope,
-    preloaded?: { data: any; scope: BackupScope; encryption?: import('@shared/backup-crypto').BackupEncryptionMeta },
+    preloaded?: {
+      data: any;
+      scope: BackupScope;
+      encryption?: import('@shared/backup-crypto').BackupEncryptionMeta;
+      userConfig?: import('@shared/backup-integrity').BackupUserConfig;
+    },
     password?: string,
   ): Promise<boolean> => {
     try {
@@ -182,11 +206,14 @@ export function useDataManagement() {
         preloaded,
         password,
         // 部分导入同样可能误勾、选错文件；导入前无条件做一份全量快照，出事能整体回滚。
-        beforeReplace: () => localBackupService.createSafetyBackup('import'),
+        beforeReplace: () => createPreImportSafetyBackup(),
       });
       if (result.success) {
         await getBackupList();
         success.value = tr('settingsMessages.fullBackupImportSuccess');
+        // 业务数据已经恢复成功，只有连接配置没进来：单独用红字说明原因，
+        // 不能让用户以为「整个导入失败了」而重来一遍。
+        if (result.userConfig?.error) error.value = result.userConfig.error;
         return true;
       }
       if (result.cancelled) return false;

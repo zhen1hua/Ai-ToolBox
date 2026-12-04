@@ -123,7 +123,7 @@ export const SETTINGS_SYNC_REGISTRY: ReadonlyArray<SettingsSyncEntry> = Object.f
     source: ['src/main/lan-clipboard/config.ts']
   }),
   entry('project-backup-config', '项目备份配置', 'device-local', 'home-json', 'file:project-backup-config.json', {
-    secretFields: ['projects[].remoteToken'],
+    secretFields: ['projects[].remoteToken', 'github.token'],
     reason: 'backupRoot / watchDirs / 项目路径强绑定本机磁盘布局',
     source: ['src/main/project-backup/config.ts']
   }),

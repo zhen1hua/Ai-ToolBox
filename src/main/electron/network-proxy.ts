@@ -1,4 +1,5 @@
 import { session, net } from 'electron';
+import { appUserAgent } from './app-user-agent';
 import type {
   ProxyTestErrorCode,
   ProxyTestOverall,
@@ -491,7 +492,7 @@ export class NetworkProxyManager {
         });
 
         // 添加 User-Agent 头，避免被某些网站拒绝
-        request.setHeader('User-Agent', '小马过河Ai-ToolBox/1.0 (Electron)');
+        request.setHeader('User-Agent', appUserAgent('Electron'));
 
         // 设置超时
         const timeout = setTimeout(() => {

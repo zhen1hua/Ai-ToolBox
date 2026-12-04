@@ -2,6 +2,7 @@ import {
   createBackupDataChecksum,
   createBackupPayload,
   parseBackupPayload,
+  readBackupUserConfig,
   type BackupPayload,
   type BackupType
 } from '@shared/backup-integrity';
@@ -22,6 +23,7 @@ import {
 } from '@shared/backup-crypto';
 import { AppSettingsService } from './app-settings.service';
 import { backupPasswordService } from './backup-password.service';
+import { collectBackupUserConfig, digestBackupUserConfig } from './backup-user-config';
 import type { ExportResult } from '@shared/types/data-management';
 import { DatabaseServiceManager } from './database-manager.service';
 import i18n from '../../i18n';
@@ -246,8 +248,32 @@ export class LocalBackupService {
     const latest = backups[0];
     // 部分备份不参与「内容未变则复用」：它的语义签名只覆盖部分组，和完整数据不可比。
     // 共享目录里别的机器写的备份即使内容相同也不能复用，否则本机永远不落自己的备份文件。
+    // 完整备份带用户配置：数据库/WebDAV 连接、模型 API Key 都靠它换机。
+    // 自动备份不带——每半小时落一次密钥密文没有必要，且容易让人误以为配置也跟着回滚。
+    const backupType = options.backupType || 'manual';
+    let userConfig: Awaited<ReturnType<typeof collectBackupUserConfig>> = null;
+    if (!options.scope && backupType !== 'automatic') {
+      try {
+        userConfig = await collectBackupUserConfig();
+      } catch (error) {
+        // 保护性备份（恢复/导入/清空前的快照）优先保住业务数据：
+        // 没设口令或配置读取失败时跳过配置段，不能让主流程卡在「备份建不出来」。
+        if (options.trigger?.startsWith('pre-')) {
+          console.warn('保护性备份跳过用户配置:', error instanceof Error ? error.message : error);
+          userConfig = null;
+        } else {
+          throw error;
+        }
+      }
+    }
+    const userConfigDigest = digestBackupUserConfig(userConfig);
+
+    // 只改配置、业务数据没变时也必须新建：否则会复用旧备份，把旧配置带去别的机器。
+    const latestUserConfigDigest = latest ? digestBackupUserConfig(readBackupUserConfig(latest.payload)) : null;
+    const configUnchanged = latestUserConfigDigest === userConfigDigest;
+
     const reusable = !options.scope && latest && isBackupOwnedByDevice(latest, deviceId) &&
-      (options.reuse !== 'manual' || latest.backupType !== 'automatic');
+      (options.reuse !== 'manual' || latest.backupType !== 'automatic') && configUnchanged;
 
     if (reusable && await this.backupMatches(latest, data, dataChecksum)) {
       const deletedCount = options.retention === undefined
@@ -272,13 +298,14 @@ export class LocalBackupService {
     const payload = createBackupPayload({
       id,
       name,
-      description: options.description || getDefaultLocalBackupDescription(options.backupType || 'manual'),
+      description: options.description || getDefaultLocalBackupDescription(backupType),
       createdAt,
       data: encrypted.data,
-      backupType: options.backupType || 'manual',
+      backupType,
       trigger: options.trigger,
       deviceId,
       dataChecksum,
+      userConfig: userConfig ?? undefined,
       scope: options.scope,
       encryption: encrypted.encryption,
       syncCounter

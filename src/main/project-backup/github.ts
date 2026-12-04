@@ -1,0 +1,173 @@
+/**
+ * GitHub 备份：用一份 Personal Access Token 打通「建私有仓库 + 推送」。
+ *
+ * 设计取舍：
+ * - 仓库按项目名派生（`<项目名>-backup`），账号由 token 自己决定，用户只需要填 token。
+ * - 只在**第一次**推送时确认仓库：不存在就建，存在且为空就复用，
+ *   存在且已有内容则拒绝——避免把用户真实的代码仓库当备份目标强推覆盖。
+ * - 建仓成功后把 `owner/repo` 记进项目配置，之后直接推，不再做存在性判断。
+ */
+
+const GITHUB_API = 'https://api.github.com'
+/** 出站请求头只能是 ASCII（中文会直接抛 ByteString 错误）。 */
+const USER_AGENT = 'xiaoma-guohe-project-backup'
+/** GitHub 仓库名上限 100，留出后缀余量。 */
+const MAX_REPO_NAME = 80
+
+export type GithubFetch = typeof fetch
+
+export class GithubError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number
+  ) {
+    super(message)
+    this.name = 'GithubError'
+  }
+}
+
+interface GithubRepoInfo {
+  full_name: string
+  size: number
+  private: boolean
+  default_branch?: string
+}
+
+function authHeaders(token: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': USER_AGENT,
+    'Content-Type': 'application/json'
+  }
+}
+
+async function ghRequest<T>(
+  token: string,
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+  fetchImpl: GithubFetch = fetch
+): Promise<{ status: number; data: T | null }> {
+  let response: Response
+  try {
+    response = await fetchImpl(`${GITHUB_API}${path}`, {
+      method: init.method ?? 'GET',
+      headers: authHeaders(token),
+      body: init.body === undefined ? undefined : JSON.stringify(init.body)
+    })
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new GithubError(`连不上 GitHub：${detail}`)
+  }
+
+  const text = await response.text()
+  let data: unknown = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+  }
+
+  if (response.status === 401) {
+    throw new GithubError('GitHub Token 无效或已过期，请到设置里重新填写', 401)
+  }
+  if (response.status === 403) {
+    const message = (data as { message?: string } | null)?.message
+    throw new GithubError(
+      message?.includes('rate limit')
+        ? 'GitHub 接口限流，请稍后再试'
+        : `GitHub 拒绝访问：${message ?? 'Token 可能缺少 repo 权限'}`,
+      403
+    )
+  }
+  return { status: response.status, data: data as T | null }
+}
+
+/** 把项目名变成合法的 GitHub 仓库名；中文等非法字符折成 `-`，全被折掉时用路径哈希兜底。 */
+export function sanitizeRepoName(name: string, fallbackSeed = ''): string {
+  const cleaned = name
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-.]+/, '')
+    .replace(/[-.]+$/, '')
+    .slice(0, MAX_REPO_NAME)
+
+  if (cleaned.length > 0 && cleaned !== '.' && cleaned !== '..') return cleaned
+
+  // 全中文项目名：用种子哈希给一个稳定且唯一的名字。
+  let hash = 0
+  const seed = `${name}|${fallbackSeed}`
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0
+  }
+  return `project-${hash.toString(16).padStart(8, '0')}`
+}
+
+/**
+ * 项目对应的仓库名。统一加 `-backup` 后缀：
+ * 备份仓库是整份快照并会强推，跟同名源码仓库混在一起太危险。
+ */
+export function repoNameFor(name: string, fallbackSeed = ''): string {
+  const base = sanitizeRepoName(name, fallbackSeed)
+  return `${base}-backup`.slice(0, 100)
+}
+
+/** 读取 token 所属账号。 */
+export async function getGithubLogin(token: string, fetchImpl: GithubFetch = fetch): Promise<string> {
+  const { status, data } = await ghRequest<{ login?: string }>(token, '/user', {}, fetchImpl)
+  if (status !== 200 || !data?.login) {
+    throw new GithubError('读取 GitHub 账号失败，请确认 Token 有效且至少有 repo 权限', status)
+  }
+  return data.login
+}
+
+/**
+ * 确保远端仓库可用，返回 `owner/repo`。
+ * @throws 同名仓库已存在且非空时抛错（防止覆盖用户真实仓库）
+ */
+export async function ensureGithubRepo(
+  token: string,
+  owner: string,
+  repo: string,
+  fetchImpl: GithubFetch = fetch
+): Promise<{ fullName: string; created: boolean }> {
+  const existing = await ghRequest<GithubRepoInfo>(token, `/repos/${owner}/${repo}`, {}, fetchImpl)
+
+  if (existing.status === 200 && existing.data) {
+    if (existing.data.size > 0) {
+      throw new GithubError(
+        `GitHub 上已存在同名非空仓库 ${owner}/${repo}，为免覆盖你的代码，已停止推送。` +
+          `请给这个项目换一个备份名称（备份设置里改项目名），或手动清空该仓库。`
+      )
+    }
+    return { fullName: `${owner}/${repo}`, created: false }
+  }
+
+  if (existing.status !== 404) {
+    throw new GithubError(`查询 GitHub 仓库失败（HTTP ${existing.status}）`, existing.status)
+  }
+
+  // 404 → 建一个私有仓库。
+  const createdRepo = await ghRequest<GithubRepoInfo>(
+    token,
+    '/user/repos',
+    { method: 'POST', body: { name: repo, private: true, auto_init: false } },
+    fetchImpl
+  )
+  if (createdRepo.status === 422) {
+    // 名字被占用（可能刚被别处创建）：当作已存在处理，交给下一次重试判断。
+    throw new GithubError(`GitHub 仓库名 ${repo} 已被占用，请换一个备份名称`)
+  }
+  if (createdRepo.status !== 201 && createdRepo.status !== 200) {
+    throw new GithubError(`创建 GitHub 仓库失败（HTTP ${createdRepo.status}）`, createdRepo.status)
+  }
+  return { fullName: createdRepo.data?.full_name ?? `${owner}/${repo}`, created: true }
+}
+
+/** 拼接 https 推送地址。 */
+export function repoHttpsUrl(fullName: string): string {
+  return `https://github.com/${fullName}.git`
+}

@@ -107,13 +107,26 @@ export class ProjectBackupScheduler {
         if (!target.enabled) continue
         const decision = isProjectDue(config.schedule, target.lastAutoBackupAt ?? null, now)
         if (!decision.due) continue
+        // 定时备份只跟进「已经手动备份过至少一次」的项目：
+        // 没有备份历史的项目连去向都没验证过，自动跑容易在用户不知情时建出远端仓库。
+        const hasHistory = await this.service.hasBackupHistory(target.path).catch(() => false)
+        if (!hasHistory) {
+          this.onAutoBackup?.({
+            projectPath: target.path,
+            projectName: target.name,
+            ok: false,
+            detail: '还没有手动备份过，定时备份跳过'
+          })
+          continue
+        }
         // 先占位再跑，避免同一次 tick 内重复排队；失败也算「已尝试」，防止每分钟重试打爆。
         await this.service.markAutoBackupAttempt(target.path, now)
         try {
-          const outcome = await this.service.backupNow(target.path)
+          // pushWhenSkipped: false —— 没有变更就不提交、不推送，远端不产生空动作。
+          const outcome = await this.service.backupNow(target.path, undefined, { pushWhenSkipped: false })
           const detail = outcome.status === 'committed'
             ? `已提交：${outcome.message ?? ''}`
-            : '无变更，跳过'
+            : '源码没有变更，跳过（未提交、未推送）'
           this.onAutoBackup?.({ projectPath: target.path, projectName: target.name, ok: true, detail })
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error)

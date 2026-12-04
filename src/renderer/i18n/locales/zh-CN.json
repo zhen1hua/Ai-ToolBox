@@ -446,7 +446,8 @@
     "backupPasswordSaveFailed": "保存备份口令失败",
     "backupPasswordCleared": "已清除本机备份口令",
     "backupPasswordRequiredToBackup": "备份包含 AI 配置，请先设置备份口令以加密 API Key。",
-    "mobileEncryptedNotSupported": "这份备份已加密，请在电脑版输入口令后导入。"
+    "mobileEncryptedNotSupported": "这份备份已加密，请在电脑版输入口令后导入。",
+    "importIncludesConnections": "这份备份还包含 {count} 项连接配置（数据库、WebDAV、模型 API Key 等），导入后会用备份里的值覆盖本机设置。"
   },
   "dataManagement": {
     "aiConfigCount": "{count} 个",
@@ -1292,6 +1293,10 @@
       "mysql-sync": {
         "title": "MySQL 同步",
         "description": "把本机数据同步到你自己的 MySQL 数据库，多台电脑连同一个库即可互相同步。"
+      },
+      "project-backup": {
+        "title": "项目备份",
+        "description": "把每个项目的完整提交历史存成独立的 git 仓库；源项目本身不会被改动。"
       },
       "lan-clipboard": {
         "title": "局域网剪贴板",

@@ -6,6 +6,7 @@ import {
 } from '@shared/ai-provider-metadata';
 import { BaseAIProvider, AITestResult, AIIntelligentTestResult, AIModelTestResult } from './base-provider';
 import { resolveTestPrompt } from '@shared/ai-default-prompts';
+import { APP_NAME_ASCII } from '../../electron/app-user-agent';
 
 /**
  * OpenRouter 供应商实现
@@ -17,10 +18,11 @@ export class OpenRouterProvider extends BaseAIProvider {
   }
 
   private getDefaultHeaders(): Record<string, string> {
+    // 头值只能是 ByteString，中文会让整个请求抛错，对外一律用 ASCII 名称
     return {
       'HTTP-Referer': 'https://github.com/yarin-zhang/xiaoma-guohe',
-      'X-OpenRouter-Title': '小马过河Ai-ToolBox',
-      'X-Title': '小马过河Ai-ToolBox'
+      'X-OpenRouter-Title': APP_NAME_ASCII,
+      'X-Title': APP_NAME_ASCII
     };
   }
 

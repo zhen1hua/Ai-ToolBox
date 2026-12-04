@@ -9,11 +9,17 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import type { ProjectBackupConfig, ProjectBackupSchedule, ProjectBackupTarget } from './types'
+import type {
+  ProjectBackupConfig,
+  ProjectBackupSchedule,
+  ProjectBackupTarget,
+  ProjectGithubConfig
+} from './types'
 
 const CONFIG_DIR = '.xiaoma-guohe'
 const CONFIG_FILE = 'project-backup-config.json'
-const CONFIG_VERSION = 1
+/** v2：拆出 local/github 两个去向，并加了全局 GitHub 凭据。 */
+const CONFIG_VERSION = 2
 
 const DEFAULT_SCHEDULE: ProjectBackupSchedule = {
   mode: 'manual',
@@ -39,11 +45,30 @@ function normalizeSchedule(raw: unknown): ProjectBackupSchedule {
 function normalizeTarget(raw: unknown): ProjectBackupTarget | null {
   const target = (raw ?? {}) as Partial<ProjectBackupTarget>
   if (typeof target.path !== 'string' || target.path === '') return null
+
+  const remoteUrl = typeof target.remoteUrl === 'string' && target.remoteUrl !== '' ? target.remoteUrl : undefined
+
+  // v1 → v2 迁移：旧配置只有一个 enabled 总开关。
+  // 勾着备份的项目一律视为「本地备份」，而填过远端地址的额外视为「GitHub 备份」，
+  // 这样升级后行为与升级前完全一致，用户不用重新勾一遍。
+  const isV2 = typeof target.localEnabled === 'boolean'
+  const localEnabled = isV2 ? (target.localEnabled as boolean) : target.enabled === true
+  const githubEnabled =
+    typeof target.githubEnabled === 'boolean' ? target.githubEnabled : !!remoteUrl
+  // 老配置里 enabled 就是唯一开关；新配置里它只是「参与定时/批量」的总闸。
+  const enabled = isV2 ? target.enabled !== false : target.enabled === true
+
   return {
     path: target.path,
     name: typeof target.name === 'string' && target.name !== '' ? target.name : path.basename(target.path),
-    enabled: target.enabled === true,
-    remoteUrl: typeof target.remoteUrl === 'string' && target.remoteUrl !== '' ? target.remoteUrl : undefined,
+    // 旧配置里的项目名是自动取的目录名，升级后当作已确认，避免升级时集体弹起名弹窗。
+    nameConfirmed: typeof target.nameConfirmed === 'boolean' ? target.nameConfirmed : true,
+    // 两个去向都不选时总闸没有意义，统一置 false，界面显示为「未设置备份」。
+    enabled: enabled && (localEnabled || githubEnabled),
+    localEnabled,
+    githubEnabled,
+    githubRepo: typeof target.githubRepo === 'string' && target.githubRepo !== '' ? target.githubRepo : undefined,
+    remoteUrl,
     remoteToken: typeof target.remoteToken === 'string' && target.remoteToken !== '' ? target.remoteToken : undefined,
     customRulesText:
       typeof target.customRulesText === 'string' && target.customRulesText !== '' ? target.customRulesText : undefined,
@@ -51,6 +76,14 @@ function normalizeTarget(raw: unknown): ProjectBackupTarget | null {
       typeof target.lastAutoBackupAt === 'number' && Number.isFinite(target.lastAutoBackupAt) && target.lastAutoBackupAt > 0
         ? target.lastAutoBackupAt
         : undefined
+  }
+}
+
+function normalizeGithub(raw: unknown): ProjectGithubConfig {
+  const github = (raw ?? {}) as Partial<ProjectGithubConfig>
+  return {
+    token: typeof github.token === 'string' && github.token !== '' ? github.token : undefined,
+    login: typeof github.login === 'string' && github.login !== '' ? github.login : undefined
   }
 }
 
@@ -66,7 +99,8 @@ export function normalizeConfig(raw: unknown): ProjectBackupConfig {
       ? (config.projects.map(normalizeTarget).filter((t): t is ProjectBackupTarget => t !== null))
       : [],
     schedule: normalizeSchedule(config.schedule),
-    aiMessageEnabled: config.aiMessageEnabled !== false
+    aiMessageEnabled: config.aiMessageEnabled !== false,
+    github: normalizeGithub(config.github)
   }
 }
 

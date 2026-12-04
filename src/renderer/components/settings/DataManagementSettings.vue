@@ -306,6 +306,7 @@ import {
     importPortableConfigFromFile
 } from '@/lib/services/settings-sync';
 import { readBackupEncryption } from '@shared/backup-crypto';
+import { findSettingById } from '@shared/settings-sync-registry';
 import { inferScopeFromData, type BackupScope } from '@shared/backup-scope';
 
 const { t, locale } = useI18n();
@@ -684,6 +685,7 @@ const pendingImport = ref<{
     scope: BackupScope;
     summary: FullBackupImportSummary;
     encryption?: import('@shared/backup-crypto').BackupEncryptionMeta;
+    userConfig?: import('@shared/backup-integrity').BackupUserConfig;
 } | null>(null);
 
 const finishImport = async (scope: BackupScope, password?: string) => {
@@ -692,12 +694,22 @@ const finishImport = async (scope: BackupScope, password?: string) => {
     const ok = await importFullBackup(
         approveImport,
         scope,
-        { data: pending.data, scope: pending.scope, encryption: pending.encryption },
+        {
+            data: pending.data,
+            scope: pending.scope,
+            encryption: pending.encryption,
+            userConfig: pending.userConfig
+        },
         password
     );
     pendingImport.value = null;
     if (ok) {
-        message.success(t('dataBackup.importDoneWithBackup'));
+        if (error.value) {
+            // 数据恢复成功、连接配置没进来：用警告而不是成功提示，避免用户以为配置也回来了
+            message.warning(error.value, { duration: 8000, closable: true });
+        } else {
+            message.success(t('dataBackup.importDoneWithBackup'));
+        }
         clearMessages();
         await refreshDataStats();
     } else {
@@ -822,7 +834,13 @@ const handleImportPortableConfig = async () => {
             message.error(result.error || '导入配置失败');
             return;
         }
-        message.success(`已导入 ${result.imported?.appliedIds.length ?? 0} 项用户配置`);
+        // 把真正写进去的条目名报出来：用户能立刻看出数据库/WebDAV 配置有没有被带上，
+        // 而不是只看一个「已导入 N 项」的数字去猜。
+        const names = (result.imported?.appliedIds ?? [])
+            .map(id => findSettingById(id)?.label)
+            .filter((label): label is string => !!label);
+        const preview = names.slice(0, 6).join('、') + (names.length > 6 ? ` 等 ${names.length} 项` : '');
+        message.success(`已导入 ${names.length || (result.imported?.appliedIds.length ?? 0)} 项用户配置${preview ? `：${preview}` : ''}`);
     } finally { configImporting.value = false; }
 };
 
@@ -834,9 +852,15 @@ const approveImport = (summary: FullBackupImportSummary) => new Promise<boolean>
         settled = true;
         resolve(value);
     };
+    // 备份带了连接配置时必须说清楚：导入会覆盖本机的数据库/WebDAV/模型 Key，不能只报业务数据条数
+    const connectionCount = pendingImport.value?.userConfig?.recordCount ?? 0;
+    const baseContent = t('dataBackup.importConfirmContent', { ...summary });
+    const content = connectionCount > 0
+        ? `${baseContent}\n\n${t('dataBackup.importIncludesConnections', { count: connectionCount })}`
+        : baseContent;
     dialog.warning({
         title: t('dataBackup.importConfirmTitle'),
-        content: t('dataBackup.importConfirmContent', { ...summary }),
+        content,
         positiveText: t('dataBackup.importConfirmPositive'),
         negativeText: t('common.cancel'),
         maskClosable: false,

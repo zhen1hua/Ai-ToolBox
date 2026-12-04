@@ -207,7 +207,12 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
       return;
     }
     if (fileName === 'mysql-sync-config.json') {
-      await this.api.mysqlSync.saveConfig(value as any);
+      // IPC 层把失败包成 { success:false } 而不是抛错；不看返回值会静默假成功，
+      // 用户看到「已导入 N 项」但数据库配置仍是空的。
+      const result = await this.api.mysqlSync.saveConfig(value as any);
+      if (!result || result.success !== true) {
+        throw new Error(`写入数据库同步配置失败：${result?.error || '主进程未返回成功状态'}`);
+      }
     }
   }
 

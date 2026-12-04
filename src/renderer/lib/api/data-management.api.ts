@@ -8,7 +8,9 @@ import {
   BACKUP_PAYLOAD_SCHEMA_VERSION,
   createBackupPayload,
   isBackupPayload,
-  parseBackupPayload
+  parseBackupPayload,
+  readBackupUserConfig,
+  type BackupUserConfig
 } from '@shared/backup-integrity';
 import i18n from '@renderer/i18n';
 import { inferScopeFromData, isBackupScope, type BackupScope } from '@shared/backup-scope';
@@ -20,6 +22,7 @@ import {
   type BackupEncryptionMeta
 } from '@shared/backup-crypto';
 import { backupPasswordService } from '@renderer/lib/services/backup-password.service';
+import { applyBackupUserConfig, collectBackupUserConfig } from '@renderer/lib/services/backup-user-config';
 import { parsePromptTemplate } from '@renderer/lib/utils/prompt-template';
 
 // 导入、导出的结果会直接显示在设置页上，必须跟随界面语言 (#442)
@@ -106,7 +109,7 @@ export interface FullBackupImportOptions {
   /** 导入口令：加密备份用；不传时先取本机口令 */
   password?: string;
   /** 已预先选文件并解析好的数据；传入后跳过选文件/读文件步骤（用于先展示范围对话框） */
-  preloaded?: { data: any; scope: BackupScope; encryption?: BackupEncryptionMeta };
+  preloaded?: { data: any; scope: BackupScope; encryption?: BackupEncryptionMeta; userConfig?: BackupUserConfig };
 }
 
 /**
@@ -473,13 +476,18 @@ export class DataManagementAPI {
         return { success: false, cancelled: true, message: tr('dataBackup.exportCancelled') };
       }
 
+      // 1.6 用户配置一起装进备份：换机时导入这一份就能把数据库/WebDAV/模型 Key 带过去。
+      // 配置采集失败就中止导出——宁可报错，也不要交出一个「看着完整、实际缺配置」的文件。
+      const userConfig = await collectBackupUserConfig();
+
       const backupPayload = createBackupPayload({
         id: this.createBackupId(),
         name: defaultName.replace(/\.json$/i, ''),
         description: '完整备份',
         createdAt: new Date().toISOString(),
         data: encrypted.data,
-        encryption: encrypted.encryption
+        encryption: encrypted.encryption,
+        userConfig: userConfig ?? undefined
       });
 
       // 3. 导出数据
@@ -493,6 +501,11 @@ export class DataManagementAPI {
     } catch (error) {
       // 读本机数据或写文件时的原文只写日志，界面只说导出没有完成
       console.error('导出完整备份失败:', error);
+      const message = error instanceof Error ? error.message : String(error);
+      // 口令问题用户能自己解决，直接把原因说出来；其余底层异常不外露
+      if (message.includes('口令')) {
+        return { success: false, errorCode: 'passwordRequired', message };
+      }
       return {
         success: false,
         message: tr('settingsMessages.fullBackupExportFailed'),
@@ -506,7 +519,14 @@ export class DataManagementAPI {
    * 让用户选择要导入哪些组；真正的替换由 importFullBackup(options.preloaded) 完成。
    */
   static async readFullBackupFromFile(): Promise<
-    | { ok: true; data: any; scope: BackupScope; summary: FullBackupImportSummary; encryption?: BackupEncryptionMeta }
+    | {
+        ok: true;
+        data: any;
+        scope: BackupScope;
+        summary: FullBackupImportSummary;
+        encryption?: BackupEncryptionMeta;
+        userConfig?: BackupUserConfig;
+      }
     | { ok: false; cancelled?: boolean; errorCode: FullBackupImportErrorCode; message: string }
   > {
     const filePath = await this.selectImportFile('json');
@@ -531,7 +551,8 @@ export class DataManagementAPI {
       data: parsed.data,
       scope: parsed.scope,
       summary: summarizeBackupData(parsed.data),
-      ...(parsed.encryption ? { encryption: parsed.encryption } : {})
+      ...(parsed.encryption ? { encryption: parsed.encryption } : {}),
+      ...(parsed.userConfig ? { userConfig: parsed.userConfig } : {})
     };
   }
 
@@ -540,7 +561,7 @@ export class DataManagementAPI {
    * 桌面端导入和移动端「从文件导入」共用，失败时界面按错误码显示 dataBackup.importErrors.* 里的说明。
    */
   static parseFullBackupContent(content: string):
-    | { ok: true; data: any; scope: BackupScope; encryption?: BackupEncryptionMeta }
+    | { ok: true; data: any; scope: BackupScope; encryption?: BackupEncryptionMeta; userConfig?: BackupUserConfig }
     | { ok: false; errorCode: FullBackupImportErrorCode; params?: Record<string, unknown>; error?: unknown } {
     let imported: unknown;
     try {
@@ -556,11 +577,12 @@ export class DataManagementAPI {
    * 旧版本导出的裸数据直接检查数据表。返回的错误码决定给用户看哪一句说明。
    */
   private static readFullBackupData(value: unknown):
-    | { ok: true; data: any; scope: BackupScope; encryption?: BackupEncryptionMeta }
+    | { ok: true; data: any; scope: BackupScope; encryption?: BackupEncryptionMeta; userConfig?: BackupUserConfig }
     | { ok: false; errorCode: FullBackupImportErrorCode; params?: Record<string, unknown>; error?: unknown } {
     let data: unknown = value;
     let scope: BackupScope | undefined;
     let encryption: BackupEncryptionMeta | undefined;
+    let userConfig: BackupUserConfig | undefined;
     if (isBackupPayload(value)) {
       const version = (value as { schemaVersion?: unknown }).schemaVersion;
       if (version !== undefined && version !== BACKUP_PAYLOAD_SCHEMA_VERSION) {
@@ -568,6 +590,8 @@ export class DataManagementAPI {
       }
       // 加密元数据存在但结构非法：parseBackupPayload 会抛错，归入 corrupted，不能当明文导入。
       encryption = readBackupEncryption(value);
+      // 旧备份没有配置段；结构不合法时当作没有，不让业务数据跟着导不进来。
+      userConfig = readBackupUserConfig(value) ?? undefined;
       // scope 是可选元数据：新备份直接用文件里的，旧备份/非法值回退为按字段推断。
       const rawScope = (value as { scope?: unknown }).scope;
       if (isBackupScope(rawScope)) scope = rawScope;
@@ -582,7 +606,8 @@ export class DataManagementAPI {
       ok: true,
       data,
       scope: scope ?? inferScopeFromData(data),
-      ...(encryption ? { encryption } : {})
+      ...(encryption ? { encryption } : {}),
+      ...(userConfig ? { userConfig } : {})
     };
   }
 
@@ -644,11 +669,13 @@ export class DataManagementAPI {
       let data: any;
       let fileScope: BackupScope;
       let encryption: BackupEncryptionMeta | undefined;
+      let userConfig: BackupUserConfig | undefined;
       if (options.preloaded) {
         // 已经选过文件并解析好了（范围对话框之前读的），直接用
         data = options.preloaded.data;
         fileScope = options.preloaded.scope;
         encryption = options.preloaded.encryption;
+        userConfig = options.preloaded.userConfig;
       } else {
         // 1. 选择导入文件
         const filePath = await this.selectImportFile('json');
@@ -671,6 +698,7 @@ export class DataManagementAPI {
         data = parsed.data;
         fileScope = parsed.scope;
         encryption = parsed.encryption;
+        userConfig = parsed.userConfig;
       }
 
       // 2.5 加密备份先解密：在确认和「导入前备份」之前做，口令错了就不动本机数据
@@ -700,10 +728,19 @@ export class DataManagementAPI {
         };
       }
 
+      // 5. 业务数据已替换成功，再回放备份里的连接配置；配置失败不回滚数据，只把原因带回界面
+      const configResult = userConfig ? await applyBackupUserConfig(userConfig) : null;
+      if (configResult && !configResult.ok) {
+        console.warn('导入备份里的用户配置失败:', configResult.error);
+      }
+
       return {
         success: true,
         message: tr('settingsMessages.fullBackupImportSuccess'),
-        imported: result.imported
+        imported: result.imported,
+        userConfig: configResult
+          ? { applied: configResult.applied, ...(configResult.error ? { error: configResult.error } : {}) }
+          : undefined
       };
     } catch (error) {
       return fail('importFailed', {}, error);

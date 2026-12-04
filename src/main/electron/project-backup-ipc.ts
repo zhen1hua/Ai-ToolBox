@@ -38,7 +38,8 @@ export function registerProjectBackupIpcHandlers(): void {
 
   ipcMain.handle('project-backup:set-backup-root', async (_event, root: unknown) =>
     handle(async () => {
-      if (typeof root !== 'string' || root === '') throw new Error('备份位置无效')
+      // 空串是合法值：表示不在本机留副本，只把 git 推到 GitHub。
+      if (typeof root !== 'string') throw new Error('备份位置无效')
       await projectBackupService.setBackupRoot(root)
       return ok()
     })
@@ -84,6 +85,74 @@ export function registerProjectBackupIpcHandlers(): void {
       if (typeof projectPath !== 'string' || typeof enabled !== 'boolean') throw new Error('参数无效')
       await projectBackupService.setProjectEnabled(projectPath, enabled)
       return ok()
+    })
+  )
+
+  // 两个备份去向（本地 / GitHub）。都关掉等于该项目不再备份。
+  ipcMain.handle('project-backup:set-targets', async (_event, projectPath: unknown, targets: unknown) =>
+    handle(async () => {
+      if (typeof projectPath !== 'string' || projectPath === '') throw new Error('项目路径无效')
+      const value = (targets ?? {}) as Record<string, unknown>
+      await projectBackupService.setTargets(projectPath, {
+        local: value.local === true,
+        github: value.github === true
+      })
+      return ok()
+    })
+  )
+
+  ipcMain.handle('project-backup:rename-project', async (_event, projectPath: unknown, name: unknown) =>
+    handle(async () => {
+      if (typeof projectPath !== 'string' || typeof name !== 'string') throw new Error('参数无效')
+      await projectBackupService.renameProject(projectPath, name)
+      return ok()
+    })
+  )
+
+  // 批量起名（首次备份弹窗一次填完，避免逐个项目写配置）
+  ipcMain.handle('project-backup:rename-many', async (_event, items: unknown) =>
+    handle(async () => {
+      if (!Array.isArray(items)) throw new Error('参数无效')
+      const list = items
+        .map((item) => item as Record<string, unknown>)
+        .filter((item) => typeof item.path === 'string' && typeof item.name === 'string')
+        .map((item) => ({ path: item.path as string, name: item.name as string }))
+      return projectBackupService.renameMany(list)
+    })
+  )
+
+  // 批量备份前准备：加入未加入的项目 + 统一设置去向（只写一次配置）
+  ipcMain.handle('project-backup:prepare-batch', async (_event, projectPaths: unknown, targets: unknown) =>
+    handle(async () => {
+      if (!Array.isArray(projectPaths) || projectPaths.some((p) => typeof p !== 'string')) {
+        throw new Error('项目列表无效')
+      }
+      const value = (targets ?? {}) as Record<string, unknown>
+      return projectBackupService.prepareBatch(projectPaths as string[], {
+        local: value.local === true,
+        github: value.github === true
+      })
+    })
+  )
+
+  ipcMain.handle('project-backup:set-github-token', async (_event, token: unknown) =>
+    handle(async () => {
+      if (typeof token !== 'string') throw new Error('Token 无效')
+      const result = await projectBackupService.setGithubToken(token)
+      return { success: true, login: result.login }
+    })
+  )
+
+  ipcMain.handle('project-backup:test-github', async () =>
+    handle(() => projectBackupService.testGithub())
+  )
+
+  ipcMain.handle('project-backup:backup-many', async (_event, projectPaths: unknown) =>
+    handle(async () => {
+      if (!Array.isArray(projectPaths) || projectPaths.some((p) => typeof p !== 'string')) {
+        throw new Error('项目列表无效')
+      }
+      return projectBackupService.backupMany(projectPaths as string[])
     })
   )
 

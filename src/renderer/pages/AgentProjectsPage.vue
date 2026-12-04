@@ -6,13 +6,15 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
-import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff } from '@vicons/tabler'
+import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff, History } from '@vicons/tabler'
 import { api } from '~/lib/api'
 import { streamGeneration } from '~/lib/utils/ai-request'
 import { useAgentProjects } from '~/composables/useAgentProjects'
+import { useProjectBackup } from '~/composables/useProjectBackup'
 import { useSpecSync } from '~/composables/useSpecSync'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
+import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
 
 const message = useMessage()
 const {
@@ -64,6 +66,177 @@ const showSpecModal = ref(false)
 const selectedOriginIds = ref<number[]>([])
 const specReport = ref<SyncReport | null>(null)
 const showSpecReport = ref(false)
+
+// ─── Git 备份：勾选去向 + 一键批量 ─────────────────────────────────────
+const pb = useProjectBackup()
+// 模板只解包顶层 ref，pb 里的 computed 要单独取出来用
+const pbBackupRoot = pb.backupRoot
+const pbGithubConnected = pb.githubConnected
+const pbGithubLogin = pb.githubLogin
+const backupBusy = ref(false)
+
+/** 批量备份前统一确认去向（本次操作的选择，不覆盖各行的长期设置）。 */
+const showTargetsModal = ref(false)
+const targetLocal = ref(true)
+const targetGithub = ref(false)
+
+/** 首次备份要起名：一次把所有未命名的项目列出来让用户填。 */
+const showNameModal = ref(false)
+const nameDrafts = ref<{ path: string; name: string }[]>([])
+const pendingBackupPaths = ref<string[]>([])
+
+const drawerOpen = ref(false)
+const drawerPath = ref('')
+const drawerName = ref('')
+const drawerRules = ref<string | null>(null)
+
+/** 备份状态文案：一行字说明这个项目备到哪、备过几次。 */
+function backupStatusText(item: ReturnType<typeof pb.itemFor>): string {
+  if (!item) return '未加入备份'
+  if (item.versionCount > 0) {
+    const when = item.lastBackupAt ? new Date(item.lastBackupAt) : null
+    const stamp = when
+      ? `${String(when.getMonth() + 1).padStart(2, '0')}-${String(when.getDate()).padStart(2, '0')} ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`
+      : ''
+    return `${item.versionCount} 个版本${stamp ? ` · ${stamp}` : ''}`
+  }
+  if (!item.localEnabled && !item.githubEnabled) return '未选择备份去向'
+  return '尚未备份'
+}
+
+/** 勾选某个去向：自动把项目纳入备份，两个都取消则拒绝。 */
+async function toggleTarget(projectPath: string, kind: 'local' | 'github', checked: boolean) {
+  if (!pb.available || backupBusy.value) return
+  const item = pb.itemFor(projectPath)
+  const local = kind === 'local' ? checked : !!item?.localEnabled
+  const github = kind === 'github' ? checked : !!item?.githubEnabled
+  if (!local && !github) {
+    message.warning('本地和 GitHub 至少要留一个备份去向')
+    return
+  }
+  if (kind === 'local' && checked && !pb.backupRoot.value) {
+    message.warning('还没有设置备份目录：本地备份需要先到 设置 → 项目备份 里选一个，或只勾 GitHub')
+    return
+  }
+  try {
+    if (!item) await pb.addProject(projectPath)
+    await pb.setTargets(projectPath, { local, github })
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  }
+}
+
+/** 点「备份所选」：先确认这次备到哪，再处理起名，最后串行执行。 */
+function openBackupTargets() {
+  if (!pb.available) {
+    message.error('当前环境不支持项目备份')
+    return
+  }
+  if (checkedPaths.value.length === 0) {
+    message.warning('先勾选要备份的项目')
+    return
+  }
+  if (!pb.backupRoot.value && !pb.githubConnected.value) {
+    message.warning('还没有设置备份目录，也没有填 GitHub Token：请先到 设置 → 项目备份 里配一个')
+    return
+  }
+  // 默认值取所选项目现有的勾选：都勾过 GitHub 就默认带 GitHub。
+  const items = checkedPaths.value.map((p) => pb.itemFor(p))
+  targetLocal.value = pb.backupRoot.value
+    ? !(items.length > 0 && items.every((i) => i && !i.localEnabled && i.githubEnabled))
+    : false
+  targetGithub.value = items.length > 0 && items.every((i) => !!i?.githubEnabled)
+  showTargetsModal.value = true
+}
+
+async function confirmBackupTargets() {
+  if (!targetLocal.value && !targetGithub.value) {
+    message.warning('本地和 GitHub 至少要勾一个')
+    return
+  }
+  const paths = checkedPaths.value.slice()
+  showTargetsModal.value = false
+  backupBusy.value = true
+  try {
+    // 1) 未加入的项目自动加入，并把这次选定的去向写进所有目标项目（一次写盘）。
+    await pb.prepareBatch(paths, { local: targetLocal.value, github: targetGithub.value })
+
+    // 2) 首次备份必须先起名。
+    const unnamed = paths
+      .map((p) => ({ path: p, item: pb.itemFor(p) }))
+      .filter((entry) => entry.item && !entry.item.nameConfirmed)
+    if (unnamed.length > 0) {
+      nameDrafts.value = unnamed.map((entry) => ({ path: entry.path, name: entry.item?.name ?? '' }))
+      pendingBackupPaths.value = paths
+      showNameModal.value = true
+      return
+    }
+    await runBackup(paths)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+/** 批量备份：串行执行，结果按成功/失败汇总，失败带第一条原因。 */
+async function runBackup(paths: string[]) {
+  backupBusy.value = true
+  const loading = message.loading(`正在备份 ${paths.length} 个项目...`, { duration: 0 })
+  try {
+    const results = await pb.backupMany(paths)
+    loading.destroy()
+    const ok = results.filter((r) => r.ok).length
+    const failed = results.filter((r) => !r.ok)
+    if (failed.length === 0) {
+      message.success(`备份完成：${ok} 个成功`)
+    } else {
+      const first = failed[0]
+      message.warning(
+        `备份完成：成功 ${ok}，失败 ${failed.length}。首个失败：${first.name}（${first.error ?? '未知原因'}）`
+      )
+    }
+  } catch (e) {
+    loading.destroy()
+    message.error(e instanceof Error ? e.message : '备份失败')
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+/** 起名弹窗确认：逐个改名，然后继续备份。 */
+async function confirmNames() {
+  const drafts = nameDrafts.value
+  const invalid = drafts.find((d) => d.name.trim() === '')
+  if (invalid) {
+    message.warning('项目名不能为空')
+    return
+  }
+  showNameModal.value = false
+  const paths = pendingBackupPaths.value.slice()
+  try {
+    const errors = await pb.renameMany(drafts.map((d) => ({ path: d.path, name: d.name.trim() })))
+    if (errors.length > 0) {
+      message.warning(`${errors.length} 个项目改名失败：${errors[0].error}`)
+    }
+    // 改名失败的项目不进入这次备份（备份时会要求先起名）。
+    const failed = new Set(errors.map((e) => e.path))
+    await runBackup(paths.filter((p) => !failed.has(p)))
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    pendingBackupPaths.value = []
+  }
+}
+
+function openDrawer(row: AgentProject) {
+  const item = pb.itemFor(row.path)
+  drawerPath.value = row.path
+  drawerName.value = item?.name ?? row.name
+  drawerRules.value = item?.customRulesText ?? null
+  drawerOpen.value = true
+}
+
 
 /** 搜索按项目名 / 路径 / 简介过滤，与左侧工具分类叠加 */
 const searchedProjects = computed(() => {
@@ -151,19 +324,34 @@ async function handleAddOrigin() {
   }
 }
 
-/** 检查 Python 扫描器是否可用 */
-async function checkEnv() {
+/** 检查 Python 扫描器是否可用；失败时把「试过哪些位置、各自为什么失败」一起带出来。 */
+const envDetail = ref<{ attempts: { bin: string; ok: boolean; detail: string }[]; bundledDirs: string[] } | null>(null)
+const envChecking = ref(false)
+
+async function checkEnv(force = false) {
+  envChecking.value = true
   try {
-    const info = await window.electronAPI?.agentProjects?.checkEnv()
+    const info = await window.electronAPI?.agentProjects?.checkEnv({ force })
     envOk.value = Boolean(info?.scriptExists) && Boolean(info?.pythonVersion)
+    envDetail.value = info ? { attempts: info.attempts ?? [], bundledDirs: info.bundledDirs ?? [] } : null
     if (!info?.scriptExists) {
       envMessage.value = `找不到扫描脚本：${info?.scriptPath || '(空)'}`
     } else if (!info?.pythonVersion) {
-      envMessage.value = '找不到 Python 运行时，请安装 Python 3 并加入 PATH'
+      envMessage.value = 'Python 运行时没能启动（应用自带的运行时也没有起来）'
+    } else {
+      envMessage.value = ''
+    }
+    // 首次失败自动再试一次：便携版刚解压时 python.exe 可能被杀软临时锁住，几秒后就正常。
+    if (!envOk.value && !force) {
+      setTimeout(() => {
+        if (!envOk.value) void checkEnv(true)
+      }, 2500)
     }
   } catch (e) {
     envOk.value = false
     envMessage.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    envChecking.value = false
   }
 }
 
@@ -234,6 +422,48 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     },
   },
   {
+    title: 'Git 备份',
+    key: 'backup',
+    width: 176,
+    render: (row) => {
+      const item = pb.itemFor(row.path)
+      const local = !!item?.localEnabled
+      const github = !!item?.githubEnabled
+      const disabled = !pb.available || backupBusy.value
+      const githubReady = pb.githubConnected.value
+      return h('div', { style: 'display:flex;flex-direction:column;gap:2px' }, [
+        h('div', { style: 'display:flex;gap:12px;align-items:center' }, [
+          h(
+            NCheckbox,
+            {
+              checked: local,
+              size: 'small',
+              disabled,
+              onUpdateChecked: (v: boolean) => void toggleTarget(row.path, 'local', v),
+            },
+            { default: () => '本地' }
+          ),
+          h(
+            NCheckbox,
+            {
+              checked: github,
+              size: 'small',
+              disabled: disabled || !githubReady,
+              title: githubReady ? '推送到 GitHub' : '还没有在设置里填 GitHub Token',
+              onUpdateChecked: (v: boolean) => void toggleTarget(row.path, 'github', v),
+            },
+            { default: () => 'GitHub' }
+          ),
+        ]),
+        h(
+          'span',
+          { style: 'font-size:11px;color:var(--n-text-color-3)' },
+          backupStatusText(item)
+        ),
+      ])
+    },
+  },
+  {
     title: '项目简介',
     key: 'intro',
     minWidth: 160,
@@ -262,7 +492,7 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 192,
+    width: 236,
     fixed: 'right',
     render: (row) =>
       h(NSpace, { size: 4, wrap: false, align: 'center' }, {
@@ -271,6 +501,11 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
             NButton,
             { size: 'tiny', onClick: () => openFolder(row.path) },
             { icon: () => h(Folder), default: () => '打开' }
+          ),
+          h(
+            NButton,
+            { size: 'tiny', onClick: () => openDrawer(row) },
+            { icon: () => h(History), default: () => '历史' }
           ),
           h(
             NButton,
@@ -579,6 +814,7 @@ onMounted(async () => {
   await checkEnv()
   await loadProjects()
   await spec.loadAll()
+  await pb.load()
 })
 </script>
 
@@ -625,7 +861,20 @@ onMounted(async () => {
           closable
         >
           <template #icon><NIcon :component="AlertTriangle" /></template>
-          扫描器未就绪：{{ envMessage }}。安装 Python 3 后重试。
+          <div class="agentprojects-page__env">
+            <span>扫描器未就绪：{{ envMessage }}</span>
+            <span v-if="envDetail?.bundledDirs?.length" class="agentprojects-page__env-detail">
+              随包运行时目录：{{ envDetail.bundledDirs.join('、') }}
+            </span>
+            <span v-if="envDetail?.attempts?.length" class="agentprojects-page__env-detail">
+              已尝试 {{ envDetail.attempts.length }} 个位置：{{
+                envDetail.attempts.map((a) => `${a.bin}（${a.detail}）`).join('；')
+              }}
+            </span>
+            <div>
+              <NButton size="tiny" :loading="envChecking" @click="checkEnv(true)">重新检测</NButton>
+            </div>
+          </div>
         </NAlert>
 
         <div class="agentprojects-page__toolbar">
@@ -652,6 +901,17 @@ onMounted(async () => {
             >
               <template #icon><NIcon :component="FileDiff" /></template>
               同步规范<span v-if="checkedPaths.length"> ({{ checkedPaths.length }})</span>
+            </NButton>
+            <NButton
+              type="primary"
+              ghost
+              :loading="backupBusy"
+              :disabled="checkedPaths.length === 0 || !pb.available"
+              :title="pbBackupRoot ? `备份到 ${pbBackupRoot}` : '还没有设置备份目录'"
+              @click="openBackupTargets"
+            >
+              <template #icon><NIcon :component="History" /></template>
+              Git 备份<span v-if="checkedPaths.length"> ({{ checkedPaths.length }})</span>
             </NButton>
             <NButton
               v-if="!batchRunning"
@@ -713,7 +973,7 @@ onMounted(async () => {
               :columns="columns"
               :data="searchedProjects"
               v-model:checked-row-keys="checkedPaths"
-              :scroll-x="hasFileCount ? 1115 : 1043"
+              :scroll-x="hasFileCount ? 1291 : 1219"
               :row-key="(row: AgentProject) => row.path"
               size="small"
               flex-height
@@ -821,6 +1081,61 @@ onMounted(async () => {
       </div>
     </NModal>
 
+    <!-- 批量备份：确认这次备到哪 -->
+    <NModal v-model:show="showTargetsModal" preset="card" title="Git 备份" style="width: 520px">
+      <p class="backup-modal__lead">
+        将备份勾选的 <strong>{{ checkedPaths.length }}</strong> 个项目。未加入备份的项目会先自动加入。
+      </p>
+      <div class="backup-modal__targets">
+        <NCheckbox v-model:checked="targetLocal">
+          本地{{ pbBackupRoot ? `（${pbBackupRoot}）` : '（未设置备份目录，需先到设置里选一个）' }}
+        </NCheckbox>
+        <NCheckbox v-model:checked="targetGithub" :disabled="!pbGithubConnected">
+          GitHub{{ pbGithubConnected ? `（${pbGithubLogin || '已连接'}）` : '（未配置 Token）' }}
+        </NCheckbox>
+      </div>
+      <p v-if="!pbBackupRoot" class="ui-help backup-modal__hint">
+        备份目录留空时只把 git 推送到 GitHub：勾掉「本地」、只勾 GitHub 即可。
+      </p>
+      <p class="ui-help backup-modal__hint">
+        两个都勾就是先本地提交、再推 GitHub。这里的选择会同时写进这些项目的长期设置，勾一次以后定时备份也按它跑。
+      </p>
+      <template #footer>
+        <div style="display: flex; gap: 8px; justify-content: flex-end">
+          <NButton @click="showTargetsModal = false">取消</NButton>
+          <NButton type="primary" :loading="backupBusy" @click="confirmBackupTargets">开始备份</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 首次备份：给项目起名（决定备份文件夹名） -->
+    <NModal v-model:show="showNameModal" preset="card" title="给项目起个备份名称" style="width: 560px">
+      <p class="ui-help backup-modal__hint">
+        首次备份要确定它在备份目录里的文件夹名（也是 GitHub 仓库名）。之后想换名会丢历史，所以先起好。
+      </p>
+      <div class="backup-modal__names">
+        <div v-for="draft in nameDrafts" :key="draft.path" class="backup-modal__name-row">
+          <span class="backup-modal__name-path">{{ draft.path }}</span>
+          <NInput v-model:value="draft.name" size="small" placeholder="备份名称" />
+        </div>
+      </div>
+      <template #footer>
+        <div style="display: flex; gap: 8px; justify-content: flex-end">
+          <NButton @click="showNameModal = false">取消</NButton>
+          <NButton type="primary" @click="confirmNames">确定并备份</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 版本历史 / diff / 排除规则 -->
+    <ProjectBackupDrawer
+      :show="drawerOpen"
+      :project-path="drawerPath"
+      :project-name="drawerName"
+      :custom-rules-text="drawerRules"
+      @close="drawerOpen = false"
+    />
+
   </div>
 </template>
 
@@ -846,6 +1161,18 @@ onMounted(async () => {
     :deep(.n-spin-content) {
       height: 100%;
     }
+  }
+
+  &__env {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  &__env-detail {
+    font-size: 12px;
+    color: var(--n-text-color-3);
+    word-break: break-all;
   }
 
   &__toolbar {
@@ -961,4 +1288,12 @@ onMounted(async () => {
 .tool-nav__name { flex: 1; min-width: 0; font-size: 13px; color: var(--content-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-nav__badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; line-height: 18px; text-align: center; font-size: 11px; border-radius: 9px; background: var(--surface-tertiary); color: var(--content-secondary); }
 .tool-nav__item--active .tool-nav__badge { background: var(--accent-primary); color: #fff; }
+
+/* Git 备份相关的两个弹窗 */
+.backup-modal__lead { margin: 0 0 12px; font-size: 13px; color: var(--content-primary); }
+.backup-modal__targets { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border-default); border-radius: var(--radius-small); background: var(--surface-secondary); }
+.backup-modal__hint { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--content-tertiary); }
+.backup-modal__names { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow: auto; margin-top: 10px; }
+.backup-modal__name-row { display: flex; align-items: center; gap: 10px; }
+.backup-modal__name-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--content-tertiary); }
 </style>

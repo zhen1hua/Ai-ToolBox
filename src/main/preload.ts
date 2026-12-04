@@ -304,6 +304,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project-backup:set-enabled', projectPath, enabled),
     setCustomRules: (projectPath: string, rulesText: string) =>
       ipcRenderer.invoke('project-backup:set-custom-rules', projectPath, rulesText),
+    setTargets: (projectPath: string, targets: { local: boolean; github: boolean }) =>
+      ipcRenderer.invoke('project-backup:set-targets', projectPath, targets),
+    renameProject: (projectPath: string, name: string) =>
+      ipcRenderer.invoke('project-backup:rename-project', projectPath, name),
+    renameMany: (items: { path: string; name: string }[]) =>
+      ipcRenderer.invoke('project-backup:rename-many', items),
+    prepareBatch: (projectPaths: string[], targets: { local: boolean; github: boolean }) =>
+      ipcRenderer.invoke('project-backup:prepare-batch', projectPaths, targets),
+    setGithubToken: (token: string) => ipcRenderer.invoke('project-backup:set-github-token', token),
+    testGithub: () => ipcRenderer.invoke('project-backup:test-github'),
+    backupMany: (projectPaths: string[]) => ipcRenderer.invoke('project-backup:backup-many', projectPaths),
     backupNow: (projectPath: string, message?: string) =>
       ipcRenderer.invoke('project-backup:backup-now', projectPath, message),
     listVersions: (projectPath: string, depth?: number) =>
@@ -478,7 +489,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     intro: (projectPath: string, aiConfig?: { apiUrl?: string; apiKey?: string; model?: string }) =>
       ipcRenderer.invoke('agent-projects:intro', { projectPath, aiConfig }),
     context: (projectPath: string) => ipcRenderer.invoke('agent-projects:context', projectPath),
-    checkEnv: () => ipcRenderer.invoke('agent-projects:checkEnv'),
+    checkEnv: (options?: { force?: boolean }) =>
+      ipcRenderer.invoke('agent-projects:checkEnv', options),
   },
   // Shell 功能
   shell: {

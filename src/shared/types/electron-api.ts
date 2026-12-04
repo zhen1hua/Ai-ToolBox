@@ -32,10 +32,14 @@ import type {
   BackupVersionEntry,
   DiffLineRow,
   DiscoveredProject,
+  GithubTestResult,
+  GithubTokenSaveResult,
   PreviewChangesResult,
   ProjectBackupActionResult,
   ProjectBackupOverview,
+  ProjectBackupResult,
   ProjectBackupSchedule,
+  ProjectBackupTargets,
   VersionDiffResult
 } from './project-backup';
 import type {
@@ -337,6 +341,22 @@ export default interface ElectronApi {
     removeProject: (projectPath: string) => Promise<ProjectBackupActionResult>
     setEnabled: (projectPath: string, enabled: boolean) => Promise<ProjectBackupActionResult>
     setCustomRules: (projectPath: string, rulesText: string) => Promise<ProjectBackupActionResult>
+    /** 设置备份去向：本地 / GitHub 可分别勾选 */
+    setTargets: (projectPath: string, targets: ProjectBackupTargets) => Promise<ProjectBackupActionResult>
+    /** 首次备份前确认项目名 */
+    renameProject: (projectPath: string, name: string) => Promise<ProjectBackupActionResult>
+    /** 批量起名（首次备份弹窗一次填完） */
+    renameMany: (items: { path: string; name: string }[]) =>
+      Promise<{ renamed: number; errors: { path: string; error: string }[] } | ProjectBackupActionResult>
+    /** 批量备份前准备：加入未加入的项目 + 统一设置去向 */
+    prepareBatch: (projectPaths: string[], targets: ProjectBackupTargets) =>
+      Promise<{ added: number; updated: number } | ProjectBackupActionResult>
+    /** 保存 GitHub Token（会先校验 token，成功才落盘） */
+    setGithubToken: (token: string) => Promise<GithubTokenSaveResult>
+    /** 测试已保存的 GitHub Token */
+    testGithub: () => Promise<GithubTestResult | ProjectBackupActionResult>
+    /** 批量备份（串行），返回逐项结果 */
+    backupMany: (projectPaths: string[]) => Promise<ProjectBackupResult[] | ProjectBackupActionResult>
     backupNow: (projectPath: string, message?: string) => Promise<BackupOutcome | ProjectBackupActionResult>
     listVersions: (projectPath: string, depth?: number) => Promise<BackupVersionEntry[] | ProjectBackupActionResult>
     diffVersions: (projectPath: string, from: string, to: string) => Promise<VersionDiffResult | ProjectBackupActionResult>
@@ -663,7 +683,17 @@ export default interface ElectronApi {
     /** 只取项目上下文，不调 AI */
     context: (projectPath: string) => Promise<{ name: string; path: string; context: string }>
     /** 检查 Python 运行时与扫描器是否就绪 */
-    checkEnv: () => Promise<{ scriptExists: boolean; scriptPath: string; pythonVersion: string }>
+    checkEnv: (options?: { force?: boolean }) => Promise<{
+      scriptExists: boolean
+      scriptPath: string
+      pythonVersion: string
+      /** 实际使用的解释器路径；不可用时为空串。 */
+      pythonBin: string
+      /** 每个候选的探测结果（为什么不可用）。 */
+      attempts: { bin: string; ok: boolean; detail: string }[]
+      /** 随包 Python 的候选目录（存在才算）。 */
+      bundledDirs: string[]
+    }>
   }
 
   // 网络代理管理

@@ -19,10 +19,30 @@ export interface BackupMetadata {
   /** 敏感字段加密元数据；缺省表示旧版明文备份 */
   encryption?: BackupEncryptionMeta;
   /**
+   * 用户配置（数据库/WebDAV 连接、模型 API Key 等），与业务数据分开存放。
+   * 只有完整备份才带；旧备份没有这个字段，导入时跳过即可。
+   */
+  userConfig?: BackupUserConfig;
+  /**
    * 备份文件同步：本机单调递增的序号。同一台机器连续两次备份时递增，
    * 与 createdAt 一起用来判断哪份备份更新（时钟不可靠，序号才是因果信号）。
    */
   syncCounter?: number;
+}
+
+/**
+ * 备份里的用户配置段：直接复用「用户配置迁移」的包结构，
+ * 敏感字段已经是 enc:v1 密文，由备份口令解开，不再二次加密。
+ */
+export interface BackupUserConfig {
+  /** 包格式版本，用于将来结构变更时的兼容判断 */
+  format: 'portable-config';
+  /** 导出时的登记表版本 */
+  registryVersion: number;
+  /** 配置条目数，导入界面用来提示「含 N 项连接配置」 */
+  recordCount: number;
+  /** 与便携包一致的完整内容 */
+  package: unknown;
 }
 
 export interface BackupPayload<TData = any> {
@@ -41,6 +61,7 @@ export interface BackupPayload<TData = any> {
   dataChecksum?: string;
   scope?: BackupScope;
   encryption?: BackupEncryptionMeta;
+  userConfig?: BackupUserConfig;
   syncCounter?: number;
 }
 
@@ -88,12 +109,29 @@ export function createBackupPayload<TData>(
       dataChecksum: input.dataChecksum,
       ...(input.scope ? { scope: input.scope } : {}),
       ...(input.encryption ? { encryption: input.encryption } : {}),
+      ...(input.userConfig ? { userConfig: input.userConfig } : {}),
       ...(input.syncCounter !== undefined ? { syncCounter: input.syncCounter } : {})
   };
 }
 
 export function createBackupDataChecksum(data: any): string {
   return createStableChecksum(data);
+}
+
+/** 读取备份里的用户配置段；没有或结构不合法都返回 null（旧备份兼容） */
+export function readBackupUserConfig(value: unknown): BackupUserConfig | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = (value as { userConfig?: unknown }).userConfig;
+  if (!candidate || typeof candidate !== 'object') return null;
+  const config = candidate as Partial<BackupUserConfig>;
+  if (config.format !== 'portable-config') return null;
+  if (!config.package || typeof config.package !== 'object') return null;
+  return {
+    format: 'portable-config',
+    registryVersion: typeof config.registryVersion === 'number' ? config.registryVersion : 0,
+    recordCount: typeof config.recordCount === 'number' ? config.recordCount : 0,
+    package: config.package
+  };
 }
 
 export function parseBackupPayload<TData = any>(value: unknown): ParsedBackupPayload<TData> {

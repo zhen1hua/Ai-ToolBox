@@ -1,8 +1,10 @@
 import { unwrapBackupData } from '@shared/backup-integrity'
+import { PlatformDetector } from '@shared/platform'
 import type { ImportResult } from '@shared/types/data-management'
 import { DatabaseServiceManager } from './database-manager.service'
 import { cloudSyncService, type CloudSyncRestoreSuspension } from './cloud-sync.service'
 import { localBackupService } from './local-backup.service'
+import { applyBackupUserConfig, pickBackupUserConfig } from './backup-user-config'
 
 export interface RestorePreview {
   categories: number
@@ -19,6 +21,8 @@ export interface RestorePreview {
 export interface CoordinatedRestoreResult extends ImportResult {
   preview?: RestorePreview
   suspensions?: CloudSyncRestoreSuspension[]
+  /** 备份里的用户配置（数据库/WebDAV/模型 Key）恢复情况 */
+  userConfig?: { applied: number; error?: string }
 }
 
 export class DataRestoreService {
@@ -98,7 +102,21 @@ export class DataRestoreService {
     const result = await this.database.replaceAllData(data)
     if (!result.success) return { ...result, preview }
     const suspensions = await cloudSyncService.suspendEnabledStoragesAfterRestore(options)
-    return { ...result, preview, suspensions }
+    // 业务数据已替换成功，再回放备份里的连接配置；配置失败不回滚数据，只把原因带回界面。
+    const userConfig = await this.restoreUserConfig(input)
+    return { ...result, preview, suspensions, ...(userConfig ? { userConfig } : {}) }
+  }
+
+  /** 备份里带用户配置时才回放；移动端/Web 没有本地连接配置，跳过 */
+  private async restoreUserConfig(input: unknown): Promise<{ applied: number; error?: string } | undefined> {
+    const userConfig = pickBackupUserConfig(input)
+    if (!userConfig) return undefined
+    if (!PlatformDetector.isElectron()) {
+      return { applied: 0, error: '当前平台不支持恢复数据库/WebDAV 等连接配置，请到桌面端导入' }
+    }
+    const applied = await applyBackupUserConfig(userConfig)
+    if (!applied.ok) console.warn('恢复备份里的用户配置失败:', applied.error)
+    return { applied: applied.applied, ...(applied.error ? { error: applied.error } : {}) }
   }
 }
 

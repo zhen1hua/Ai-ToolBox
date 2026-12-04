@@ -5,8 +5,14 @@
 
 import type { DiffLineRow, VersionDiffResult } from '../../main/project-backup/diff'
 import type { PreviewChangesResult } from '../../main/project-backup/engine'
-import type { BackupOutcome, BackupVersionEntry, DiscoveredProject, ProjectBackupSchedule } from '../../main/project-backup/types'
-import type { ProjectBackupOverview } from '../../main/project-backup/service'
+import type { ProjectBackupOverview, ProjectBackupResult } from '../../main/project-backup/service'
+import type {
+  BackupOutcome,
+  BackupVersionEntry,
+  DiscoveredProject,
+  ProjectBackupSchedule,
+  ProjectBackupTargets
+} from '../../main/project-backup/types'
 
 export type {
   DiffLineRow,
@@ -16,10 +22,26 @@ export type {
   DiscoveredProject,
   PreviewChangesResult,
   ProjectBackupSchedule,
-  ProjectBackupOverview
+  ProjectBackupOverview,
+  ProjectBackupResult,
+  ProjectBackupTargets
 }
 
 export interface ProjectBackupActionResult {
   success: boolean
   error?: string
+}
+
+/** 保存 GitHub Token 的结果（成功时带回账号名）。 */
+export interface GithubTokenSaveResult {
+  success: boolean
+  login?: string
+  error?: string
+}
+
+/** 测试 GitHub 连接的结果。 */
+export interface GithubTestResult {
+  ok: boolean
+  login: string
+  message?: string
 }

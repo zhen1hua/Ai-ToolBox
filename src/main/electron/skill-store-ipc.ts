@@ -14,6 +14,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { appUserAgent } from './app-user-agent';
+import { bundledRuntimeDirs, diagnosePython, requirePython } from './python-runtime';
 
 const execFileAsync = promisify(execFile);
 
@@ -54,7 +56,7 @@ async function fetchRemoteContent(raw: string): Promise<string> {
     const resp = await fetch(url.toString(), {
       signal: controller.signal,
       headers: {
-        'User-Agent': '小马过河Ai-ToolBox/1.0',
+        'User-Agent': appUserAgent(),
         Accept: 'text/plain, application/json, */*',
       },
     });
@@ -91,52 +93,6 @@ function resolveScannerScript(): string {
     }
   }
   return candidates[candidates.length - 1] ?? '';
-}
-
-/** 列出候选 Python 运行时（按优先级）：环境变量 > 随包 embeddable > 系统 python / py 启动器。 */
-function pythonCandidates(): string[] {
-  const out: string[] = [];
-  if (process.env.PYTHON) out.push(process.env.PYTHON);
-  if (app.isPackaged) {
-    out.push(path.join(process.resourcesPath ?? '', 'python-runtime', 'python.exe'));
-  }
-  if (process.platform === 'win32') {
-    // 'py' 是官方安装器的启动器，很多机器只装了它而 python 不在 PATH 上
-    out.push('python', 'py');
-  } else {
-    out.push('python3', 'python');
-  }
-  return [...new Set(out)];
-}
-
-/** 探测并缓存可用的 Python 运行时（null 表示当前没有，60 秒后允许重试）。 */
-let pythonCache: { value: string | null; probedAt: number } | null = null;
-
-async function pickPython(): Promise<string> {
-  if (pythonCache && pythonCache.value) return pythonCache.value;
-  if (pythonCache && Date.now() - pythonCache.probedAt < 60_000) {
-    throw new Error('找不到可用的 Python 3 运行时（已尝试所有候选，稍后自动重试）');
-  }
-  const tried: string[] = [];
-  for (const candidate of pythonCandidates()) {
-    tried.push(candidate);
-    try {
-      const r = await execFileAsync(candidate, ['--version'], {
-        timeout: 10_000,
-        windowsHide: true
-      });
-      const text = (r.stdout || r.stderr || '').trim();
-      // 必须 Python 3.x：过滤微软商店的 python.exe 假别名（无版本输出）
-      if (/^Python 3\./.test(text)) {
-        pythonCache = { value: candidate, probedAt: Date.now() };
-        return candidate;
-      }
-    } catch {
-      /* 试下一个候选 */
-    }
-  }
-  pythonCache = { value: null, probedAt: Date.now() };
-  throw new Error(`找不到可用的 Python 3 运行时（已尝试：${tried.join(', ')}）`);
 }
 
 /** 扫描结果输出目录 */
@@ -192,7 +148,7 @@ async function runScanner(
     );
   }
   try {
-    const pythonBin = await pickPython();
+    const pythonBin = await requirePython();
     const result = await execFileAsync(pythonBin, [script, ...args], {
       timeout,
       maxBuffer: 64 * 1024 * 1024,
@@ -312,7 +268,7 @@ export function registerSkillStoreIpcHandlers(): void {
         await fsp.copyFile(src, path.join(target, 'SKILL.md'));
         return { dir: target, slug: dirName, name: parsed.repo };
       } finally {
-        await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {});
+        await fsp.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
       }
     }
   );
@@ -394,7 +350,7 @@ export function registerSkillStoreIpcHandlers(): void {
         throw new Error('缺少项目路径');
       }
       const script = resolveScannerScript();
-      const pythonBin = await pickPython();
+      const pythonBin = await requirePython();
       const result = await execFileAsync(pythonBin, [script, 'intro', projectPath], {
         timeout: 90_000,
         maxBuffer: 4 * 1024 * 1024,
@@ -415,7 +371,7 @@ export function registerSkillStoreIpcHandlers(): void {
       throw new Error('缺少项目路径');
     }
     const script = resolveScannerScript();
-    const pythonBin = await pickPython();
+    const pythonBin = await requirePython();
     const result = await execFileAsync(
       pythonBin,
       [script, 'intro', projectPath, '--context-only'],
@@ -435,21 +391,19 @@ export function registerSkillStoreIpcHandlers(): void {
   });
 
   // 诊断：检查 Python 运行时与扫描器是否就绪
-  ipcMain.handle('agent-projects:checkEnv', async () => {
+  // force=true 时跳过缓存重新探测（界面「重新检测」按钮用）。
+  ipcMain.handle('agent-projects:checkEnv', async (_event, options?: { force?: boolean }) => {
     const script = resolveScannerScript();
     const scriptExists = Boolean(script) && fs.existsSync(script);
-    let pythonVersion = '';
-    try {
-      const pythonBin = await pickPython();
-      const r = await execFileAsync(pythonBin, ['--version'], {
-        timeout: 10_000,
-        windowsHide: true,
-      });
-      pythonVersion = (r.stdout || r.stderr || '').trim();
-    } catch {
-      pythonVersion = '';
-    }
-    return { scriptExists, scriptPath: script, pythonVersion };
+    const diagnosis = await diagnosePython({ force: options?.force === true });
+    return {
+      scriptExists,
+      scriptPath: script,
+      pythonVersion: diagnosis.version,
+      pythonBin: diagnosis.bin,
+      attempts: diagnosis.attempts,
+      bundledDirs: bundledRuntimeDirs(),
+    };
   });
 
   void fsp; // 保留引用，避免未使用告警

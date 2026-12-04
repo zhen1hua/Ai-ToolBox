@@ -446,7 +446,8 @@
     "backupPasswordSaveFailed": "Failed to save backup password",
     "backupPasswordCleared": "Local backup password cleared",
     "backupPasswordRequiredToBackup": "This backup includes AI configurations. Set a backup password first to encrypt API keys.",
-    "mobileEncryptedNotSupported": "This backup is encrypted. Import it on the desktop app with the password."
+    "mobileEncryptedNotSupported": "This backup is encrypted. Import it on the desktop app with the password.",
+    "importIncludesConnections": "This backup also contains {count} connection settings (database, WebDAV, model API keys). Importing will overwrite the local settings with the values from the backup."
   },
   "dataManagement": {
     "aiConfigCount": "{count}",
@@ -1292,6 +1293,10 @@
       "mysql-sync": {
         "title": "MySQL Sync",
         "description": "Sync your data to your own MySQL database. Point several computers at the same database to keep them in sync."
+      },
+      "project-backup": {
+        "title": "Project backup",
+        "description": "Stores each project's full commit history in its own git repository; the source project itself is never modified."
       },
       "lan-clipboard": {
         "title": "LAN clipboard",

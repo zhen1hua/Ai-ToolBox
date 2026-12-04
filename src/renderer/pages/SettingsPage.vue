@@ -235,39 +235,52 @@ const settings = reactive({
 });
 
 // 设置入口。系统组功能必须通过平台能力控制可见性。
+// group 直接写在清单里——分组只有这一份来源。以前另写一份 pick(...) 列表，
+// 新增入口忘了同步就会「功能在、入口没了」（项目备份就这样整块消失过）。
 const settingItems = computed(() => {
     return [
-        { label: t('settings.sections.models'), key: "models", icon: Robot, visible: true, branchSlot: 'models-tree' },
-        { label: t('settings.sections.cloudBackup'), key: "cloud-backup", icon: Cloud, visible: capabilities.cloudBackup },
-        { label: t('settings.sections.dataManagement'), key: "data-management", icon: Database, visible: true },
-        { label: t('settings.sections.mysqlSync'), key: "mysql-sync", icon: Server, visible: capabilities.mysqlSync },
-        { label: t('settings.sections.lanClipboard'), key: "lan-clipboard", icon: Clipboard, visible: capabilities.lanClipboard },
-        { label: t('settings.sections.projectBackup'), key: "project-backup", icon: GitBranch, visible: true },
-        { label: t('settings.sections.general'), key: "general", icon: Settings, visible: true },
-        { label: t('settings.sections.startup'), key: "startup-behavior", icon: Rocket, visible: capabilities.startup },
-        { label: t('settings.sections.close'), key: "close-behavior", icon: Power, visible: capabilities.tray },
-        { label: t('settings.sections.shortcuts'), key: "shortcuts", icon: Keyboard, visible: capabilities.globalShortcuts },
-        { label: t('settings.sections.networkProxy'), key: "network-proxy", icon: Wifi, visible: capabilities.systemProxy },
-        { label: t('settings.sections.cliBridge'), key: "cli-bridge", icon: Terminal2, visible: capabilities.cliBridge },
-        { label: t('settings.sections.github'), key: "github", icon: Key, visible: true },
-        { label: t('settings.sections.about'), key: "about", icon: InfoCircle, visible: true },
-        ...(isDevelopment ? [{ label: t('settings.sections.laboratory'), key: "laboratory", icon: Flask, visible: true }] : []),
+        { label: t('settings.sections.models'), key: "models", icon: Robot, group: 'ai', visible: true, branchSlot: 'models-tree' },
+        { label: t('settings.sections.cloudBackup'), key: "cloud-backup", icon: Cloud, group: 'data', visible: capabilities.cloudBackup },
+        { label: t('settings.sections.dataManagement'), key: "data-management", icon: Database, group: 'data', visible: true },
+        { label: t('settings.sections.mysqlSync'), key: "mysql-sync", icon: Server, group: 'data', visible: capabilities.mysqlSync },
+        { label: t('settings.sections.projectBackup'), key: "project-backup", icon: GitBranch, group: 'data', visible: true },
+        { label: t('settings.sections.lanClipboard'), key: "lan-clipboard", icon: Clipboard, group: 'data', visible: capabilities.lanClipboard },
+        { label: t('settings.sections.general'), key: "general", icon: Settings, group: 'preferences', visible: true },
+        { label: t('settings.sections.startup'), key: "startup-behavior", icon: Rocket, group: 'preferences', visible: capabilities.startup },
+        { label: t('settings.sections.close'), key: "close-behavior", icon: Power, group: 'preferences', visible: capabilities.tray },
+        { label: t('settings.sections.shortcuts'), key: "shortcuts", icon: Keyboard, group: 'preferences', visible: capabilities.globalShortcuts },
+        { label: t('settings.sections.networkProxy'), key: "network-proxy", icon: Wifi, group: 'system', visible: capabilities.systemProxy },
+        { label: t('settings.sections.cliBridge'), key: "cli-bridge", icon: Terminal2, group: 'system', visible: capabilities.cliBridge },
+        { label: t('settings.sections.github'), key: "github", icon: Key, group: 'other', visible: true },
+        { label: t('settings.sections.about'), key: "about", icon: InfoCircle, group: 'other', visible: true },
+        ...(isDevelopment ? [{ label: t('settings.sections.laboratory'), key: "laboratory", icon: Flask, group: 'other', visible: true }] : []),
     ].filter(option => option.visible)
         .map(({ visible, ...option }) => option);
 });
 
 // V5 分组：AI（模型）/ 数据（同步、备份）/ 偏好（通用、启动、关闭、快捷键）/ 系统（代理、CLI）/ 其他（关于）
 const navGroups = computed<SettingsNavGroup[]>(() => {
-    const items = settingItems.value;
-    const pick = (...keys: string[]) => items.filter(item => keys.includes(item.key));
+    const groups = [
+        { key: 'ai', label: t('settings.groups.ai') },
+        { key: 'data', label: t('settings.groups.data') },
+        { key: 'preferences', label: t('settings.groups.preferences') },
+        { key: 'system', label: t('settings.groups.system') },
+        { key: 'other', label: t('settings.groups.other') },
+    ];
 
-    return [
-        { key: 'ai', label: t('settings.groups.ai'), items: pick('models') },
-        { key: 'data', label: t('settings.groups.data'), items: pick('cloud-backup', 'data-management', 'mysql-sync', 'lan-clipboard') },
-        { key: 'preferences', label: t('settings.groups.preferences'), items: pick('general', 'startup-behavior', 'close-behavior', 'shortcuts') },
-        { key: 'system', label: t('settings.groups.system'), items: pick('network-proxy', 'cli-bridge') },
-        { key: 'other', label: t('settings.groups.other'), items: pick('github', 'about', 'laboratory') },
-    ].filter(group => group.items.length > 0);
+    return groups
+        .map(group => ({
+            ...group,
+            items: settingItems.value
+                .filter(item => item.group === group.key)
+                .map(item => ({
+                    key: item.key,
+                    label: item.label,
+                    icon: item.icon,
+                    ...('branchSlot' in item && item.branchSlot ? { branchSlot: item.branchSlot } : {}),
+                })),
+        }))
+        .filter(group => group.items.length > 0);
 });
 
 const compactMenuOptions = computed(() => settingItems.value.map(item => ({

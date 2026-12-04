@@ -14,6 +14,7 @@ import path from 'node:path';
 import { parseGithubDate } from '../../shared/github-date';
 import { GITHUB_SEARCH_PAGE_SIZE, clampSearchPage } from '../../shared/github-pagination';
 import type { GithubRefreshResult } from '../../shared/types/database';
+import { APP_UA_PRODUCT, browserUserAgent } from './app-user-agent';
 
 const GITHUB_API = 'https://api.github.com';
 const GITHUB_WEB = 'https://github.com';
@@ -66,7 +67,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 function buildHeaders(token?: string): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': '小马过河Ai-ToolBox-GithubProjects',
+    'User-Agent': `${APP_UA_PRODUCT}-GithubProjects`,
   };
   if (token && token.trim()) headers.Authorization = `Bearer ${token.trim()}`;
   return headers;
@@ -199,7 +200,7 @@ async function apiHasSkill(owner: string, repo: string): Promise<boolean> {
 async function webRepo(owner: string, repo: string): Promise<RepoInfo> {
   const url = `${GITHUB_WEB}/${owner}/${repo}`;
   const resp = await fetchWithTimeout(url, {
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; 小马过河Ai-ToolBox/1.0)' },
+    headers: { 'User-Agent': browserUserAgent() },
   });
   if (resp.status === 404) throw new Error('仓库不存在或不可访问');
   if (!resp.ok) throw new Error(`GitHub 页面返回 ${resp.status}`);

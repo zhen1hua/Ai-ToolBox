@@ -446,7 +446,8 @@
     "backupPasswordSaveFailed": "Impossibile salvare la password di backup",
     "backupPasswordCleared": "Password di backup locale cancellata",
     "backupPasswordRequiredToBackup": "Questo backup include configurazioni AI. Imposta prima una password per crittografare le chiavi API.",
-    "mobileEncryptedNotSupported": "Questo backup è crittografato. Importalo dall'app desktop con la password."
+    "mobileEncryptedNotSupported": "Questo backup è crittografato. Importalo dall'app desktop con la password.",
+    "importIncludesConnections": "Questo backup contiene anche {count} impostazioni di connessione (database, WebDAV, chiavi API dei modelli). L'importazione sovrascriverà le impostazioni locali con i valori del backup."
   },
   "dataManagement": {
     "aiConfigCount": "{count}",
@@ -1292,6 +1293,10 @@
       "mysql-sync": {
         "title": "Sincronizzazione MySQL",
         "description": "Sincronizza i dati sul tuo database MySQL. Più computer collegati allo stesso database restano sincronizzati."
+      },
+      "project-backup": {
+        "title": "Backup progetti",
+        "description": "Salva la cronologia completa dei commit di ogni progetto in un repository git separato; il progetto originale non viene mai modificato."
       },
       "lan-clipboard": {
         "title": "Appunti LAN",

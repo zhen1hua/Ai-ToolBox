@@ -18,13 +18,33 @@ export interface DiscoveredProject {
   hasGit: boolean
 }
 
+/**
+ * 备份去向。本地与 GitHub 可分别勾选：
+ * - local：在备份根下留一份 git 仓库（版本时间线、diff 都基于它）
+ * - github：把同一份仓库推到 GitHub（必须先有本地仓库，推送才有内容）
+ */
+export interface ProjectBackupTargets {
+  local: boolean
+  github: boolean
+}
+
 /** 用户勾选启用备份的一个项目（落盘配置的一部分）。 */
 export interface ProjectBackupTarget {
   /** 项目根目录绝对路径，作为唯一标识。 */
   path: string
+  /** 备份目录名；首次备份时由用户确认（同名项目自动加路径哈希后缀）。 */
   name: string
+  /** 名字是否已由用户确认；false 时第一次备份前会要求起名。 */
+  nameConfirmed?: boolean
+  /** 总开关：关掉后定时备份与批量备份都会跳过这个项目，历史仍保留。 */
   enabled: boolean
-  /** 可选：备份后额外推送的远端地址（HTTPS）。 */
+  /** 本地 git 备份。 */
+  localEnabled: boolean
+  /** 推送到 GitHub。 */
+  githubEnabled: boolean
+  /** 自动创建/推送的仓库全名（owner/repo），创建成功后记住。 */
+  githubRepo?: string
+  /** 可选：固定远端地址（旧版配置或用户自己填的仓库，优先于自动建仓）。 */
   remoteUrl?: string
   /** 可选：远端访问令牌（明文存本机，与现有配置文件的安全级别一致）。 */
   remoteToken?: string
@@ -48,8 +68,8 @@ export interface BackupOutcome {
   deletedCount: number
   /** 超过单文件大小上限被跳过的文件（相对路径）。 */
   skippedFiles: string[]
-  /** 可选：提交后推送远端的结果（配置了 remoteUrl 时才存在）。 */
-  pushResult?: { ok: boolean; error?: string }
+  /** 可选：提交后推送远端的结果（配置了 remoteUrl 或勾了 GitHub 时才存在）。 */
+  pushResult?: { ok: boolean; error?: string; repo?: string }
 }
 
 /** 版本时间线上的一条记录（从备份裸仓库的 git log 读出）。 */
@@ -70,9 +90,17 @@ export interface ProjectBackupSchedule {
   dailyTime: string
 }
 
+/** GitHub 备份的全局凭据（设置页只填这一份）。 */
+export interface ProjectGithubConfig {
+  /** Personal access token（需要 repo 权限才能创建私有仓库并推送）。 */
+  token?: string
+  /** token 所属账号的 login，测试连接/首次建仓后缓存，用于拼仓库地址。 */
+  login?: string
+}
+
 export interface ProjectBackupConfig {
   version: number
-  /** 备份根目录，每个项目在里面占一个 `<项目名>.git` 裸仓库。 */
+  /** 备份根目录，每个项目在里面占一个 `<项目名>/` 子目录，仓库放在 `<项目名>/repo.git`。 */
   backupRoot: string
   /** 扫描器要遍历的父目录。 */
   watchDirs: string[]
@@ -80,4 +108,6 @@ export interface ProjectBackupConfig {
   schedule: ProjectBackupSchedule
   /** 手动备份时是否用已配置的大模型生成中文 commit 信息（失败自动降级）。 */
   aiMessageEnabled: boolean
+  /** GitHub 推送凭据（全局一份，勾了 GitHub 的项目共用）。 */
+  github: ProjectGithubConfig
 }

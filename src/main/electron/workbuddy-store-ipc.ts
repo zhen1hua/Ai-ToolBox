@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getAgentTarget, type AgentTargetDef } from '../../shared/agent-targets';
 import { WB_CATEGORIES, wbCategoryLabel } from '../../shared/wb-categories';
+import { appUserAgent } from './app-user-agent';
 
 /** promisify execFile：Everything es.exe 查询用 */
 const execFileAsync = promisify(execFile);
@@ -431,7 +432,7 @@ async function wbRequestOnce<T>(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${auth.access_token}`,
           'X-Domain': String(auth.domain),
-          'User-Agent': '小马过河Ai-ToolBox/1.0',
+          'User-Agent': appUserAgent(),
         },
         body: JSON.stringify(body),
         signal: controller.signal,

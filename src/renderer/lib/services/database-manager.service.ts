@@ -1448,8 +1448,14 @@ export class DatabaseServiceManager {
   }
 
   private cloneRestoreInput<T>(value: T): T {
+    // 界面把待导入的备份放在 ref 里，取出来的是 Vue 响应式代理；代理不可 structuredClone，
+    // 会直接报「could not be cloned」把整次导入打回。备份数据本身是 JSON 安全的，回退 JSON 深拷贝。
     if (typeof structuredClone === 'function') {
-      return structuredClone(value);
+      try {
+        return structuredClone(value);
+      } catch {
+        // 落到下面的 JSON 深拷贝
+      }
     }
     return JSON.parse(JSON.stringify(value)) as T;
   }

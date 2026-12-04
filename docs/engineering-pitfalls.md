@@ -245,6 +245,30 @@ base-database-schema、cloud-sync 文案类）。这些是改名遗留问题，�
 需要新增一个**只读** IPC 供特定用途（如设置同步采集），
 不要改动既有的脱敏返回结构。
 
+### 6.4 HTTP 头只能是 ASCII，中文会整块功能不可用
+
+所有出站请求的 header 值必须是 ByteString（每字符 ≤ 0xFF）。写了中文（哪怕只是
+`User-Agent: 小马过河Ai-ToolBox/1.0`），Node 的 fetch 会直接抛
+`Cannot convert argument to a ByteString because the character at index 0 has a value of 23567`
+（23567 就是「小」），请求发不出去。
+
+- 表现具有欺骗性：不报网络错误，而是整页功能失效（技能商店曾因此打不开）。
+- 统一入口：`src/main/electron/app-user-agent.ts` 的 `appUserAgent()` / `browserUserAgent()` /
+  `APP_NAME_ASCII`，**不要再手写字面量**。
+- 守卫：`test/electron/app-user-agent.test.ts` 会扫 `src/**` 里
+  `'User-Agent' | 'X-Title' | 'X-OpenRouter-Title'` 的字面量，含非 ASCII 直接红。
+
+### 6.5 路径比较不要用裸字符串相等
+
+同一个项目路径，渲染层（扫描器/IndexedDB）、主进程配置、IPC 参数三处的写法可能不同：
+`D:////a////b`、`D:/a/b`、`D://a//b`、大小写差异都出现过。用 `p.path === projectPath`
+直接比会「明明存在却查不到」，表现为勾了备份查无此项、起名弹窗不弹、批量里混进重复条目。
+
+- 主进程：`ProjectBackupService.findTarget()` 用 `path.resolve` + Windows 小写化后比较。
+- 渲染层：`useProjectBackup` 的 `pathKey()` 做同样规范化，overview 的 map 也用这个 key。
+- 批量写配置时（`renameMany`），map 的 key 必须用**配置里存的路径**，
+  不能用 IPC 传进来的原始串，否则写回时匹配不上（这个坑踩过一次）。
+
 ---
 
 ## 七、设置同步
@@ -343,6 +367,10 @@ Python 3.11.9 embeddable；探测时用多候选 + `--version` 校验，不硬�
 - 不在 `main` / `master` 直接改代码，先建 `feature/<简短描述>`
 - 禁止自动 `git push` / `rebase` / `reset --hard` / `clean -fd` / force push，
   除非用户明确要求
+- 新增设置入口时，`group` 直接写在 `SettingsPage.vue` 的 `settingItems` 清单里——
+  分组只能有一份来源。曾用第二份 `pick('a','b',...)` 列表，新增「项目备份」时漏加，
+  功能整套还在、组件也能挂载，但左侧导航永远渲染不出入口，用户体感是「功能没了」。
+  `test/ui/settings-nav-completeness.test.ts` 守着这条。
 
 ---
 
@@ -372,6 +400,7 @@ Python 3.11.9 embeddable；探测时用多候选 + `--version` 校验，不硬�
 | 需要跨设备同步？ | 定义自然主键与时间戳字段，接入 `mergeCloudSyncData`；删除走 `syncTombstones` |
 | 含图片 / 大字段？ | 不放进 JSON 配置包（会暴涨）；走业务数据通道，并在导出时做序列化处理 |
 | 同步失败时会怎样？ | 必须是「本机数据不被部分写坏」；回填 / 回滚策略参照 §7.4 与 `settings-sync.service.ts` 的事务式写入 |
+| 扩展了备份文件格式（新增顶层字段）？ | 导出、复用判断、导入三处一起改。只加导出不加导入 = 文件里有、导进来没有；不参与复用比较 = 只有配置变化时不会新建备份，旧配置被反复带去别的机器 |
 
 ### 10.3 测试门禁（缺一不可）
 
@@ -385,6 +414,23 @@ Python 3.11.9 embeddable；探测时用多候选 + `--version` 校验，不硬�
 
 - 新功能的备份 / 同步设计写进 `docs/plan/`，说明它走哪条通道、哪些字段不同步、为什么。
 - 每次重大更新后询问用户是否做 git 备份（§九）。
+
+### 10.4.1 Python 运行时探测：不要只认一个落点
+
+| 坑 | 表现 | 正确做法 |
+|---|---|---|
+| 只在 `app.isPackaged` 时才找随包运行时 | 开发态必报「没装 Python」，可打包包里明明带着 | 候选列表不按打包态分叉，按**文件是否存在**判断 |
+| 只认 `process.resourcesPath` | 便携版/自定义安装目录漏掉，直接回落系统 PATH，本机没装就报错 | 至少覆盖：resourcesPath、exe 同级 resources、getAppPath 下、cwd 下 |
+| 探测时不清理 `PYTHONHOME` / `PYTHONPATH` | 宿主变量污染 embeddable 运行时，python.exe 启动即失败 | 探测与真正运行两处都要 `delete env.PYTHONHOME` |
+| 反例缓存太久（60 秒） | 刚解压被杀软临时锁住 → 之后一分钟全是「找不到」，界面一直红着 | 正例缓存数分钟，反例只缓存数秒 + 提供「重新检测」 |
+| 错误文案直接让用户「去装 Python」 | 随包运行时存在时这是误导，用户无从判断 | 回传「每个候选 + 失败原因」，让界面能说清到底哪一步不行 |
+
+### 10.4.2 主进程配置路径不等于 userData
+
+`ProjectBackupConfigStore` 的默认路径是 `~/.xiaoma-guohe/project-backup-config.json`，
+**不是** `app.getPath('userData')`。所以 `--user-data-dir=<临时目录>` 做隔离测试时，
+配置文件仍然写进真实家目录——真机验证会把测试项目、测试备份根目录留在用户机器上。
+隔离方式必须同时改 `USERPROFILE` / `HOME`，或者给 service 注入 `configPath`。
 
 ### 10.5 已知边界（写方案时必须主动声明）
 

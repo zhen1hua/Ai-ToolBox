@@ -446,7 +446,8 @@
     "backupPasswordSaveFailed": "儲存備份密碼失敗",
     "backupPasswordCleared": "已清除本機備份密碼",
     "backupPasswordRequiredToBackup": "備份包含 AI 設定，請先設定備份密碼以加密 API Key。",
-    "mobileEncryptedNotSupported": "這份備份已加密，請在電腦版輸入密碼後匯入。"
+    "mobileEncryptedNotSupported": "這份備份已加密，請在電腦版輸入密碼後匯入。",
+    "importIncludesConnections": "這份備份還包含 {count} 項連線設定（資料庫、WebDAV、模型 API Key 等），匯入後會用備份裡的值覆蓋本機設定。"
   },
   "dataManagement": {
     "aiConfigCount": "{count} 個",
@@ -1292,6 +1293,10 @@
       "mysql-sync": {
         "title": "MySQL 同步",
         "description": "把本機資料同步到你自己的 MySQL 資料庫，多台電腦連同一個資料庫即可互相同步。"
+      },
+      "project-backup": {
+        "title": "專案備份",
+        "description": "把每個專案的完整提交歷史存成獨立的 git 儲存庫；來源專案本身不會被改動。"
       },
       "lan-clipboard": {
         "title": "區域網路剪貼簿",
