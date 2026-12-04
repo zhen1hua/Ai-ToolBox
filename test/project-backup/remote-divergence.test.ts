@@ -149,7 +149,21 @@ describe('checkRemoteDivergence', () => {
     expect(result.remoteLatest?.message).toBe('来自另一台机器的备份')
   })
 
-  it('本地提交服务端不认识（本地有未推提交，验证不了祖先）：保守按冲突处理', async () => {
+  it('本地提交服务端不认识，但远端 head 在本地历史里（上次推送失败后再次备份）：放行快进', async () => {
+    // 最常见的误拦场景：上次推送失败，这次备份后本地 HEAD 是没推过的新提交，
+    // compare API 比不了——但远端 head 就是上次推过的旧提交，本地包含它，强推只是快进。
+    const { gitdir, shas } = await makeBareBackup('local-unpushed-ff', ['pushed', 'unpushed'])
+    const remoteSha = shas[0] // 远端停在上一条已推过的提交
+    const impl = fakeFetch({
+      head: () => json({ sha: remoteSha, commit: { message: 'pushed' } }),
+      compare: () => json({ message: 'Not Found' }, 404) // 本地 HEAD 未推过，compare 404
+    })
+    const result = await checkRemoteDivergence({ fs, gitdir, url: URL_GH, token: TOKEN, fetchImpl: impl })
+    expect(result.conflict).toBe(false)
+    expect(result.reason).toBe('fast-forward')
+  })
+
+  it('本地提交服务端不认识，且远端 head 本地也没有（另一台机器推过）：保守按冲突处理', async () => {
     const { gitdir, shas } = await makeBareBackup('local-unknown', ['unpushed'])
     const localSha = shas[0]
     const remoteSha = 'b'.repeat(40)

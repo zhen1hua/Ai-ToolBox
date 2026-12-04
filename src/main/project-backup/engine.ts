@@ -52,6 +52,8 @@ export interface BackupProjectOptions {
   remote?: { url: string; username?: string; token?: string }
   /** 注入 http client（测试用）；默认 isomorphic-git 内置 node http。 */
   http?: typeof nodeHttp
+  /** 推送重试基准间隔（毫秒），透传 pushBackupToRemote；测试可注入更小值。 */
+  retryBaseDelayMs?: number
 }
 
 interface MatrixRow {
@@ -268,7 +270,8 @@ export async function backupProject(options: BackupProjectOptions): Promise<Back
         username: options.remote.username,
         token: options.remote.token,
         branch,
-        http: options.http
+        http: options.http,
+        retryBaseDelayMs: options.retryBaseDelayMs
       })
     }
     return outcome
@@ -335,6 +338,25 @@ function parseGithubRepo(url: string): string | null {
 }
 
 /**
+ * 远端 head 是否存在于本地备份裸仓的分支历史里（只读本地，不打网络）。
+ * 在 → 远端是本地历史的旧点，本地领先，强推只是快进。
+ */
+async function remoteHeadInLocalHistory(
+  fs: typeof import('node:fs'),
+  gitdir: string,
+  branch: string,
+  remoteSha: string
+): Promise<boolean> {
+  try {
+    // 备份裸仓是 bare：dir 与 gitdir 都指到它。备份提交数有限，全量遍历可接受。
+    const commits = await git.log({ fs, dir: gitdir, gitdir, ref: branch })
+    return commits.some((c) => c.oid === remoteSha)
+  } catch {
+    return false
+  }
+}
+
+/**
  * 推送前查一次远端：本机的备份裸仓库和远端同名分支是否分叉。
  *
  * 判定规则（宁可误报也不漏报——误报只是多问一句，漏报是真丢数据）：
@@ -379,7 +401,20 @@ export async function checkRemoteDivergence(options: {
     // base=本地, head=远端：aheadBy = 远端比本地多的（强推会覆盖的），behindBy = 本地领先的。
     const compare = await compareCommits(token, fullName, localSha, head.sha, options.fetchImpl)
     if (!compare) {
-      // 本地提交服务端不认识（本地有没推过的提交）或查询失败，验证不了祖先关系。
+      // 本地提交服务端不认识（本地有没推过的提交）时 compare API 比不了。
+      // 反向验证：远端 head 若就在本地裸仓的历史里，说明远端是本地历史的旧点，
+      // 本地领先 → 强推只是快进补提交，放行。这覆盖了最常见的「上次推送失败，
+      // 之后每次备份本地都有未推提交」的场景——否则会永远误拦。
+      // 只有远端 head 本地也没有（另一台机器推过）才是真分叉。
+      const ancestor = await remoteHeadInLocalHistory(fs, gitdir, branch, head.sha)
+      if (ancestor) {
+        return {
+          checked: true,
+          conflict: false,
+          reason: 'fast-forward',
+          remoteLatest: { message: head.message, date: head.date }
+        }
+      }
       return {
         checked: true,
         conflict: true,
@@ -407,8 +442,11 @@ export async function checkRemoteDivergence(options: {
 
 /**
  * 把备份裸仓库的分支强推到远端（镜像语义：远端以本地为准）。
+ * 网络类失败自动退避重试（共 3 次尝试，间隔 1s/2s）；重试耗尽才报失败。
  * 推送失败只报结果，不抛异常——本地备份永远优先。
  */
+const PUSH_RETRYABLE = /timed out|timeout|econnreset|econnrefused|etimedout|esockettimedout|socket hang up|network|fetch failed|enotfound|eai_again|econnaborted/i
+
 export async function pushBackupToRemote(options: {
   fs: typeof import('node:fs')
   gitdir: string
@@ -417,24 +455,36 @@ export async function pushBackupToRemote(options: {
   token?: string
   branch?: string
   http?: typeof nodeHttp
+  /** 重试基准间隔（毫秒），默认 1000；第 n 次重试等待 n × 该值。测试可注入更小值。 */
+  retryBaseDelayMs?: number
 }): Promise<{ ok: boolean; error?: string }> {
   const { fs, gitdir, url } = options
   const branch = options.branch ?? 'main'
-  try {
-    await git.push({
-      fs,
-      http: options.http ?? nodeHttp,
-      gitdir,
-      url,
-      ref: branch,
-      remoteRef: branch,
-      force: true,
-      // HTTPS 凭据：GitHub/Gitee 等用 token 当密码；username 缺省按平台惯例给任意值。
-      onAuth: () => ({ username: options.username ?? 'backup', password: options.token ?? '' })
-    })
-    return { ok: true }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    return { ok: false, error: message }
+  const baseDelay = options.retryBaseDelayMs ?? 1000
+  let lastError = ''
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt * baseDelay))
+    try {
+      await git.push({
+        fs,
+        http: options.http ?? nodeHttp,
+        gitdir,
+        url,
+        ref: branch,
+        remoteRef: branch,
+        force: true,
+        // HTTPS 凭据：GitHub/Gitee 等用 token 当密码；username 缺省按平台惯例给任意值。
+        onAuth: () => ({ username: options.username ?? 'backup', password: options.token ?? '' })
+      })
+      return { ok: true }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err)
+      // 只有网络类错误才值得重试；认证失败、协议错误重试也是白试。
+      if (!PUSH_RETRYABLE.test(lastError)) return { ok: false, error: lastError }
+    }
+  }
+  return {
+    ok: false,
+    error: `${lastError}（到远端的网络不稳定，已自动重试 2 次仍未成功）`
   }
 }

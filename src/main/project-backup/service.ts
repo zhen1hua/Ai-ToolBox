@@ -139,6 +139,8 @@ export class ProjectBackupService {
    * 只推 GitHub 也需要一个本地仓库来生成提交，所以这里必须有个落点。
    */
   private internalRoot: string
+  /** 推送重试基准间隔（毫秒）；测试注入更小值以免拖慢用例。 */
+  private pushRetryBaseDelayMs: number
   /** 远端更新检查结果的短期缓存（60 秒），避免切换页面就重复打 GitHub API。 */
   private remoteStatusCache = new Map<string, { at: number; status: RemoteStatus }>()
   private localFreshnessCache = new Map<string, { at: number; status: LocalFreshness }>()
@@ -146,11 +148,12 @@ export class ProjectBackupService {
   constructor(
     configStore?: ProjectBackupConfigStore,
     githubFetch?: GithubFetch,
-    options: { internalRoot?: string } = {}
+    options: { internalRoot?: string; pushRetryBaseDelayMs?: number } = {}
   ) {
     this.configStore = configStore ?? new ProjectBackupConfigStore()
     this.githubFetch = githubFetch
     this.internalRoot = options.internalRoot ?? path.join(os.homedir(), '.xiaoma-guohe', 'project-backup-work')
+    this.pushRetryBaseDelayMs = options.pushRetryBaseDelayMs ?? 1000
   }
 
   /**
@@ -825,7 +828,8 @@ export class ProjectBackupService {
       gitdir,
       message,
       customRules,
-      remote
+      remote,
+      retryBaseDelayMs: this.pushRetryBaseDelayMs
     })
 
     // 无变更时也补一次推送：上次可能提交成功但推送失败。
