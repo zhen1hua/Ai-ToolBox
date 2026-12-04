@@ -1,0 +1,281 @@
+/* 中日韩字形回退。
+
+   系统字体（-apple-system / system-ui）本身不含 CJK 字形。真机上 WebKit 会自动接续系统
+   字体族里的 PingFang / Hiragino，但 iOS 模拟器的运行时缺少这段接续关系，中文和日文界面
+   会整片渲染成豆腐块（□）。更麻烦的是：只要 -apple-system 排在首位，WebKit 就不再往后
+   查找同一 font-family 列表里的其它字体，所以单纯在列表末尾补一个 "PingFang SC" 无效。
+
+   因此这里用 unicode-range 把 CJK 码位单独绑到系统自带的中日字体上，并把它排在系统字体
+   之前：Latin 仍然走 -apple-system，只有 CJK 字符落到下面这些 face 上。真机、Windows、
+   Android 上 local() 要么命中同一个字体、要么整条 face 不可用并沿用原有回退，观感不变。
+
+   PingFang 在模拟器运行时里不含假名，Hiragino 不含简体专用字形，所以两者互为补充，
+   顺序按界面语言切换，避免用中文字形渲染日文。 */
+
+@font-face {
+  font-family: "AppCJK-SC";
+  font-weight: 400;
+  font-style: normal;
+  src: local("PingFangSC-Regular");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+@font-face {
+  font-family: "AppCJK-SC";
+  font-weight: 500;
+  font-style: normal;
+  src: local("PingFangSC-Medium");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+@font-face {
+  font-family: "AppCJK-SC";
+  font-weight: 600 900;
+  font-style: normal;
+  src: local("PingFangSC-Semibold");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+@font-face {
+  font-family: "AppCJK-TC";
+  font-weight: 400;
+  font-style: normal;
+  src: local("PingFangTC-Regular");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+@font-face {
+  font-family: "AppCJK-TC";
+  font-weight: 500;
+  font-style: normal;
+  src: local("PingFangTC-Medium");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+@font-face {
+  font-family: "AppCJK-TC";
+  font-weight: 600 900;
+  font-style: normal;
+  src: local("PingFangTC-Semibold");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+@font-face {
+  font-family: "AppCJK-JP";
+  font-weight: 400;
+  font-style: normal;
+  src: local("HiraginoSans-W3");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+@font-face {
+  font-family: "AppCJK-JP";
+  font-weight: 500;
+  font-style: normal;
+  src: local("HiraginoSans-W5");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+@font-face {
+  font-family: "AppCJK-JP";
+  font-weight: 600 900;
+  font-style: normal;
+  src: local("HiraginoSans-W6");
+  unicode-range: U+2E80-303F, U+3040-30FF, U+3100-312F, U+31C0-31EF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2A6DF;
+}
+
+:root {
+  --font-cjk-fallback: "AppCJK-SC", "AppCJK-JP";
+}
+
+html:lang(zh-Hant) {
+  --font-cjk-fallback: "AppCJK-TC", "AppCJK-JP";
+}
+
+html:lang(ja) {
+  --font-cjk-fallback: "AppCJK-JP", "AppCJK-SC";
+}
+
+/* 根元素样式 - 确保在拖拽时不显示白色背景 */
+html {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  /* 默认使用系统主题偏好 */
+  background-color: var(--surface-body, #f2f5f9);
+}
+
+/* 根据系统主题偏好设置默认背景 */
+@media (prefers-color-scheme: dark) {
+  html {
+    background-color: var(--surface-body, #0d1219);
+  }
+}
+
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  /* Inter 只含拉丁字形，中日韩字符落到上面的 AppCJK-* 回退字体 */
+  font-family: var(--font-family-sans, 'Inter Variable', Inter, var(--font-cjk-fallback), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  font-size: var(--font-size-base, 14px);
+  line-height: var(--line-height-normal, 1.5);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  transition: background-color 0.3s ease, color 0.3s ease;
+  background-color: var(--surface-body, #f2f5f9);
+}
+
+/* Keep native editing and selection semantics inside editable controls. */
+input,
+textarea,
+select,
+[contenteditable="true"],
+.n-input__input-el,
+.n-input__textarea-el {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
+}
+
+/* 主题样式变量和背景色 */
+html.light,
+body.light {
+  background-color: var(--surface-body, #f2f5f9);
+}
+
+html.dark,
+body.dark {
+  background-color: var(--surface-body, #0d1219);
+}
+
+/* 原生单选框、复选框跟随应用主题：深色下未选中是深色空心圆，而不是看起来像已选中的白色实心圆 */
+html.dark input[type="radio"],
+html.dark input[type="checkbox"] {
+  color-scheme: dark;
+}
+
+/* 切换主题时一帧到位，避免组件停在深浅之间的过渡色（见 theme/runtime.ts） */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
+#app {
+  width: 100vw;
+  height: 100vh;
+  background-color: var(--surface-body, #f2f5f9);
+  color: var(--content-primary, #172033);
+  overflow: hidden; /* 防止应用本身出现滚动条 */
+}
+
+
+/* 防止任何透明背景暴露白色底色 */
+html, body, #app {
+  background-color: var(--surface-body, #f2f5f9);
+}
+
+html.xiaoma-guohe-launcher,
+html.xiaoma-guohe-launcher.light,
+html.xiaoma-guohe-launcher.dark,
+body.xiaoma-guohe-launcher,
+body.xiaoma-guohe-launcher.light,
+body.xiaoma-guohe-launcher.dark,
+body.xiaoma-guohe-launcher #app {
+  background: var(--surface-body, #f2f5f9) !important;
+}
+
+body.xiaoma-guohe-launcher #initial-loading {
+  display: none;
+}
+
+body.xiaoma-guohe-launcher {
+  transition: none !important;
+}
+
+/* 为窗口拖拽区域设置背景色 */
+html.light {
+  background-color: var(--surface-body, #f2f5f9) !important;
+}
+
+html.dark {
+  background-color: var(--surface-body, #0d1219) !important;
+}
+
+/* Electron webContents 的根容器样式 */
+webview {
+  background-color: var(--surface-body, #f2f5f9);
+}
+
+/* 全屏Modal样式 - 统一处理 */
+.n-modal-container .n-modal.fullscreen-modal {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+}
+
+.n-modal-container .n-modal.fullscreen-modal .n-card {
+  height: 100% !important;
+  border-radius: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.n-modal-container .n-modal.fullscreen-modal .n-card .n-card-content,
+.n-modal-container .n-modal.fullscreen-modal .n-card .n-card__content {
+  flex: 1 !important;
+  overflow: auto !important;
+}
+
+.n-modal-container .n-modal.fullscreen-modal .n-card .n-card__footer {
+  flex-shrink: 0 !important;
+}
+
+/* 导航菜单的选中切换必须立即生效。Naive UI 给底色和文字色加了 .3s 过渡，
+   渲染帧被节流时（窗口在后台、低性能设备）上一项会停在接近选中的颜色，看起来两项同时选中。
+   图标尺寸和标题透明度的过渡服务于侧栏折叠动画，保留。 */
+.n-menu .n-menu-item .n-menu-item-content::before {
+  transition: none;
+}
+
+.n-menu .n-menu-item .n-menu-item-content .n-menu-item-content__icon {
+  transition:
+    font-size 0.3s var(--n-bezier),
+    margin-right 0.3s var(--n-bezier);
+}
+
+.n-menu .n-menu-item .n-menu-item-content .n-menu-item-content-header {
+  transition: opacity 0.3s var(--n-bezier);
+}
+
+/* 滚动条样式 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--content-tertiary) 34%, transparent);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--content-tertiary) 52%, transparent);
+}

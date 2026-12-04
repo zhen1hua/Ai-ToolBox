@@ -1,0 +1,68 @@
+/* Naive UI images render their <img> with an inherited radius. */
+.n-image,
+.n-image-preview {
+	border-radius: var(--radius-image, 8px);
+}
+
+.desktop-shell .ui-toolbar {
+	background: var(--surface-secondary);
+	border: 1px solid var(--border-default);
+	border-radius: var(--radius-panel);
+}
+
+.desktop-shell .n-button .n-button__icon {
+	font-size: var(--font-size-lg);
+}
+
+.desktop-shell .n-dropdown-option .n-base-icon {
+	font-size: var(--font-size-lg);
+}
+
+.n-image {
+	overflow: hidden;
+}
+
+ion-toast.mobile-toast {
+	--border-radius: var(--radius-panel, 8px);
+	--box-shadow: var(--shadow-popover, 0 8px 28px rgba(15, 23, 42, 0.18));
+	--max-width: 480px;
+	--width: calc(100% - 32px);
+}
+
+ion-toast.mobile-toast-success {
+	--background: var(--surface-primary);
+	--border-color: var(--border-default);
+	--border-style: solid;
+	--border-width: 1px;
+	--button-color: var(--ion-color-primary);
+	--color: var(--content-primary);
+}
+
+/* Naive UI Split: keep a generous drag hit-area without rendering a heavy bar. */
+.n-split--horizontal > .n-split__resize-trigger-wrapper > .n-split__resize-trigger {
+	width: 1px !important;
+	height: 100% !important;
+	margin: 0 auto;
+	background-color: var(--border-default) !important;
+	transition: width 0.12s ease, background-color 0.12s ease;
+}
+
+.n-split--horizontal > .n-split__resize-trigger-wrapper:hover > .n-split__resize-trigger,
+.n-split--horizontal > .n-split__resize-trigger-wrapper > .n-split__resize-trigger--hover {
+	width: 3px !important;
+	background-color: var(--content-secondary) !important;
+}
+
+.n-split--vertical > .n-split__resize-trigger-wrapper > .n-split__resize-trigger {
+	width: 100% !important;
+	height: 1px !important;
+	margin: auto 0;
+	background-color: var(--border-default) !important;
+	transition: height 0.12s ease, background-color 0.12s ease;
+}
+
+.n-split--vertical > .n-split__resize-trigger-wrapper:hover > .n-split__resize-trigger,
+.n-split--vertical > .n-split__resize-trigger-wrapper > .n-split__resize-trigger--hover {
+	height: 3px !important;
+	background-color: var(--content-secondary) !important;
+}

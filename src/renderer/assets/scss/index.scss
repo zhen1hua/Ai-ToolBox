@@ -1,0 +1,6 @@
+// 基础样式
+@use "./common.scss";
+@use "./design-system.scss";
+
+// 组件覆盖
+@use "./overrides/naive-override.scss"; 

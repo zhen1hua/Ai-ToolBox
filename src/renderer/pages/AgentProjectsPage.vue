@@ -1,0 +1,1735 @@
+<script setup lang="ts">
+import { ref, onMounted, computed, watch, h } from 'vue'
+import {
+  NButton, NDataTable, NSpin, NEmpty, NTag,
+  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
+  type DataTableColumns,
+} from 'naive-ui'
+import { NIcon } from 'naive-ui'
+import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff, History, CloudDownload } from '@vicons/tabler'
+import { api } from '~/lib/api'
+import { streamGeneration } from '~/lib/utils/ai-request'
+import { useAgentProjects } from '~/composables/useAgentProjects'
+import { useProjectBackup, pathKey } from '~/composables/useProjectBackup'
+import { useSpecSync } from '~/composables/useSpecSync'
+import type { SyncReport } from '~/composables/useSpecSync'
+import type { AgentProject, AgentScanTool } from '@shared/types/database'
+import type { LocalFreshness, PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
+import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
+import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
+
+const message = useMessage()
+const {
+  projects,
+  isLoading,
+  isScanning,
+  activeTool,
+  filteredProjects,
+  toolCounts,
+  totalSizeFormatted,
+  emptyProjects,
+  loadProjects,
+  scanProjects,
+  deleteProject,
+  clearEmptyProjects,
+  setActiveTool,
+  setIntro,
+  recalcSizes,
+  humanSize,
+} = useAgentProjects()
+
+// 扫描器环境状态
+const envOk = ref<boolean | null>(null)
+const envMessage = ref('')
+
+const toolOptions = computed(() => [
+  { label: '全部', value: 'all' as const, count: projects.value.length },
+  ...Object.entries(toolCounts.value).map(([tool, count]) => ({
+    label: tool,
+    value: tool as AgentScanTool | 'all',
+    count,
+  })),
+])
+
+// ─── 界面状态持久化：重启后保持上次关闭时的样子，并随设置同步跨设备 ───────
+// localStorage 键已登记进 settings-sync-registry（id: agent-projects-ui，policy=sync），
+// MySQL / WebDAV / 便携配置包三条通道都会自动带上它。
+const UI_STATE_KEY = 'xiaoma-guohe:agent-projects-ui'
+
+interface AgentProjectsUiState {
+  navCollapsed: boolean
+  activeTool: string
+  searchText: string
+}
+
+const DEFAULT_UI_STATE: AgentProjectsUiState = {
+  navCollapsed: false,
+  activeTool: 'all',
+  searchText: '',
+}
+
+function loadAgentProjectsUiState(): AgentProjectsUiState {
+  try {
+    const raw = localStorage.getItem(UI_STATE_KEY)
+    if (!raw) return { ...DEFAULT_UI_STATE }
+    const parsed = JSON.parse(raw) as Partial<AgentProjectsUiState>
+    return {
+      navCollapsed: parsed.navCollapsed === true,
+      activeTool: typeof parsed.activeTool === 'string' ? parsed.activeTool : 'all',
+      searchText: typeof parsed.searchText === 'string' ? parsed.searchText : '',
+    }
+  } catch {
+    return { ...DEFAULT_UI_STATE }
+  }
+}
+
+const savedUiState = loadAgentProjectsUiState()
+const navCollapsed = ref(savedUiState.navCollapsed)
+// searchText 必须在下面的 watch 之前声明：watch 的侦听源数组在注册时就会求值，
+// 放到后面会触发 TDZ（Cannot access before initialization），整个页面白屏。
+const searchText = ref(savedUiState.searchText)
+
+watch(
+  [navCollapsed, activeTool, searchText],
+  () => {
+    try {
+      const state: AgentProjectsUiState = {
+        navCollapsed: navCollapsed.value,
+        activeTool: String(activeTool.value),
+        searchText: searchText.value,
+      }
+      localStorage.setItem(UI_STATE_KEY, JSON.stringify(state))
+    } catch {
+      // localStorage 不可用时界面状态存不进去就算了，不影响功能。
+    }
+  },
+  { deep: false }
+)
+
+// 恢复上次的工具筛选（activeTool 在 composable 里，setup 阶段直接 set 即可，
+// 项目列表晚一点加载也不影响——过滤是响应式的）。
+if (savedUiState.activeTool && savedUiState.activeTool !== 'all') {
+  setActiveTool(savedUiState.activeTool as AgentScanTool)
+}
+
+const showIntroModal = ref(false)
+const introTarget = ref<AgentProject | null>(null)
+const introText = ref('')
+const isGeneratingIntro = ref(false)
+const cleaningTemp = ref(false)
+const clearingEmpty = ref(false)
+
+// ─── 项目管理页整合规范同步：搜索 → 勾选 → 批量挂载并同步 ───────────────
+const checkedPaths = ref<string[]>([])
+const spec = useSpecSync()
+const showSpecModal = ref(false)
+const selectedOriginIds = ref<number[]>([])
+const specReport = ref<SyncReport | null>(null)
+const showSpecReport = ref(false)
+
+// ─── Git 备份：勾选去向 + 一键批量 ─────────────────────────────────────
+const pb = useProjectBackup()
+// 模板只解包顶层 ref，pb 里的 computed 要单独取出来用
+const pbBackupRoot = pb.backupRoot
+const pbGithubConnected = pb.githubConnected
+const pbGithubLogin = pb.githubLogin
+const backupBusy = ref(false)
+
+// ─── 只读检查更新（远端走 GitHub API，本地比 statusMatrix，两边都不写东西） ──
+const remoteStatuses = ref<Record<string, RemoteStatus>>({})
+const localFreshnesses = ref<Record<string, LocalFreshness>>({})
+const remoteChecking = ref(false)
+
+/** 检查远端有没有比本地更新的提交 + 本地备份是否最新；force=false 时主进程有 60 秒缓存。 */
+async function checkRemoteUpdates(force = false, quiet = false) {
+  const backupApi = window.electronAPI?.projectBackup
+  if (!backupApi?.checkRemote || remoteChecking.value) return
+  remoteChecking.value = true
+  try {
+    const [remoteSettled, localSettled] = await Promise.allSettled([
+      backupApi.checkRemote(undefined, force),
+      backupApi.checkLocal ? backupApi.checkLocal(undefined, force) : Promise.resolve([])
+    ])
+
+    if (localSettled.status === 'fulfilled' && Array.isArray(localSettled.value)) {
+      const nextLocal: Record<string, LocalFreshness> = {}
+      for (const fresh of localSettled.value) nextLocal[pathKey(fresh.path)] = fresh
+      localFreshnesses.value = nextLocal
+    }
+
+    if (remoteSettled.status === 'fulfilled' && Array.isArray(remoteSettled.value)) {
+      const list = remoteSettled.value
+      const localList = localSettled.status === 'fulfilled' && Array.isArray(localSettled.value) ? localSettled.value : []
+      if (list.length === 0 && localList.length === 0) {
+        // 什么都没启用时给个说明，否则点了按钮像没反应。
+        if (!quiet) message.info('还没有启用 Git 备份的项目：先勾选项目，点「Git 备份」加入并选择去向')
+        return
+      }
+      const next: Record<string, RemoteStatus> = {}
+      for (const status of list) next[pathKey(status.path)] = status
+      remoteStatuses.value = next
+    }
+  } catch (error) {
+    console.warn('[checkRemoteUpdates] 检查更新失败:', error)
+  } finally {
+    remoteChecking.value = false
+  }
+}
+
+interface RemoteBadge {
+  text: string
+  type: 'default' | 'success' | 'warning' | 'info' | 'error'
+  title: string
+}
+
+/** 未查成的原因 → 一个短标签，避免整列都是空白看不出为什么。 */
+const REMOTE_REASON_LABEL: Record<string, string> = {
+  'no-git': '非 git',
+  'no-remote': '无远端',
+  'not-github': '非 GitHub',
+  'empty-repo': '无提交',
+  'no-branch': '分支不一致',
+  'need-token': '需 Token',
+  error: '检查失败',
+}
+
+function remoteBadge(projectPath: string): RemoteBadge | null {
+  const status = remoteStatuses.value[pathKey(projectPath)]
+  if (!status) return null
+
+  if (!status.checked) {
+    // 「非 git / 无远端」是绝大多数项目的常态，显示成短横线，别让整列都是标签。
+    if (status.reason === 'no-git' || status.reason === 'no-remote') {
+      return { text: '—', type: 'default', title: status.message ?? '' }
+    }
+    return {
+      text: REMOTE_REASON_LABEL[status.reason ?? 'error'] ?? '未检查',
+      type: 'default',
+      title: status.message ?? '没有检查',
+    }
+  }
+
+  const behind = status.behindBy
+  const ahead = status.aheadBy
+  const commit = status.latestCommit
+  const commitHint = commit
+    ? `${commit.message || '(无说明)'}\n${commit.author} · ${commit.date ? new Date(commit.date).toLocaleString() : ''}`.trim()
+    : ''
+
+  if (status.upToDate) {
+    return { text: '已最新', type: 'success', title: `与远端 ${status.branch} 一致\n${commitHint}`.trim() }
+  }
+
+  // 本地有未推送的提交、远端又没有新提交：这不是「两边有差异」，只是还没推。
+  if (status.localHasUnpushed && status.behindBy === 0) {
+    return {
+      text: '待推送',
+      type: 'info',
+      title: `本地有提交还没推上去\n与远端 ${status.branch} 相比没有新提交`
+    }
+  }
+
+  const parts: string[] = []
+  if (behind && behind > 0) parts.push(`↓${behind}`)
+  if (ahead && ahead > 0) parts.push(`↑${ahead}`)
+
+  if (parts.length === 0) {
+    // 指向不同提交但算不出差多少（本地提交还没推、远端历史对不上）。
+    return { text: '有差异', type: 'warning', title: status.message ?? '两边历史不一致' }
+  }
+
+  const lines: string[] = []
+  if (behind && behind > 0) lines.push(`远端有 ${behind} 个新提交，可以拉下来`)
+  if (ahead && ahead > 0) lines.push(`本地有 ${ahead} 个提交还没推上去`)
+  if (status.localHasUnpushed && !(ahead && ahead > 0)) lines.push('本地也有提交还没推上去')
+  if (commitHint) lines.push(commitHint)
+
+  return {
+    text: parts.join(' '),
+    type: behind && behind > 0 ? 'warning' : 'info',
+    title: lines.join('\n\n'),
+  }
+}
+
+/** 批量备份前统一确认去向（本次操作的选择，不覆盖各行的长期设置）。 */
+const showTargetsModal = ref(false)
+const targetLocal = ref(true)
+const targetGithub = ref(false)
+
+/** 首次备份要起名：一次把所有未命名的项目列出来让用户填。 */
+const showNameModal = ref(false)
+const nameDrafts = ref<{ path: string; name: string }[]>([])
+const pendingBackupPaths = ref<string[]>([])
+
+/** 首次推 GitHub 前的预检：会建成什么仓名、账号里有没有长得像的旧备份仓。 */
+const showPrecheckModal = ref(false)
+const precheckBusy = ref(false)
+const precheckResult = ref<PrecheckResult | null>(null)
+const precheckPath = ref('')
+/** 除了当前展示的这个，还有几个项目会各自新建仓库。 */
+const precheckRestCount = ref(0)
+const precheckRuleText = computed(() =>
+  precheckResult.value?.localEntries.length
+    ? precheckResult.value.localEntries.slice(0, 6).join('、') +
+      (precheckResult.value.localEntries.length > 6
+        ? ` 等 ${precheckResult.value.localEntries.length} 项`
+        : '')
+    : '（读不到根目录）'
+)
+
+const drawerOpen = ref(false)
+const drawerPath = ref('')
+const drawerName = ref('')
+const drawerRules = ref<string | null>(null)
+
+/** 备份状态文案：一行字说明这个项目备到哪、备过几次。 */
+function backupStatusText(item: ReturnType<typeof pb.itemFor>): string {
+  if (!item) return '未加入备份'
+  if (item.versionCount > 0) {
+    const when = item.lastBackupAt ? new Date(item.lastBackupAt) : null
+    const stamp = when
+      ? `${String(when.getMonth() + 1).padStart(2, '0')}-${String(when.getDate()).padStart(2, '0')} ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`
+      : ''
+    return `${item.versionCount} 个版本${stamp ? ` · ${stamp}` : ''}`
+  }
+  if (!item.localEnabled && !item.githubEnabled) return '未选择备份去向'
+  return '尚未备份'
+}
+
+/** 点「备份所选」：先确认这次备到哪，再处理起名，最后串行执行。 */
+function openBackupTargets() {
+  if (!pb.available) {
+    message.error('当前环境不支持项目备份')
+    return
+  }
+  if (checkedPaths.value.length === 0) {
+    message.warning('先勾选要备份的项目')
+    return
+  }
+  if (!pb.backupRoot.value && !pb.githubConnected.value) {
+    message.warning('还没有设置备份目录，也没有填 GitHub Token：请先到 设置 → 项目备份 里配一个')
+    return
+  }
+  // 默认值取所选项目现有的勾选：都勾过 GitHub 就默认带 GitHub。
+  const items = checkedPaths.value.map((p) => pb.itemFor(p))
+  targetLocal.value = pb.backupRoot.value
+    ? !(items.length > 0 && items.every((i) => i && !i.localEnabled && i.githubEnabled))
+    : false
+  targetGithub.value = items.length > 0 && items.every((i) => !!i?.githubEnabled)
+  showTargetsModal.value = true
+}
+
+/**
+ * 首次推 GitHub 前的预检。
+ *
+ * @returns true 表示可以直接继续备份；false 表示已经弹出预检面板，等用户确认。
+ * 预检本身失败（限流、网络）不阻断备份，只提示一下。
+ */
+async function maybePrecheck(paths: string[]): Promise<boolean> {
+  if (!targetGithub.value) return true
+  const pending = paths.filter((p) => {
+    const item = pb.itemFor(p)
+    return Boolean(item && item.githubEnabled && !item.githubRepo)
+  })
+  if (pending.length === 0) return true
+
+  const api = window.electronAPI?.projectBackup
+  if (!api?.precheck) return true
+  precheckBusy.value = true
+  try {
+    const result = await api.precheck(pending[0])
+    if (!result || 'success' in result) {
+      const reason = (result as { error?: string } | null)?.error ?? '未知原因'
+      message.warning(`备份前预检没跑成（${reason}），已直接继续备份`)
+      return true
+    }
+    precheckResult.value = result as PrecheckResult
+    precheckPath.value = pending[0]
+    precheckRestCount.value = pending.length - 1
+    showPrecheckModal.value = true
+    return false
+  } catch (e) {
+    message.warning(`备份前预检失败：${e instanceof Error ? e.message : String(e)}，已直接继续备份`)
+    return true
+  } finally {
+    precheckBusy.value = false
+  }
+}
+
+/** 起名弹窗里实时显示「这个项目会建成哪个仓库」，避免全中文名悄悄变成哈希。 */
+function draftRepoName(draft: { path: string; name: string }): string {
+  const repo = repoNameFor(draft.name.trim() || 'project', draft.path)
+  const owner = pbGithubLogin.value
+  return owner ? `${owner}/${repo}` : repo
+}
+
+function draftRepoIsOpaque(draft: { path: string; name: string }): boolean {
+  return isOpaqueRepoName(repoNameFor(draft.name.trim() || 'project', draft.path))
+}
+
+/** 预检面板里的时间与大小展示。 */
+function formatIsoTime(value: string): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function formatRepoSize(kb: number): string {
+  if (!kb || kb <= 0) return '空仓库'
+  if (kb < 1024) return `${kb} KB`
+  return `${(kb / 1024).toFixed(1)} MB`
+}
+
+/** 预检面板：用已有的仓库。 */
+async function useExistingRepo(fullName: string) {
+  const api = window.electronAPI?.projectBackup
+  if (!api?.bindRepo) return
+  try {
+    const result = await api.bindRepo(precheckPath.value, fullName)
+    if (result && !result.success) throw new Error(result.error ?? '绑定失败')
+    await pb.load()
+    showPrecheckModal.value = false
+    message.success(`已改为推送到 ${fullName}`)
+    await runBackup(pendingBackupPaths.value.length > 0 ? pendingBackupPaths.value : [precheckPath.value])
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  }
+}
+
+/** 预检面板：按新仓名继续。 */
+async function confirmPrecheck() {
+  showPrecheckModal.value = false
+  const paths = pendingBackupPaths.value.length > 0 ? pendingBackupPaths.value : [precheckPath.value]
+  await runBackup(paths)
+}
+
+async function confirmBackupTargets() {
+  if (!targetLocal.value && !targetGithub.value) {
+    message.warning('本地和 GitHub 至少要勾一个')
+    return
+  }
+  // 没设备份目录时不拦：勾了「本地」也自动降级为只推 GitHub，备份目录以后补设即可。
+  const localOn = targetLocal.value && !!pb.backupRoot.value
+  if (targetLocal.value && !localOn) {
+    message.info('未设置备份目录，本次只推 GitHub')
+  }
+  const paths = checkedPaths.value.slice()
+  showTargetsModal.value = false
+  backupBusy.value = true
+  try {
+    // 1) 未加入的项目自动加入，并把这次选定的去向写进所有目标项目（一次写盘）。
+    await pb.prepareBatch(paths, { local: localOn, github: targetGithub.value })
+
+    // 2) 首次备份必须先起名。
+    const unnamed = paths
+      .map((p) => ({ path: p, item: pb.itemFor(p) }))
+      .filter((entry) => entry.item && !entry.item.nameConfirmed)
+    if (unnamed.length > 0) {
+      nameDrafts.value = unnamed.map((entry) => ({ path: entry.path, name: entry.item?.name ?? '' }))
+      pendingBackupPaths.value = paths
+      showNameModal.value = true
+      return
+    }
+    if (!(await maybePrecheck(paths))) return
+    await runBackup(paths)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+/** 批量备份：串行执行，结果按成功/失败汇总，失败带第一条原因。 */
+async function runBackup(paths: string[]) {
+  backupBusy.value = true
+  const loading = message.loading(`正在备份 ${paths.length} 个项目...`, { duration: 0 })
+  try {
+    const results = await pb.backupMany(paths)
+    loading.destroy()
+    const ok = results.filter((r) => r.ok).length
+    const failed = results.filter((r) => !r.ok)
+    if (failed.length === 0) {
+      message.success(`备份完成：${ok} 个成功`)
+    } else {
+      const first = failed[0]
+      message.warning(
+        `备份完成：成功 ${ok}，失败 ${failed.length}。首个失败：${first.name}（${first.error ?? '未知原因'}）`
+      )
+    }
+  } catch (e) {
+    loading.destroy()
+    message.error(e instanceof Error ? e.message : '备份失败')
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+/** 起名弹窗确认：逐个改名，然后继续备份。 */
+async function confirmNames() {
+  const drafts = nameDrafts.value
+  const invalid = drafts.find((d) => d.name.trim() === '')
+  if (invalid) {
+    message.warning('项目名不能为空')
+    return
+  }
+  showNameModal.value = false
+  const paths = pendingBackupPaths.value.slice()
+  try {
+    const errors = await pb.renameMany(drafts.map((d) => ({ path: d.path, name: d.name.trim() })))
+    if (errors.length > 0) {
+      message.warning(`${errors.length} 个项目改名失败：${errors[0].error}`)
+    }
+    // 改名失败的项目不进入这次备份（备份时会要求先起名）。
+    const failed = new Set(errors.map((e) => e.path))
+    const rest = paths.filter((p) => !failed.has(p))
+    pendingBackupPaths.value = rest
+    if (!(await maybePrecheck(rest))) return
+    await runBackup(rest)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    pendingBackupPaths.value = []
+  }
+}
+
+function openDrawer(row: AgentProject) {
+  const item = pb.itemFor(row.path)
+  drawerPath.value = row.path
+  drawerName.value = item?.name ?? row.name
+  drawerRules.value = item?.customRulesText ?? null
+  drawerOpen.value = true
+}
+
+
+/** 搜索按项目名 / 路径 / 简介过滤，与左侧工具分类叠加 */
+const searchedProjects = computed(() => {
+  const q = searchText.value.trim().toLowerCase()
+  if (!q) return filteredProjects.value
+  return filteredProjects.value.filter((p) =>
+    [p.name, p.path, p.intro || ''].some((s) => s.toLowerCase().includes(q))
+  )
+})
+
+const selectedProjects = computed(() =>
+  searchedProjects.value.filter((p) => checkedPaths.value.includes(p.path))
+)
+
+/** 每个项目的规范同步状态：未同步 / 已同步 vN / 有冲突 N */
+const specStatusByPath = computed(() => {
+  const map = new Map<string, { type: 'none' | 'synced' | 'conflict'; version: number; conflicts: number }>()
+  const norm = (p: string) => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+  for (const link of spec.links.value) {
+    const key = norm(link.projectPath)
+    const prev = map.get(key) || { type: 'none' as const, version: 0, conflicts: 0 }
+    if (link.conflictState) {
+      prev.type = 'conflict'
+      prev.conflicts += (link.conflicts || []).length || 1
+    } else if (prev.type !== 'conflict') {
+      prev.type = 'synced'
+      prev.version = Math.max(prev.version, link.baseVersion)
+    }
+    map.set(key, prev)
+  }
+  return map
+})
+
+function specStatus(path: string) {
+  return specStatusByPath.value.get(path.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase())
+}
+
+function toggleAllChecked() {
+  checkedPaths.value = checkedPaths.value.length === searchedProjects.value.length
+    ? []
+    : searchedProjects.value.map((p) => p.path)
+}
+
+function openSpecModal() {
+  if (!selectedProjects.value.length) {
+    message.warning('请先勾选要同步的项目')
+    return
+  }
+  selectedOriginIds.value = []
+  specReport.value = null
+  showSpecModal.value = true
+}
+
+async function handleSpecSync() {
+  if (!selectedOriginIds.value.length) {
+    message.warning('请勾选要同步过去的原稿文件')
+    return
+  }
+  const loading = message.loading('正在挂载并同步规范文件...', { duration: 0 })
+  try {
+    const paths = selectedProjects.value.map((p) => p.path)
+    const report = await spec.syncOriginsToProjects(selectedOriginIds.value.slice(), paths)
+    await spec.loadAll()
+    specReport.value = report
+    showSpecModal.value = false
+    showSpecReport.value = true
+    const ok = report.items.filter((i) => i.status === 'synced' || i.status === 'unchanged').length
+    const bad = report.items.filter((i) => i.status === 'error' || i.status === 'conflict').length
+    message.success(`同步完成：成功 ${ok}，冲突/失败 ${bad}`)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '同步失败')
+  } finally {
+    loading.destroy()
+  }
+}
+
+async function handleAddOrigin() {
+  const result = await spec.addOrigin()
+  if (!result.message) return
+  if (result.ok) {
+    message.success(result.message)
+    await spec.loadAll()
+  } else {
+    message.warning(result.message)
+  }
+}
+
+/** 检查 Python 扫描器是否可用；失败时把「试过哪些位置、各自为什么失败」一起带出来。 */
+const envDetail = ref<{ attempts: { bin: string; ok: boolean; detail: string }[]; bundledDirs: string[] } | null>(null)
+const envChecking = ref(false)
+
+async function checkEnv(force = false) {
+  envChecking.value = true
+  try {
+    const info = await window.electronAPI?.agentProjects?.checkEnv({ force })
+    envOk.value = Boolean(info?.scriptExists) && Boolean(info?.pythonVersion)
+    envDetail.value = info ? { attempts: info.attempts ?? [], bundledDirs: info.bundledDirs ?? [] } : null
+    if (!info?.scriptExists) {
+      envMessage.value = `找不到扫描脚本：${info?.scriptPath || '(空)'}`
+    } else if (!info?.pythonVersion) {
+      envMessage.value = 'Python 运行时没能启动（应用自带的运行时也没有起来）'
+    } else {
+      envMessage.value = ''
+    }
+    // 首次失败自动再试一次：便携版刚解压时 python.exe 可能被杀软临时锁住，几秒后就正常。
+    if (!envOk.value && !force) {
+      setTimeout(() => {
+        if (!envOk.value) void checkEnv(true)
+      }, 2500)
+    }
+  } catch (e) {
+    envOk.value = false
+    envMessage.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    envChecking.value = false
+  }
+}
+
+/** 扫描器在没有 Everything 时 file_count 恒为 0，此时不显示该列 */
+const hasFileCount = computed(() => projects.value.some((p) => (p.file_count ?? 0) > 0))
+
+const columns = computed<DataTableColumns<AgentProject>>(() => [
+  { type: 'selection', fixed: 'left', width: 44 },
+  {
+    title: '项目名',
+    key: 'name',
+    // 不给固定宽度：项目名和简介两列弹性伸缩，吃掉窗口多出来的空间。
+    minWidth: 180,
+    render: (row) => h('div', { style: 'display:flex;flex-direction:column' }, [
+      h('strong', row.name),
+      h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, row.path),
+    ]),
+  },
+  {
+    title: '开发工具',
+    key: 'tools',
+    width: 110,
+    render: (row) =>
+      row.tools.map((t) =>
+        h(NTag, { size: 'small', style: 'margin-right:4px', type: 'info' }, { default: () => t })
+      ),
+  },
+  {
+    title: '占用空间',
+    key: 'size_bytes',
+    width: 88,
+    sorter: (a, b) => a.size_bytes - b.size_bytes,
+    render: (row) => humanSize(row.size_bytes),
+  },
+  ...(hasFileCount.value
+    ? [{
+        title: '文件数',
+        key: 'file_count',
+        width: 64,
+        render: (row: AgentProject) =>
+          row.file_count != null && row.file_count > 0 ? row.file_count.toLocaleString() : '-',
+      }]
+    : []),
+  {
+    title: '最后修改',
+    key: 'modified',
+    width: 108,
+    sorter: (a, b) => new Date(a.modified).getTime() - new Date(b.modified).getTime(),
+    render: (row) => {
+      if (!row.modified) return '-'
+      const d = new Date(row.modified)
+      return h('div', { style: 'display:flex;flex-direction:column;line-height:1.35' }, [
+        h('span', { style: 'font-size:12px' }, d.toLocaleDateString()),
+        h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, d.toLocaleTimeString()),
+      ])
+    },
+  },
+  {
+    title: '规范同步',
+    key: 'specStatus',
+    width: 92,
+    render: (row) => {
+      const s = specStatus(row.path)
+      if (!s || s.type === 'none') return h(NTag, { size: 'small', bordered: false }, { default: () => '未同步' })
+      if (s.type === 'conflict') {
+        return h(NTag, { size: 'small', type: 'warning', bordered: false }, { default: () => `冲突 ${s.conflicts}` })
+      }
+      return h(NTag, { size: 'small', type: 'success', bordered: false }, { default: () => `已同步 v${s.version}` })
+    },
+  },
+  {
+    title: 'Git 备份',
+    key: 'backup',
+    width: 150,
+    // 本地备份状态 + 是否最新（对照「远端」列）。去向勾选走工具栏「Git 备份」弹窗。
+    render: (row) => {
+      const item = pb.itemFor(row.path)
+      if (!item) {
+        return h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, '未加入备份')
+      }
+      const lines = [
+        h(
+          'div',
+          { style: 'font-size:11px;color:var(--n-text-color-3)' },
+          backupStatusText(item)
+        )
+      ]
+      const fresh = localFreshnesses.value[pathKey(row.path)]
+      if (fresh?.joined && fresh.repoExists && typeof fresh.upToDate === 'boolean') {
+        if (fresh.upToDate) {
+          lines.push(
+            h(NTag, { size: 'small', type: 'success', bordered: false }, { default: () => '已最新' })
+          )
+        } else {
+          lines.push(
+            h(
+              NTag,
+              {
+                size: 'small',
+                type: 'warning',
+                bordered: false,
+                title: `工作区有 ${fresh.changedFiles ?? '?'} 个文件还没备份`
+              },
+              { default: () => `${fresh.changedFiles ?? '?'} 项改动` }
+            )
+          )
+        }
+      }
+      return h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:2px;align-items:flex-start' },
+        lines
+      )
+    },
+  },
+  {
+    title: '远端',
+    key: 'remote',
+    width: 84,
+    render: (row) => {
+      const badge = remoteBadge(row.path)
+      if (!badge) {
+        return h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, '—')
+      }
+      // title 用原生 tooltip：内容是多行提交摘要，比 NTooltip 省事且不占 DOM。
+      return h(
+        NTag,
+        { size: 'small', type: badge.type, bordered: false, title: badge.title, style: 'cursor:help' },
+        { default: () => badge.text }
+      )
+    },
+  },
+  {
+    title: '项目简介',
+    key: 'intro',
+    minWidth: 140,
+    ellipsis: {
+      // 固定宽度 + 强制换行，交给 naive-ui follower 的 flip/shift 做边界检测，
+      // 避免长简介单行铺满屏幕、超出窗口边界。
+      tooltip: {
+        placement: 'top',
+        flip: true,
+        width: 420,
+        contentStyle: {
+          whiteSpace: 'normal',
+          wordBreak: 'break-word',
+          overflowWrap: 'anywhere',
+          lineHeight: '1.6',
+        },
+      },
+    },
+    render: (row) =>
+      h(
+        'span',
+        { style: 'font-size:13px;color:var(--n-text-color-2)' },
+        row.intro || '（点击「简介」生成）'
+      ),
+  },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 224,
+    fixed: 'right',
+    render: (row) =>
+      h(NSpace, { size: 4, wrap: false, align: 'center' }, {
+        default: () => [
+          h(
+            NButton,
+            { size: 'tiny', onClick: () => openFolder(row.path) },
+            { icon: () => h(Folder), default: () => '打开' }
+          ),
+          h(
+            NButton,
+            { size: 'tiny', onClick: () => openDrawer(row) },
+            { icon: () => h(History), default: () => '历史' }
+          ),
+          h(
+            NButton,
+            { size: 'tiny', type: 'primary', onClick: () => openIntroModal(row) },
+            { icon: () => h(Bolt), default: () => '简介' }
+          ),
+          h(
+            NPopconfirm,
+            { onPositiveClick: () => handleDelete(row.id) },
+            {
+              trigger: () =>
+                h(NButton, { size: 'tiny', type: 'error' }, { icon: () => h(Trash) }),
+              default: () => `确定删除 ${row.name} 的记录？（不会删除磁盘文件）`,
+            }
+          ),
+        ],
+      }),
+  },
+])
+
+function openFolder(path: string) {
+  window.electronAPI?.agentProjects?.open(path)
+}
+
+function openIntroModal(row: AgentProject) {
+  introTarget.value = row
+  introText.value = row.intro || ''
+  showIntroModal.value = true
+}
+
+/** 获取用户默认启用的 AI 配置（走主进程完整 provider，支持多协议/回退） */
+async function getAIModel(): Promise<{ config: any; model: string } | null> {
+  try {
+    const cfg = await api.aiConfigs.getPreferred.query()
+    if (!cfg) return null
+    const model = cfg.defaultModel || cfg.customModel || (cfg.models || [])[0] || ''
+    if (!model) return null
+    return { config: cfg, model }
+  } catch { return null }
+}
+
+/** 构造项目简介的提示词：整体定位 + 多功能项目逐条列出核心功能 */
+function buildIntroPrompt(name: string, context: string): string {
+  return [
+    '根据以下项目信息，用中文写一段项目简介。',
+    '要求：先用一句话说清这个项目整体是做什么的；',
+    '如果项目包含多个功能或模块，再逐条列出每个核心功能（每条一句，用「·」开头）。',
+    '只描述功能本身，不要技术细节、维护状态、安装命令、编号；总长度控制在 160 字以内。',
+    '',
+    `项目: ${name}`,
+    context,
+  ].join('\n')
+}
+
+/** 生成单个项目简介文本：宿主 AI 优先，失败回退 Python 本地摘要（单条与批量共用） */
+async function generateIntroText(
+  project: AgentProject,
+  ai: { config: any; model: string } | null
+): Promise<string> {
+  const electron = window.electronAPI?.agentProjects
+  if (!electron?.intro) throw new Error('当前环境不支持 AI 简介')
+
+  let text = ''
+  // 首选：宿主 provider 调模型（自动处理 URL 拼接、多协议、密钥、回退）
+  if (ai) {
+    try {
+      const ctx = await electron.context(project.path)
+      const res = await streamGeneration({
+        config: ai.config,
+        model: ai.model,
+        prompt: buildIntroPrompt(ctx.name, ctx.context),
+        topic: '项目简介生成',
+      })
+      text = (res.generatedPrompt || '').trim()
+    } catch (e) {
+      console.warn('[intro] 宿主 AI 调用失败，回退本地摘要:', e)
+    }
+  }
+
+  // 回退：Python 扫描器（可能用其内置 AI，也可能给本地摘要）
+  if (!text) {
+    const result = await electron.intro(project.path, ai ? {
+      apiUrl: ai.config.baseURL,
+      apiKey: ai.config.apiKey || '',
+      model: ai.model,
+    } : undefined)
+    const aiLine = [...result.lines]
+      .reverse()
+      .find((l) => l.startsWith('[AI 简介]') && !l.includes('调用模型生成中'))
+    text = aiLine
+      ? aiLine.replace(/^\[AI 简介\]\s*/, '').trim()
+      : result.lines.join('\n').trim()
+  }
+  return text
+}
+
+/** AI 生成简介（单条）：复用核心逻辑，写入弹窗文本框 */
+async function generateIntro() {
+  if (!introTarget.value) return
+  isGeneratingIntro.value = true
+  try {
+    const ai = await getAIModel()
+    if (!ai) message.warning('未配置 AI 模型，将使用本地摘要')
+    const text = await generateIntroText(introTarget.value, ai)
+    if (text) {
+      introText.value = text
+      message.success('已生成简介')
+    } else {
+      message.warning('未生成内容，请检查 AI 配置')
+    }
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '生成失败')
+  } finally {
+    isGeneratingIntro.value = false
+  }
+}
+
+// ─── 一键批量生成简介 ───────────────────────────────────────────────
+const batchRunning = ref(false)
+const batchStop = ref(false)
+const batchTotal = ref(0)
+const batchDone = ref(0)
+const batchOk = ref(0)
+const batchFail = ref(0)
+
+/** 当前视图中缺少简介的项目（一键生成的目标） */
+const missingIntroProjects = computed(() =>
+  filteredProjects.value.filter((p) => !p.intro || !p.intro.trim())
+)
+
+/** 一键批量生成：有限并发（3 路），实时进度，可随时停止 */
+async function handleBatchGenerate() {
+  const targets = missingIntroProjects.value.slice()
+  if (!targets.length) {
+    message.info('当前视图没有缺少简介的项目')
+    return
+  }
+  const ai = await getAIModel()
+  if (!ai) {
+    message.warning('请先配置 AI 模型，再进行一键生成')
+    return
+  }
+  const chosenAi = ai
+  const confirmed = window.confirm(
+    `将为当前视图中的 ${targets.length} 个缺少简介的项目调用 AI 生成简介。\n` +
+    `每个项目会读取其 README/.md 并请求一次模型，可能产生少量 token 消耗。\n\n是否继续？`
+  )
+  if (!confirmed) return
+
+  batchRunning.value = true
+  batchStop.value = false
+  batchTotal.value = targets.length
+  batchDone.value = 0
+  batchOk.value = 0
+  batchFail.value = 0
+
+  let cursor = 0
+  const worker = async () => {
+    while (!batchStop.value) {
+      const idx = cursor++
+      if (idx >= targets.length) return
+      const project = targets[idx]
+      try {
+        const text = await generateIntroText(project, chosenAi)
+        if (text) {
+          await setIntro(project.path, text)
+          batchOk.value++
+        } else {
+          batchFail.value++
+        }
+      } catch (e) {
+        console.warn('[batch intro] 生成失败:', project.path, e)
+        batchFail.value++
+      } finally {
+        batchDone.value++
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(3, targets.length) }, () => worker())
+  )
+  batchRunning.value = false
+  if (batchStop.value) {
+    message.info(`已停止：完成 ${batchDone.value}/${batchTotal.value}，成功 ${batchOk.value}，失败 ${batchFail.value}`)
+  } else {
+    message.success(`一键生成完成：成功 ${batchOk.value}，失败 ${batchFail.value}`)
+  }
+}
+
+async function saveIntro() {
+  if (!introTarget.value) return
+  await setIntro(introTarget.value.path, introText.value)
+  showIntroModal.value = false
+  message.success('已保存')
+}
+
+async function handleScan() {
+  try {
+    const count = await scanProjects()
+    message.success(`扫描完成，共 ${count} 个项目`)
+    emptyProjects.value // 触发响应式刷新
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '扫描失败')
+  }
+}
+
+async function handleDelete(id?: number) {
+  if (id == null) return
+  await deleteProject(id)
+  message.success('已删除')
+}
+
+async function handleClearEmpty() {
+  clearingEmpty.value = true
+  try {
+    const api = window.electronAPI?.agentProjects
+    if (!api?.clearEmpty) {
+      message.error('当前环境不支持该操作')
+      return
+    }
+    // 先 dry-run 拿到待删清单，再用阻塞式确认框逐条列出，用户明确确认后才删。
+    // 只有「100% 空目录」(递归整树无任何文件，含隐藏)才会进清单，绝不会碰含源文件的目录。
+    const preview = await api.clearEmpty({ yes: false })
+    const paths = preview.lines
+      .filter((l) => l.trim().startsWith('-'))
+      .map((l) => l.replace(/^\s*-\s*/, '').trim())
+    const list = paths.length ? paths.join('\n') : preview.lines.slice(-8).join('\n')
+    const ok = window.confirm(
+      `即将删除 ${paths.length || emptyProjects.value.length} 个空项目目录。\n\n` +
+      `已逐个校验：这些目录递归整棵树内没有任何文件（含隐藏文件），删除不影响任何项目源文件。\n\n` +
+      `将删除：\n${list}\n\n确认删除？此操作不可撤销。`
+    )
+    if (!ok) {
+      message.info('已取消，未做任何删除')
+      return
+    }
+    await api.clearEmpty({ yes: true })
+    await clearEmptyProjects()
+    await loadProjects()
+    message.success('已清理空项目')
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '清理失败')
+  } finally {
+    clearingEmpty.value = false
+  }
+}
+
+async function handleCleanTemp() {
+  cleaningTemp.value = true
+  try {
+    const api = window.electronAPI?.agentProjects
+    if (!api?.cleanTemp) {
+      message.error('当前环境不支持该操作')
+      return
+    }
+    // dry-run 扫描出可安全清理的临时目录清单（纯依赖/缓存 + 已校验无手写源码的构建目录）
+    const preview = await api.cleanTemp({ yes: false })
+    const out = preview.lines
+    // 统计行 & 跳过的源文件目录提示
+    const summaryLine = out.find((l) => /个可安全清理的临时目录/.test(l)) || ''
+    const skipped = out.filter((l) => /跳过\(含源文件\)/.test(l))
+    const protectedLine = out.find((l) => /已保护 \d+ 个应用/.test(l)) || ''
+    const protectedNote = protectedLine
+      ? `\n🛡 ${protectedLine.replace(/^🛡\s*/, '')}\n   （依赖目录 node_modules/.venv 等已全局排除，永不清理）`
+      : `\n🛡 依赖目录 node_modules / .venv / venv 等已全局排除，永不清理。`
+    const skippedNote = skipped.length
+      ? `\n\n⚠ 另有 ${skipped.length} 个目录因含疑似手写源码已被自动跳过（不影响源文件）。`
+      : ''
+    const ok = window.confirm(
+      `扫描完成。${summaryLine}\n\n` +
+      `清理范围仅限可再生的构建产物与缓存：\n` +
+      `· 构建输出目录（dist/build/target/coverage）——已逐个校验不含手写源码\n` +
+      `· 各类缓存（__pycache__、.cache、.turbo 等）——可由编译器/工具再生\n` +
+      `不会触碰任何源码、配置、版本库(.git)及依赖目录。${protectedNote}${skippedNote}\n\n确认清理？`
+    )
+    if (!ok) {
+      message.info('已取消，未做任何清理')
+      return
+    }
+    await api.cleanTemp({ yes: true })
+    // 清理后自动重算占用：让统计栏立即反映真实磁盘占用（不重新发现项目、不碰简介）
+    const loadingMsg = message.loading('清理完成，正在重新统计项目占用...', { duration: 0 })
+    try {
+      const count = await recalcSizes()
+      loadingMsg.destroy()
+      if (count > 0) {
+        message.success(`已清理临时文件，并刷新了 ${count} 个项目的占用统计`)
+      } else {
+        message.success('已清理临时文件')
+      }
+    } catch (recalcErr) {
+      loadingMsg.destroy()
+      // 重算失败不影响"清理成功"这一事实，仅提示用户手动点扫描刷新
+      console.warn('[cleanTemp] 重算占用失败:', recalcErr)
+      message.warning('已清理临时文件，但刷新统计失败，可点「扫描」手动更新')
+    }
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '清理失败')
+  } finally {
+    cleaningTemp.value = false
+  }
+}
+
+onMounted(async () => {
+  await checkEnv()
+  await loadProjects()
+  await spec.loadAll()
+  await pb.load()
+  // 打开页面后台查一次远端更新：多机协作时「有没有新提交」一眼可见。
+  // 延迟执行，避免和列表渲染抢时间；主进程侧有 60 秒缓存，来回切页不会重复打 API。
+  setTimeout(() => void checkRemoteUpdates(false, true), 1200)
+})
+</script>
+
+<template>
+  <div class="agentprojects-page">
+    <div class="agentprojects-page__body">
+      <!-- 左侧二级菜单：开发工具分类 -->
+      <aside class="tool-nav" :class="{ 'tool-nav--collapsed': navCollapsed }">
+        <div class="tool-nav__top">
+          <NButton class="tool-nav__collapse" size="tiny" quaternary @click="navCollapsed = !navCollapsed">
+            <template #icon>
+              <NIcon :component="navCollapsed ? LayoutSidebarLeftExpand : LayoutSidebarLeftCollapse" />
+            </template>
+          </NButton>
+          <template v-if="!navCollapsed">
+            <div class="tool-nav__heading"><NIcon :component="Folder" /> AI 项目</div>
+            <div class="tool-nav__subtitle">可管理本地 · DB/JSONL 全盘二次扫描</div>
+          </template>
+        </div>
+        <div v-if="!navCollapsed" class="tool-nav__group">
+          开发工具 <span class="tool-nav__group-count">{{ toolOptions.length }}</span>
+        </div>
+        <div
+          v-for="opt in toolOptions"
+          :key="opt.value"
+          class="tool-nav__item"
+          :class="{ 'tool-nav__item--active': (activeTool as string) === opt.value }"
+          :title="opt.label"
+          @click="setActiveTool(opt.value as AgentScanTool | 'all')"
+        >
+          <NIcon :component="Folder" class="tool-nav__icon" />
+          <span v-if="!navCollapsed" class="tool-nav__name">{{ opt.label }}</span>
+          <span v-if="!navCollapsed" class="tool-nav__badge">{{ opt.count }}</span>
+        </div>
+      </aside>
+
+      <!-- 右侧内容 -->
+      <div class="agentprojects-page__content">
+        <NAlert
+          v-if="envOk === false"
+          type="warning"
+          :bordered="false"
+          style="margin-bottom: 12px"
+          closable
+        >
+          <template #icon><NIcon :component="AlertTriangle" /></template>
+          <div class="agentprojects-page__env">
+            <span>扫描器未就绪：{{ envMessage }}</span>
+            <span v-if="envDetail?.bundledDirs?.length" class="agentprojects-page__env-detail">
+              随包运行时目录：{{ envDetail.bundledDirs.join('、') }}
+            </span>
+            <span v-if="envDetail?.attempts?.length" class="agentprojects-page__env-detail">
+              已尝试 {{ envDetail.attempts.length }} 个位置：{{
+                envDetail.attempts.map((a) => `${a.bin}（${a.detail}）`).join('；')
+              }}
+            </span>
+            <div>
+              <NButton size="tiny" :loading="envChecking" @click="checkEnv(true)">重新检测</NButton>
+            </div>
+          </div>
+        </NAlert>
+
+        <div class="agentprojects-page__toolbar">
+          <NInput
+            v-model:value="searchText"
+            clearable
+            placeholder="搜索项目名、路径或简介"
+            style="width: 220px"
+          >
+            <template #prefix><NIcon :component="Search" /></template>
+          </NInput>
+          <span class="agentprojects-page__stats">
+            共 {{ searchedProjects.length }} 个项目 · {{ totalSizeFormatted }}
+            <template v-if="checkedPaths.length"> · 已选 {{ checkedPaths.length }}</template>
+          </span>
+          <NSpace :size="8">
+            <NButton size="small" quaternary @click="toggleAllChecked">
+              {{ checkedPaths.length === searchedProjects.length && searchedProjects.length > 0 ? '取消全选' : '全选' }}
+            </NButton>
+            <NButton
+              type="primary"
+              :disabled="checkedPaths.length === 0"
+              @click="openSpecModal"
+            >
+              <template #icon><NIcon :component="FileDiff" /></template>
+              同步规范<span v-if="checkedPaths.length"> ({{ checkedPaths.length }})</span>
+            </NButton>
+            <NButton
+              type="primary"
+              ghost
+              :loading="backupBusy"
+              :disabled="checkedPaths.length === 0 || !pb.available"
+              :title="pbBackupRoot ? `备份到 ${pbBackupRoot}` : '还没有设置备份目录'"
+              @click="openBackupTargets"
+            >
+              <template #icon><NIcon :component="History" /></template>
+              Git 备份<span v-if="checkedPaths.length"> ({{ checkedPaths.length }})</span>
+            </NButton>
+            <NButton
+              ghost
+              :loading="remoteChecking"
+              title="只读检查已启用备份的项目在 GitHub 上有没有比你新的提交（不改动本地仓库）"
+              @click="checkRemoteUpdates(true)"
+            >
+              <template #icon><NIcon :component="CloudDownload" /></template>
+              检查更新
+            </NButton>
+            <NButton
+              v-if="!batchRunning"
+              :disabled="missingIntroProjects.length === 0 || envOk === false"
+              :title="`为当前视图中 ${missingIntroProjects.length} 个缺少简介的项目批量生成`"
+              @click="handleBatchGenerate"
+            >
+              <template #icon><NIcon :component="Bolt" /></template>
+              一键生成简介 ({{ missingIntroProjects.length }})
+            </NButton>
+            <NButton v-else type="warning" @click="batchStop = true">
+              停止生成 ({{ batchDone }}/{{ batchTotal }})
+            </NButton>
+            <NButton type="primary" :loading="isScanning" :disabled="envOk === false" @click="handleScan">
+              <template #icon><NIcon :component="Refresh" /></template>
+              扫描
+            </NButton>
+            <NButton :loading="cleaningTemp" @click="handleCleanTemp">
+              <template #icon><NIcon :component="Eraser" /></template>
+              扫描临时文件
+            </NButton>
+            <NButton
+              v-if="emptyProjects.length > 0"
+              type="warning"
+              :loading="clearingEmpty"
+              @click="handleClearEmpty"
+            >
+              清除空项目 ({{ emptyProjects.length }})
+            </NButton>
+          </NSpace>
+        </div>
+
+        <!-- 批量生成进度 -->
+        <div v-if="batchRunning" class="agentprojects-page__batch">
+          <NProgress
+            type="line"
+            :percentage="batchTotal ? Math.round((batchDone / batchTotal) * 100) : 0"
+            :height="8"
+            :show-indicator="false"
+          />
+          <span class="agentprojects-page__batch-text">
+            已处理 {{ batchDone }}/{{ batchTotal }} · 成功 {{ batchOk }} · 失败 {{ batchFail }}
+          </span>
+        </div>
+
+        <div class="agentprojects-page__table">
+          <NSpin :show="isLoading" style="height: 100%">
+            <div v-if="searchedProjects.length === 0" class="agentprojects-page__empty">
+              <NEmpty description="暂无项目，点击「扫描」发现本机 AI 开发项目">
+                <template #extra>
+                  <NButton type="primary" :loading="isScanning" :disabled="envOk === false" @click="handleScan">
+                    立即扫描
+                  </NButton>
+                </template>
+              </NEmpty>
+            </div>
+            <NDataTable
+              v-else
+              :columns="columns"
+              :data="searchedProjects"
+              v-model:checked-row-keys="checkedPaths"
+              :scroll-x="hasFileCount ? 1387 : 1315"
+              :row-key="(row: AgentProject) => row.path"
+              size="small"
+              flex-height
+              style="height: 100%"
+            />
+          </NSpin>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- 规范同步弹窗：勾选原稿 → 写入勾选项目 -->
+    <NModal v-model:show="showSpecModal" preset="card" title="同步规范到选中项目" style="width: 560px">
+      <NAlert type="info" :bordered="false" style="margin-bottom: 12px">
+        将把勾选的原稿写入 {{ selectedProjects.length }} 个项目的根目录（文件名与原稿一致）。
+        已有同名文件会先备份，不会直接丢弃；已挂载过的项目会按规范同步的三方合并流程更新。
+      </NAlert>
+      <div class="spec-modal__section-title">选择要同步过去的原稿</div>
+      <div class="spec-modal__origins">
+        <NCheckboxGroup v-model:value="selectedOriginIds">
+          <NSpace vertical :size="8">
+            <NCheckbox
+              v-for="origin in spec.origins.value"
+              :key="origin.id"
+              :value="origin.id!"
+              :label="origin.name"
+            >
+              <template #default>
+                <div class="spec-modal__origin">
+                  <span class="spec-modal__origin-name">{{ origin.name }}</span>
+                  <span class="spec-modal__origin-meta">
+                    v{{ origin.currentVersion }} · {{ origin.diskPath }}
+                  </span>
+                </div>
+              </template>
+            </NCheckbox>
+          </NSpace>
+        </NCheckboxGroup>
+        <NEmpty v-if="spec.origins.value.length === 0" description="还没有原稿，请先添加">
+          <template #extra>
+            <NButton size="small" type="primary" @click="handleAddOrigin">添加原稿</NButton>
+          </template>
+        </NEmpty>
+      </div>
+      <div v-if="spec.origins.value.length" class="spec-modal__hint">
+        <NButton size="tiny" quaternary @click="handleAddOrigin">+ 添加新原稿</NButton>
+      </div>
+      <div class="spec-modal__section-title">目标项目（{{ selectedProjects.length }}）</div>
+      <div class="spec-modal__projects">
+        <span v-for="p in selectedProjects" :key="p.path" class="spec-modal__project">{{ p.name }}</span>
+      </div>
+      <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end">
+        <NButton @click="showSpecModal = false">取消</NButton>
+        <NButton
+          type="primary"
+          :loading="spec.isSyncing.value"
+          :disabled="selectedOriginIds.length === 0"
+          @click="handleSpecSync"
+        >
+          开始同步
+        </NButton>
+      </div>
+    </NModal>
+
+    <!-- 同步结果 -->
+    <NModal v-model:show="showSpecReport" preset="card" title="同步结果" style="width: 600px">
+      <div v-if="specReport?.items.length" class="spec-report">
+        <div v-for="(item, i) in specReport.items" :key="i" class="spec-report__item">
+          <NTag
+            size="small"
+            :type="item.status === 'synced' ? 'success' : item.status === 'conflict' ? 'warning' : item.status === 'error' ? 'error' : 'default'"
+            :bordered="false"
+          >
+            {{ item.status === 'synced' ? '已同步' : item.status === 'conflict' ? '冲突' : item.status === 'error' ? '失败' : '无变化' }}
+          </NTag>
+          <div class="spec-report__detail">
+            <span>{{ item.originName || '原稿' }} → {{ item.projectPath }}</span>
+            <span class="spec-report__msg">{{ item.message }}</span>
+          </div>
+        </div>
+      </div>
+      <NEmpty v-else description="所有项目已是最新" />
+      <template #footer>
+        <div style="display: flex; justify-content: flex-end">
+          <NButton type="primary" @click="showSpecReport = false">完成</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 简介编辑弹窗 -->
+    <NModal v-model:show="showIntroModal" preset="card" title="项目简介" style="width: 560px">
+      <div class="intro-target">{{ introTarget?.path }}</div>
+      <NInput
+        v-model:value="introText"
+        type="textarea"
+        :rows="6"
+        placeholder="项目简介..."
+      />
+      <div style="display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end">
+        <NButton @click="generateIntro" :loading="isGeneratingIntro">
+          <template #icon><NIcon :component="Bolt" /></template>
+          AI 生成
+        </NButton>
+        <NButton type="primary" @click="saveIntro">保存</NButton>
+      </div>
+    </NModal>
+
+    <!-- 批量备份：确认这次备到哪 -->
+    <NModal v-model:show="showTargetsModal" preset="card" title="Git 备份" style="width: 520px">
+      <p class="backup-modal__lead">
+        将备份勾选的 <strong>{{ checkedPaths.length }}</strong> 个项目。未加入备份的项目会先自动加入。
+      </p>
+      <div class="backup-modal__targets">
+        <NCheckbox v-model:checked="targetLocal">
+          本地{{ pbBackupRoot ? `（${pbBackupRoot}）` : '（未设置备份目录，将只推 GitHub）' }}
+        </NCheckbox>
+        <NCheckbox v-model:checked="targetGithub" :disabled="!pbGithubConnected">
+          GitHub{{ pbGithubConnected ? `（${pbGithubLogin || '已连接'}）` : '（未配置 Token）' }}
+        </NCheckbox>
+      </div>
+      <p class="ui-help backup-modal__hint">
+        两边至少勾一个就能进行；没设置备份目录时勾「本地」也不会拦，自动只推 GitHub，备份目录以后补设即可。
+      </p>
+      <p class="ui-help backup-modal__hint">
+        两个都勾就是先本地提交、再推 GitHub。这里的选择会同时写进这些项目的长期设置，勾一次以后定时备份也按它跑。
+      </p>
+      <template #footer>
+        <div style="display: flex; gap: 8px; justify-content: flex-end">
+          <NButton @click="showTargetsModal = false">取消</NButton>
+          <NButton type="primary" :loading="backupBusy" @click="confirmBackupTargets">开始备份</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 首次备份：给项目起名（决定备份文件夹名） -->
+    <NModal v-model:show="showNameModal" preset="card" title="给项目起个备份名称" style="width: 560px">
+      <p class="ui-help backup-modal__hint">
+        首次备份要确定它在备份目录里的文件夹名{{ targetGithub ? '（也是 GitHub 仓库名）' : '' }}。之后想换名会丢历史，所以先起好。
+      </p>
+      <div class="backup-modal__names">
+        <div v-for="draft in nameDrafts" :key="draft.path" class="backup-modal__name-row">
+          <div class="backup-modal__name-line">
+            <span class="backup-modal__name-path">{{ draft.path }}</span>
+            <NInput v-model:value="draft.name" size="small" placeholder="备份名称" class="backup-modal__name-input" />
+          </div>
+          <div
+            v-if="targetGithub && draft.name.trim()"
+            class="backup-modal__name-repo"
+            :class="{ 'is-opaque': draftRepoIsOpaque(draft) }"
+          >
+            GitHub 上将创建：{{ draftRepoName(draft) }}
+            <template v-if="draftRepoIsOpaque(draft)">
+              · 名字里没有可读的英文，建议改成英文名，否则在 GitHub 上对不上是哪个项目
+            </template>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <div style="display: flex; gap: 8px; justify-content: flex-end">
+          <NButton @click="showNameModal = false">取消</NButton>
+          <NButton type="primary" @click="confirmNames">确定并备份</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 首次推 GitHub 前的预检：会建成什么名字、账号里有没有同一个项目的旧备份仓 -->
+    <NModal v-model:show="showPrecheckModal" preset="card" title="备份前预检" style="width: 660px">
+      <NSpin :show="precheckBusy">
+        <div v-if="precheckResult" class="precheck">
+          <p class="backup-modal__lead">
+            将把 <strong>{{ precheckPath }}</strong> 备份到 GitHub 仓库
+            <strong>{{ pbGithubLogin ? `${pbGithubLogin}/` : '' }}{{ precheckResult.repoName }}</strong>
+          </p>
+
+          <NAlert v-if="precheckResult.githubError" type="warning" :bordered="false" class="precheck__alert">
+            没能查询 GitHub：{{ precheckResult.githubError }}
+            <template v-if="precheckResult.githubError.includes('Token')">
+              下面只有本机信息，账号里有没有同名仓库<strong>还没确认</strong>。
+            </template>
+            <template v-else>
+              先按本机信息给结论，账号里有没有同名仓库<strong>还没确认</strong>。
+            </template>
+          </NAlert>
+
+          <NAlert v-if="precheckResult.git.originFullName" type="info" :bordered="false" class="precheck__alert">
+            这个项目本身已经有 GitHub 仓库
+            <strong>{{ precheckResult.git.originFullName }}</strong>（当前分支
+            {{ precheckResult.git.branch || '未知' }}）。备份会另外新建一个仓库，不会改动它。
+          </NAlert>
+
+          <NAlert v-if="precheckResult.exists" type="warning" :bordered="false" class="precheck__alert">
+            这个仓名已经存在：{{ precheckResult.existing?.fullName }}，
+            最后更新 {{ formatIsoTime(precheckResult.existing?.updatedAt || '') }}，
+            大小 {{ formatRepoSize(precheckResult.existing?.sizeKb || 0) }}。
+            继续备份会以本机快照覆盖它的全部历史。
+          </NAlert>
+
+          <div class="precheck__section">
+            <div class="precheck__section-title">比对依据</div>
+            <div class="precheck__basis">
+              <span class="precheck__chip">
+                根目录：{{ precheckRuleText }}
+              </span>
+              <span v-if="precheckResult.localPackageName" class="precheck__chip">
+                package.json 的 name：{{ precheckResult.localPackageName }}
+              </span>
+            </div>
+          </div>
+
+          <div class="precheck__section">
+            <div class="precheck__section-title">
+              账号里可能相关的仓库
+              <span class="precheck__count">
+                （共扫了 {{ precheckResult.scanned }} 个，比对了 {{ precheckResult.compared }} 个）
+              </span>
+            </div>
+            <p v-if="precheckResult.candidates.length === 0" class="ui-help">
+              {{ precheckResult.githubError
+                ? '没能读取仓库列表，这一项没有检查。'
+                : '没找到像是同一个项目的旧仓库。可以直接新建。' }}
+            </p>
+            <div v-for="repo in precheckResult.candidates" :key="repo.fullName" class="precheck__repo">
+              <div class="precheck__repo-main">
+                <div class="precheck__repo-name">
+                  {{ repo.fullName }}
+                  <NTag v-if="repo.similarity >= 60" type="warning" size="small" :bordered="false">
+                    很可能就是它
+                  </NTag>
+                  <NTag v-else-if="repo.similarity >= 45" type="warning" size="small" :bordered="false">
+                    内容高度重合
+                  </NTag>
+                  <NTag v-else-if="repo.nameHint" size="small" :bordered="false">仅名字相近</NTag>
+                  <NTag v-else size="small" :bordered="false">内容部分重合</NTag>
+                </div>
+                <div class="precheck__repo-meta">
+                  {{ repo.reasons.join('；') }} · 更新于
+                  {{ formatIsoTime(repo.updatedAt) }} · {{ formatRepoSize(repo.sizeKb) }}
+                </div>
+              </div>
+              <NPopconfirm
+                positive-text="覆盖并继续"
+                negative-text="再想想"
+                @positive-click="useExistingRepo(repo.fullName)"
+              >
+                <template #trigger>
+                  <NButton size="small" quaternary>用这个仓库</NButton>
+                </template>
+                会用本机快照覆盖 {{ repo.fullName }} 的全部历史，且不可恢复。确定吗？
+              </NPopconfirm>
+            </div>
+          </div>
+
+          <p v-if="precheckResult.warning" class="ui-help precheck__warn">
+            {{ precheckResult.warning }}
+          </p>
+          <p v-if="precheckRestCount > 0" class="ui-help">
+            另外还有 {{ precheckRestCount }} 个项目没有建过 GitHub 仓库，会各自新建一个。
+          </p>
+        </div>
+      </NSpin>
+      <template #footer>
+        <div style="display: flex; gap: 8px; justify-content: flex-end">
+          <NButton @click="showPrecheckModal = false">取消</NButton>
+          <NButton
+            :type="precheckResult?.exists ? 'warning' : 'primary'"
+            :loading="backupBusy"
+            @click="confirmPrecheck"
+          >
+            {{ precheckResult?.exists ? '仍然覆盖并备份' : '新建仓库并备份' }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 版本历史 / diff / 排除规则 -->
+    <ProjectBackupDrawer
+      :show="drawerOpen"
+      :project-path="drawerPath"
+      :project-name="drawerName"
+      :custom-rules-text="drawerRules"
+      @close="drawerOpen = false"
+    />
+
+  </div>
+</template>
+
+<style scoped lang="scss">
+.agentprojects-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-md);
+  min-height: 0;
+  box-sizing: border-box;
+
+  &__table {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+
+    :deep(.n-spin-container) {
+      height: 100%;
+    }
+
+    :deep(.n-spin-content) {
+      height: 100%;
+    }
+  }
+
+  &__env {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  &__env-detail {
+    font-size: 12px;
+    color: var(--n-text-color-3);
+    word-break: break-all;
+  }
+
+  &__toolbar {
+    display: flex;
+    gap: var(--spacing-sm);
+    margin-bottom: var(--spacing-md);
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  &__stats {
+    font-size: 13px;
+    color: var(--n-text-color-3);
+    flex: 1;
+  }
+
+  &__empty {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 300px;
+  }
+
+  &__batch {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: var(--spacing-md);
+    padding: 8px 12px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-small);
+    background: var(--surface-secondary);
+
+    :deep(.n-progress) {
+      flex: 1;
+    }
+  }
+
+  &__batch-text {
+    flex: none;
+    font-size: 12px;
+    color: var(--content-secondary);
+    white-space: nowrap;
+  }
+}
+
+.intro-target {
+  font-size: 12px;
+  color: var(--n-text-color-3);
+  margin-bottom: 8px;
+  word-break: break-all;
+}
+
+.spec-modal {
+  &__section-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--content-primary);
+    margin-bottom: 8px;
+  }
+  &__origins {
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-small);
+  }
+  &__origin { display: flex; flex-direction: column; line-height: 1.35; }
+  &__origin-name { font-size: 13px; }
+  &__origin-meta { font-size: 11px; color: var(--n-text-color-3); word-break: break-all; }
+  &__hint { margin-top: 6px; text-align: right; }
+  &__projects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+  &__project {
+    font-size: 12px;
+    padding: 3px 8px;
+    border-radius: var(--radius-small);
+    background: var(--surface-tertiary);
+    color: var(--content-secondary);
+  }
+}
+
+.spec-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 420px;
+  overflow-y: auto;
+  &__item { display: flex; gap: 10px; align-items: flex-start; }
+  &__detail { display: flex; flex-direction: column; min-width: 0; font-size: 12px; word-break: break-all; }
+  &__msg { color: var(--n-text-color-3); }
+}
+
+/* 左侧二级菜单（与规范同步页同宽同款） */
+.agentprojects-page__body { display: flex; flex: 1; min-height: 0; gap: var(--spacing-md); }
+.agentprojects-page__content { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.tool-nav { width: 186px; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 8px 6px; border: 1px solid var(--border-default); border-radius: var(--radius-panel); background: var(--surface-secondary); overflow-y: auto; }
+.tool-nav__top { padding: 2px 4px 8px; border-bottom: 1px solid var(--border-default); margin-bottom: 8px; }
+.tool-nav__collapse { margin-bottom: 6px; }
+.tool-nav__heading { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--content-primary); }
+.tool-nav__subtitle { margin-top: 4px; font-size: 11px; line-height: 1.4; color: var(--content-tertiary); }
+.tool-nav__group { display: flex; align-items: center; gap: 6px; padding: 4px 8px 8px; font-size: 12px; font-weight: 600; color: var(--content-tertiary); }
+.tool-nav__group-count { margin-left: auto; font-weight: 400; }
+.tool-nav__item { display: flex; align-items: center; gap: 7px; padding: 8px 8px; margin-bottom: 2px; border-radius: var(--radius-small); cursor: pointer; transition: background .15s; }
+.tool-nav__item:hover { background: var(--surface-tertiary); }
+.tool-nav__item--active { background: var(--accent-soft); color: var(--accent-primary); }
+.tool-nav__icon { color: var(--accent-primary); flex: none; }
+.tool-nav__name { flex: 1; min-width: 0; font-size: 13px; color: var(--content-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-nav__badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; line-height: 18px; text-align: center; font-size: 11px; border-radius: 9px; background: var(--surface-tertiary); color: var(--content-secondary); }
+.tool-nav__item--active .tool-nav__badge { background: var(--accent-primary); color: #fff; }
+
+/* Git 备份相关的两个弹窗 */
+.backup-modal__lead { margin: 0 0 12px; font-size: 13px; color: var(--content-primary); }
+.backup-modal__targets { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border-default); border-radius: var(--radius-small); background: var(--surface-secondary); }
+.backup-modal__hint { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--content-tertiary); }
+.backup-modal__names { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow: auto; margin-top: 10px; }
+.backup-modal__name-row { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 8px 0; }
+.backup-modal__name-row + .backup-modal__name-row { border-top: 1px dashed var(--border-default); }
+.backup-modal__name-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--content-tertiary); }
+
+.backup-modal__name-line { display: flex; align-items: center; gap: 10px; }
+.backup-modal__name-input { flex: 0 0 200px; }
+.backup-modal__name-repo { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--content-tertiary); }
+.backup-modal__name-repo.is-opaque { color: var(--accent-warning); }
+.precheck__alert { margin-bottom: 12px; }
+.precheck__section { margin-top: 16px; }
+.precheck__section-title { margin-bottom: 8px; font-size: 13px; font-weight: 500; color: var(--content-primary); }
+.precheck__count { font-size: 12px; font-weight: 400; color: var(--content-tertiary); }
+.precheck__basis { display: flex; flex-wrap: wrap; gap: 6px; }
+.precheck__chip { padding: 2px 8px; border: 1px solid var(--border-default); border-radius: 999px; background: var(--surface-secondary); font-size: 12px; color: var(--content-tertiary); }
+.precheck__repo { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-small); }
+.precheck__repo-main { min-width: 0; }
+.precheck__repo-name { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--content-primary); }
+.precheck__repo-meta { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--content-tertiary); }
+.precheck__warn { color: var(--accent-warning); }
+</style>

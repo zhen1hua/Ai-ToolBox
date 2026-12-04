@@ -1,0 +1,503 @@
+// 标准库导入
+import { join } from 'path';
+
+// 第三方库导入
+import { BrowserWindow, dialog, app, nativeTheme } from 'electron';
+
+// 本地模块导入
+import { getAppIconPath } from './utils';
+import { preferencesManager } from './preferences-manager';
+import { getMainStrings } from './main-locale';
+import designTokens from '../../renderer/design-tokens.json';
+
+/**
+ * 常量定义
+ */
+const CONSTANTS = {
+  WINDOW_DIMENSIONS: {
+    DEFAULT_WIDTH: 1400,
+    DEFAULT_HEIGHT: 900,
+    MIN_WIDTH: 375, // 调整为移动端宽度，支持预览移动端效果
+    MIN_HEIGHT: 660
+  },
+  BACKGROUND_COLORS: {
+    DARK: designTokens.palette.dark.surface.body,
+    LIGHT: designTokens.palette.light.surface.body
+  },
+  LOG_MESSAGES: {
+    QUIT_START: '开始退出应用程序...',
+    START_MINIMIZED: '应用启动时最小化到托盘',
+    CLOSE_BEHAVIOR_EXECUTED: '执行用户保存的关闭行为:',
+    USER_PREFERENCE_SAVED: '用户选择记住关闭行为:'
+  },
+  /**
+   * 隐藏到托盘后多久真正释放窗口。
+   *
+   * 隐藏 ≠ 释放：只要窗口还在，渲染进程就一直躺着占 100MB 左右。这里延迟释放是
+   * 为了兼顾两头 —— 一分钟内来回切换（关掉又打开、托盘点一下）体验不受影响，
+   * 长时间挂后台才把渲染进程还给系统。释放后再次打开需要重新加载界面（约 0.3~0.8 秒）。
+   */
+  BACKGROUND_RELEASE_DELAY_MS: 60_000
+} as const;
+
+/**
+ * 窗口管理器
+ * 负责管理应用主窗口的创建、显示、隐藏和销毁
+ */
+class WindowManager {
+  // ==================== 私有属性 ====================
+  private mainWindow: BrowserWindow | null = null;
+  private isQuitting = false;
+  /** 隐藏后释放窗口的定时器；重新显示时取消掉。 */
+  private releaseTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 释放前的窗口位置尺寸，重建时恢复，避免每次回到 1400×900。 */
+  private lastBounds: Electron.Rectangle | null = null;
+  /** 释放后重新建窗口时要做的接线（托盘 / 主题 / CLI / 快捷键都持有窗口引用）。 */
+  private recreateHandler: (() => BrowserWindow) | null = null;
+
+  // ==================== 窗口创建和初始化 ====================
+
+  /**
+   * 注册窗口重建回调：窗口被释放后再次显示时，由主进程把各处引用重新指过来。
+   */
+  setRecreateHandler(handler: () => BrowserWindow): void {
+    this.recreateHandler = handler;
+  }
+
+  /**
+   * 创建主窗口
+   * 初始化应用的主窗口，设置窗口属性和事件处理
+   * @param options.show 是否立即显示；重建窗口时应为 true
+   * @returns 创建的主窗口实例
+   */
+  createMainWindow(options: { show?: boolean } = {}): BrowserWindow {
+    const iconPath = getAppIconPath();
+    const userPrefs = preferencesManager.getPreferences();
+    
+    // 根据用户主题偏好确定窗口背景色
+    const backgroundColor = this.getBackgroundColor(userPrefs.themeSource);
+
+    const bounds = this.lastBounds;
+    
+    // 创建浏览器窗口
+    this.mainWindow = new BrowserWindow({
+      width: bounds?.width ?? CONSTANTS.WINDOW_DIMENSIONS.DEFAULT_WIDTH,
+      height: bounds?.height ?? CONSTANTS.WINDOW_DIMENSIONS.DEFAULT_HEIGHT,
+      x: bounds?.x,
+      y: bounds?.y,
+      minHeight: CONSTANTS.WINDOW_DIMENSIONS.MIN_HEIGHT,
+      minWidth: CONSTANTS.WINDOW_DIMENSIONS.MIN_WIDTH,
+      icon: iconPath || undefined, // 为窗口设置图标，这样会在任务栏显示
+      show: options.show ?? !userPrefs.startMinimized, // 如果设置了启动时最小化，则不显示窗口
+      autoHideMenuBar: true, // 隐藏菜单栏
+      backgroundColor: backgroundColor, // 设置窗口背景色，防止拖拽时显示白色
+      webPreferences: {
+        preload: join(__dirname, '..', 'preload.js'), // 预加载脚本
+        nodeIntegration: false, // 禁用 Node.js 集成
+        contextIsolation: true, // 启用上下文隔离
+        devTools: true, // 允许使用开发者工具（生产环境也可用）
+        // 拼写检查会拉起字典与检查器，后台也用不上；关掉省一点常驻内存
+        spellcheck: false
+      }
+    });
+
+    this.setupWindowEvents();
+    this.loadContent();
+    this.setupReadyToShowHandler(userPrefs.startMinimized);
+    this.rememberBounds();
+
+    return this.mainWindow;
+  }
+
+  /**
+   * 记住窗口位置尺寸（只在内存里，窗口被释放后重建时用）。
+   */
+  private rememberBounds(): void {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    if (this.mainWindow.isMinimized() || !this.mainWindow.isVisible()) return;
+    this.lastBounds = this.mainWindow.getBounds();
+  }
+
+  /**
+   * 根据主题源获取背景色
+   * @param themeSource 主题来源
+   * @returns 背景色字符串
+   */
+  private getBackgroundColor(themeSource: string): string {
+    switch (themeSource) {
+      case 'dark':
+        return CONSTANTS.BACKGROUND_COLORS.DARK;
+      case 'light':
+        return CONSTANTS.BACKGROUND_COLORS.LIGHT;
+      default:
+        return nativeTheme.shouldUseDarkColors
+          ? CONSTANTS.BACKGROUND_COLORS.DARK
+          : CONSTANTS.BACKGROUND_COLORS.LIGHT;
+    }
+  }
+
+  /**
+   * 设置窗口事件监听器
+   */
+  private setupWindowEvents(): void {
+    if (!this.mainWindow) return;
+
+    // 处理窗口关闭事件
+    this.mainWindow.on('close', (event) => this.handleWindowClose(event));
+
+    // 记住位置尺寸：释放窗口后重建时恢复，不然每次回到默认大小
+    this.mainWindow.on('resized', () => this.rememberBounds());
+    this.mainWindow.on('moved', () => this.rememberBounds());
+
+    // 开发者工具支持
+    this.setupDevToolsShortcuts();
+  }
+
+  /**
+   * 设置开发者工具快捷键
+   */
+  private setupDevToolsShortcuts(): void {
+    if (!this.mainWindow) return;
+
+    this.mainWindow.webContents.on('before-input-event', (event, input) => {
+      // Shift + F12 打开开发者工具（生产环境可用）
+      if (input.shift && input.key === 'F12') {
+        this.mainWindow?.webContents.toggleDevTools();
+      }
+      
+      // 开发环境下的额外快捷键
+      if (process.env.NODE_ENV === 'development') {
+        if ((input.key === 'F12') || 
+            (input.control && input.shift && input.key === 'I')) {
+          this.mainWindow?.webContents.toggleDevTools();
+        }
+      }
+    });
+  }
+
+  /**
+   * 设置窗口准备显示时的处理逻辑
+   * @param startMinimized 是否启动时最小化
+   */
+  private setupReadyToShowHandler(startMinimized: boolean): void {
+    if (!this.mainWindow) return;
+
+    this.mainWindow.once('ready-to-show', () => {
+      if (startMinimized) {
+        console.log(CONSTANTS.LOG_MESSAGES.START_MINIMIZED);
+        // 不显示窗口，直接保持隐藏状态
+      } else {
+        // 用 showMainWindow 兜底：它会先 restore 被最小化的窗口、再 show + focus，
+        // 避免某些情况下窗口以最小化状态启动、用户看不到窗口误以为没启动。
+        this.showMainWindow();
+      }
+    });
+  }
+
+  /**
+   * 加载窗口内容
+   */
+  private loadContent(): void {
+    if (!this.mainWindow) return;
+
+    if (process.env.NODE_ENV === 'development') {
+      // 开发环境：加载开发服务器页面
+      const rendererPort = process.argv[2];
+      this.mainWindow.loadURL(`http://localhost:${rendererPort}`);
+    } else {
+      // 生产环境：加载打包后的静态文件
+      this.mainWindow.loadFile(join(app.getAppPath(), 'renderer', 'index.html'));
+    }
+  }
+
+  // ==================== 窗口显示和隐藏 ====================
+
+  /**
+   * 显示主窗口
+   */
+  showMainWindow(): void {
+    this.cancelRelease();
+
+    // 后台闲置时窗口可能已被释放（见 releaseWindow），这里按需重建
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      if (!this.recreateHandler) return;
+      console.log('[内存] 重建主窗口');
+      this.mainWindow = this.recreateHandler();
+    }
+
+    // 如果窗口被最小化，先恢复
+    if (this.mainWindow.isMinimized()) {
+      this.mainWindow.restore();
+    }
+
+    // 如果窗口被隐藏，显示它
+    if (!this.mainWindow.isVisible()) {
+      this.mainWindow.show();
+    }
+
+    // 确保窗口获得焦点
+    this.mainWindow.focus();
+
+    // 在 macOS 下，确保应用出现在前台
+    if (process.platform === 'darwin') {
+      app.focus({ steal: true });
+    }
+  }
+
+  /**
+   * 隐藏主窗口
+   */
+  hideMainWindow(): void {
+    if (this.mainWindow) {
+      this.rememberBounds();
+      this.mainWindow.hide();
+      this.scheduleRelease();
+    }
+  }
+
+  /**
+   * 隐藏到托盘（专门用于隐藏到系统托盘的方法）
+   */
+  private hideToTray(): void {
+    if (this.mainWindow) {
+      this.rememberBounds();
+      this.mainWindow.hide();
+      this.scheduleRelease();
+      
+      // 在 macOS 下显示通知提醒用户应用已最小化到托盘
+      if (process.platform === 'darwin') {
+        // 可以在这里添加系统通知，提醒用户应用已最小化到托盘
+        // 用户可以通过托盘图标或 Dock 图标重新打开
+      }
+    }
+  }
+
+  /**
+   * 预约释放窗口：隐藏后等一会儿，长时间挂后台时把渲染进程还给系统。
+   */
+  private scheduleRelease(): void {
+    this.cancelRelease();
+    this.releaseTimer = setTimeout(() => {
+      this.releaseTimer = null;
+      this.releaseWindow();
+    }, CONSTANTS.BACKGROUND_RELEASE_DELAY_MS);
+    // 不要因为这个定时器把应用吊着不退出
+    this.releaseTimer.unref?.();
+  }
+
+  private cancelRelease(): void {
+    if (this.releaseTimer) {
+      clearTimeout(this.releaseTimer);
+      this.releaseTimer = null;
+    }
+  }
+
+  /**
+   * 真正销毁窗口，释放渲染进程。
+   *
+   * 只 hide 不 destroy 的话，渲染进程会一直占着约 100MB；销毁后主进程 + GPU +
+   * 网络服务仍在，托盘、快捷键、局域网剪贴板都照常工作，窗口在下次显示时重建。
+   */
+  private releaseWindow(): void {
+    if (this.isQuitting) return;
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    // 用户可能刚好又打开了：可见就不释放
+    if (this.mainWindow.isVisible()) return;
+
+    console.log('[内存] 后台闲置，释放主窗口以回收渲染进程');
+    this.mainWindow.destroy();
+    this.mainWindow = null;
+  }
+
+  /**
+   * 恢复最小化的窗口
+   */
+  private restoreWindowIfMinimized(): void {
+    if (this.mainWindow?.isMinimized()) {
+      this.mainWindow.restore();
+    }
+  }
+
+  /**
+   * 显示窗口并获取焦点
+   */
+  private showAndFocusWindow(): void {
+    if (!this.mainWindow) return;
+
+    this.mainWindow.show();
+    this.mainWindow.focus();
+
+    // 在 macOS 下，确保应用出现在前台
+    if (process.platform === 'darwin') {
+      app.focus({ steal: true });
+    }
+  }
+
+  // ==================== 窗口关闭处理 ====================
+
+  /**
+   * 处理窗口关闭事件
+   * @param event 关闭事件对象
+   */
+  private async handleWindowClose(event: Electron.Event): Promise<void> {
+    // 如果应用正在退出，直接返回
+    if (this.isQuitting) {
+      return;
+    }
+
+    // 阻止默认关闭行为
+    event.preventDefault();
+
+    const userPrefs = preferencesManager.getPreferences();
+    
+    // 如果用户设置了固定行为，直接执行保存的操作
+    if (userPrefs.closeBehaviorMode === 'fixed') {
+      this.executeFixedCloseBehavior(userPrefs.closeAction);
+      return;
+    }
+
+    // 显示关闭确认对话框
+    const result = await this.showCloseConfirmationDialog();
+    
+    // 用户选择取消
+    if (result.response === 2) {
+      return;
+    }
+
+    // 保存用户偏好设置
+    this.saveUserClosePreference(result);
+
+    // 根据用户选择执行相应操作
+    this.executeCloseAction(result.response);
+  }
+
+  /**
+   * 执行固定的关闭行为
+   * @param closeAction 关闭动作
+   */
+  private executeFixedCloseBehavior(closeAction: string): void {
+    console.log(CONSTANTS.LOG_MESSAGES.CLOSE_BEHAVIOR_EXECUTED, closeAction);
+    if (closeAction === 'minimize') {
+      this.hideToTray();
+    } else {
+      this.quitApplication();
+    }
+  }
+
+  /**
+   * 显示关闭确认对话框
+   * @returns 对话框结果
+   */
+  private async showCloseConfirmationDialog() {
+    const strings = getMainStrings().closeDialog;
+    return await dialog.showMessageBox(this.mainWindow!, {
+      type: 'question',
+      buttons: [strings.quit, strings.minimize, strings.cancel],
+      defaultId: 0,
+      cancelId: 2,
+      title: strings.title,
+      message: strings.message,
+      detail: strings.detail,
+      checkboxLabel: strings.remember,
+      checkboxChecked: false
+    });
+  }
+
+  /**
+   * 保存用户关闭偏好设置
+   * @param result 对话框结果
+   */
+  private saveUserClosePreference(result: Electron.MessageBoxReturnValue): void {
+    if (result.checkboxChecked) {
+      const closeAction = result.response === 0 ? 'quit' : 'minimize';
+      console.log(CONSTANTS.LOG_MESSAGES.USER_PREFERENCE_SAVED, closeAction);
+      preferencesManager.updatePreferences({
+        closeBehaviorMode: 'fixed',
+        closeAction: closeAction
+      });
+    }
+  }
+
+  /**
+   * 执行关闭操作
+   * @param response 用户选择的响应
+   */
+  private executeCloseAction(response: number): void {
+    if (response === 0) {
+      this.quitApplication();
+    } else if (response === 1) {
+      this.hideToTray();
+    }
+  }
+
+  // ==================== 应用退出管理 ====================
+
+  /**
+   * 设置退出状态
+   * @param isQuitting 是否正在退出
+   */
+  setQuitting(isQuitting: boolean): void {
+    this.isQuitting = isQuitting;
+  }
+
+  /**
+   * 退出应用程序
+   */
+  private quitApplication(): void {
+    console.log(CONSTANTS.LOG_MESSAGES.QUIT_START);
+    this.isQuitting = true;
+    
+    // 保留渲染进程直到 before-quit 完成待同步数据刷新。
+    app.quit();
+  }
+
+  /**
+   * 销毁窗口
+   */
+  destroy(): void {
+    this.cancelRelease();
+    if (this.mainWindow) {
+      this.mainWindow.destroy();
+      this.mainWindow = null;
+    }
+  }
+
+  // ==================== 窗口信息获取 ====================
+
+  /**
+   * 获取主窗口实例
+   * @returns 主窗口实例或 null
+   */
+  getMainWindow(): BrowserWindow | null {
+    return this.mainWindow;
+  }
+
+  /**
+   * 获取窗口尺寸信息
+   * @returns 窗口尺寸对象或 null
+   */
+  getWindowSize(): { width: number; height: number } | null {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      return null;
+    }
+    
+    const [width, height] = this.mainWindow.getSize();
+    return { width, height };
+  }
+
+  /**
+   * 获取窗口内容区域尺寸
+   * @returns 内容区域尺寸对象或 null
+   */
+  getContentSize(): { width: number; height: number } | null {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      return null;
+    }
+    
+    const [width, height] = this.mainWindow.getContentSize();
+    return { width, height };
+  }
+}
+
+// 单例模式导出
+export const windowManager = new WindowManager();

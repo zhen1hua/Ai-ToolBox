@@ -1,0 +1,199 @@
+/**
+ * MySQL 通道灾难场景：用户配置保留行不能污染业务数据，
+ * 也不能在「远端配置没应用成功」时被本机旧配置反向覆盖。
+ */
+import { describe, expect, it, vi } from 'vitest'
+import type { CloudSyncDataSet } from '@shared/cloud-sync-engine'
+import {
+  MYSQL_CONFIG_SYNC_RECORD_ID,
+  MYSQL_SETTINGS_SYNC_COLLECTION,
+  datasetToRecords
+} from '@shared/mysql-sync-protocol'
+import type {
+  MysqlSyncPullRequest,
+  MysqlSyncPullResult,
+  MysqlSyncPushRequest,
+  MysqlSyncPushResult
+} from '@shared/types/mysql-sync'
+import {
+  MysqlSyncService,
+  type MysqlSettingsSyncProvider
+} from '../../src/renderer/lib/services/mysql-sync.service'
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+class FakeServer {
+  cursor = 0
+  rows = new Map<string, any>()
+  pushes: MysqlSyncPushRequest[] = []
+
+  pull(request: MysqlSyncPullRequest): Promise<MysqlSyncPullResult> {
+    const limit = request.limit || 500
+    const list = [...this.rows.values()]
+      .filter(row => row.version > request.sinceVersion)
+      .sort((a, b) => a.version - b.version)
+    const page = list.slice(0, limit)
+    return Promise.resolve({
+      success: true,
+      records: clone(page),
+      cursor: page.length ? page[page.length - 1].version : request.sinceVersion,
+      hasMore: list.length > page.length
+    })
+  }
+
+  push(request: MysqlSyncPushRequest): Promise<MysqlSyncPushResult> {
+    this.pushes.push(request)
+    for (const draft of [...request.upserts, ...request.deletes]) {
+      this.cursor += 1
+      this.rows.set(`${draft.collection}\u0001${draft.recordKey}`, {
+        ...draft,
+        version: this.cursor,
+        updatedAt: '2026-12-04T10:00:00.000Z'
+      })
+    }
+    return Promise.resolve({ success: true, pushed: request.upserts.length + request.deletes.length, cursor: this.cursor })
+  }
+
+  addRow(collection: string, recordKey: string, payload: unknown, contentHash = 'hash-1') {
+    this.cursor += 1
+    this.rows.set(`${collection}\u0001${recordKey}`, {
+      collection,
+      recordKey,
+      payload: typeof payload === 'string' ? payload : JSON.stringify(payload),
+      contentHash,
+      deleted: false,
+      version: this.cursor,
+      updatedAt: '2026-12-04T10:00:00.000Z'
+    })
+  }
+}
+
+function createDatabase(initial: CloudSyncDataSet) {
+  let current = clone(initial)
+  const metadata = new Map<string, any>()
+  return {
+    database: {
+      exportAllDataForSync: vi.fn(async () => ({ success: true, data: clone(current) })),
+      replaceAllData: vi.fn(async (data: CloudSyncDataSet) => {
+        current = clone(data)
+        return { success: true }
+      }),
+      getLocalSyncMetadata: vi.fn(async (key: string) => metadata.get(key) ?? null),
+      setLocalSyncMetadata: vi.fn(async (key: string, value: any) => {
+        metadata.set(key, clone(value))
+      })
+    } as any,
+    getData: () => clone(current),
+    metadata
+  }
+}
+
+function createService(
+  initial: CloudSyncDataSet,
+  server: FakeServer,
+  settingsSync: MysqlSettingsSyncProvider
+) {
+  const db = createDatabase(initial)
+  const service = new MysqlSyncService({
+    database: db.database,
+    transport: server,
+    settingsSync,
+    identity: { getDeviceId: async () => 'device-local', nextSyncCounter: async () => 1 },
+    getDeviceName: async () => '本机',
+    now: () => new Date('2026-12-04T10:00:00.000Z')
+  })
+  return { service, server, ...db }
+}
+
+const prompt = (uuid: string, title: string) => ({
+  uuid,
+  id: uuid,
+  title,
+  content: `${title} 正文`,
+  updatedAt: '2026-12-01T00:00:00.000Z'
+})
+
+const busyProvider = (status: string): MysqlSettingsSyncProvider => ({
+  applyRemoteBytes: async () => ({ status, appliedIds: [] } as any),
+  buildOutgoingForTransport: async () => ({
+    status: 'ok' as const,
+    bytes: new TextEncoder().encode('{"kind":"xiaoma-settings-sync"}'),
+    checksum: 'local-hash'
+  })
+})
+
+describe('MySQL 通道灾难场景', () => {
+  it('配置没应用成功时，绝不把本机旧配置推上去覆盖远端', async () => {
+    const server = new FakeServer()
+    server.addRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID, 'remote-payload', 'remote-hash')
+    const { service } = createService({ prompts: [] }, server, busyProvider('no-password'))
+
+    const result = await service.runOnce()
+
+    expect(result.configApplied).toBe(false)
+    expect(result.configPushed).toBeFalsy()
+    const configUpserts = (server.pushes[0]?.upserts ?? []).filter(
+      row => row.collection === MYSQL_SETTINGS_SYNC_COLLECTION
+    )
+    expect(configUpserts).toEqual([])
+  });
+
+  it('配置解密失败时同样不得覆盖远端', async () => {
+    const server = new FakeServer()
+    server.addRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID, 'tampered', 'remote-hash')
+    const { service } = createService({ prompts: [] }, server, busyProvider('invalid'))
+
+    await service.runOnce()
+
+    const configUpserts = (server.pushes[0]?.upserts ?? []).filter(
+      row => row.collection === MYSQL_SETTINGS_SYNC_COLLECTION
+    )
+    expect(configUpserts).toEqual([])
+  });
+
+  it('远端配置已应用且一致时不回声推送配置行', async () => {
+    const server = new FakeServer()
+    const remotePrompt = prompt('p-1', '共同记录')
+    server.addRow('prompts', 'p-1', remotePrompt, datasetToRecords({ prompts: [remotePrompt] })[0].contentHash)
+    server.addRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID, 'remote-payload', 'remote-hash')
+    const provider: MysqlSettingsSyncProvider = {
+      applyRemoteBytes: async () => ({ status: 'downloaded', appliedIds: [] } as any),
+      buildOutgoingForTransport: async () => ({
+        status: 'unchanged' as const,
+        bytes: null,
+        checksum: 'remote-hash'
+      })
+    }
+    const { service, getData } = createService({ prompts: [remotePrompt] }, server, provider)
+
+    const result = await service.runOnce()
+
+    expect(result.configApplied).toBe(true)
+    const pushedCollections = server.pushes.flatMap(push => push.upserts.map(row => row.collection))
+    expect(pushedCollections).not.toContain(MYSQL_SETTINGS_SYNC_COLLECTION)
+    expect(getData().prompts).toHaveLength(1)
+  });
+
+  it('配置保留行不会被当成业务数据表写回本机', async () => {
+    const server = new FakeServer()
+    server.addRow('prompts', 'p-1', prompt('p-1', '业务记录'))
+    server.addRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID, 'remote-payload', 'remote-hash')
+    const provider: MysqlSettingsSyncProvider = {
+      applyRemoteBytes: async () => ({ status: 'downloaded', appliedIds: [] } as any),
+      buildOutgoingForTransport: async () => ({
+        status: 'unchanged' as const,
+        bytes: null,
+        checksum: 'remote-hash'
+      })
+    }
+    const { service, getData } = createService({ prompts: [] }, server, provider)
+
+    await service.runOnce()
+
+    const data = getData()
+    expect(data.prompts).toHaveLength(1)
+    expect(Object.keys(data)).not.toContain(MYSQL_SETTINGS_SYNC_COLLECTION)
+  });
+})

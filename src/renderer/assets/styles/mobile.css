@@ -1,0 +1,290 @@
+html.xiaoma-guohe-mobile {
+  --mobile-page-gutter: 16px;
+  --mobile-touch-target: 44px;
+  --mobile-surface-border: var(--border-default);
+  --mobile-elevated-shadow: var(--shadow-popover);
+
+  /*
+   * 移动端统一字号阶梯。所有移动端页面只允许使用这 6 档，禁止再写裸 px 字号，
+   * 保证跨页面的文字层级一致。
+   */
+  --mobile-font-size-caption: 11px;   /* 徽标、极小辅助信息 */
+  --mobile-font-size-footnote: 13px;  /* 次要说明、元信息、分组标题 */
+  --mobile-font-size-body: 15px;      /* 正文：列表标题、按钮、输入框 */
+  --mobile-font-size-title: 17px;     /* 导航栏标题、区块标题 */
+  --mobile-font-size-heading: 20px;   /* 详情页主标题 */
+  --mobile-font-size-display: 24px;   /* 关于页应用名等展示型标题 */
+
+  --mobile-line-height-tight: 1.25;
+  --mobile-line-height-normal: 1.45;
+  --mobile-line-height-relaxed: 1.6;
+
+  /* 统一图标尺寸 */
+  --mobile-icon-size-sm: 16px;
+  --mobile-icon-size: 20px;
+  --mobile-icon-size-lg: 24px;
+  --mobile-empty-icon-size: 56px;
+  /* 空状态插图（线稿 + 强调色），比纯图标大一档，用于承载更完整的场景插画 */
+  --mobile-illustration-size: 132px;
+
+  --ion-background-color: var(--surface-body);
+  --ion-text-color: var(--content-primary);
+  --ion-border-color: var(--border-default);
+  --ion-toolbar-background: var(--surface-primary);
+  --ion-tab-bar-background: var(--surface-primary);
+  --ion-item-background: var(--surface-primary);
+  --ion-card-background: var(--surface-primary);
+  --ion-font-family: var(--font-family-sans, var(--font-cjk-fallback), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif);
+  /* 完整的 --ion-color-* 色板与背景/文字阶梯由 theme/index.ts 的 getIonicCssVars 按令牌生成，
+     写在 <html> 行内，压过 Ionic 深色色板 .ion-palette-dark.ios 的同名变量 */
+}
+
+/* Ionic 深色色板给 ion-modal 单独换了一套底色，这里改回令牌：弹层画布 + 主表面工具栏 */
+html.xiaoma-guohe-mobile.ion-palette-dark ion-modal {
+  --ion-background-color: var(--surface-body);
+  --ion-toolbar-background: var(--surface-primary);
+  --ion-toolbar-border-color: var(--border-default);
+}
+
+body.xiaoma-guohe-mobile {
+  overscroll-behavior-y: none;
+  -webkit-font-smoothing: antialiased;
+  font-size: var(--mobile-font-size-body);
+}
+
+html.xiaoma-guohe-mobile ion-content {
+  --background: var(--surface-body);
+  --padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+  /*
+   * 左右安全区：Ionic 只让 ion-item / ion-toolbar 这类组件把 --ion-safe-area-left/right
+   * 加进自己的 padding，页面里自绘的卡片、大标题、空状态不会，横屏时会钻到刘海
+   * 下面，iPhone Duo 上会被右侧的系统竖条盖住。统一在滚动层补上 inset，再把内部的
+   * Ionic 安全区变量清零，避免 ion-item 叠加第二次（与 vertical-bars.css 的做法一致，
+   * 出现竖条时它的规则优先级更高，会接管这里）。
+   */
+  --ion-safe-area-left: 0px;
+  --ion-safe-area-right: 0px;
+}
+
+html.xiaoma-guohe-mobile ion-content::part(scroll) {
+  padding-left: calc(var(--padding-start, 0px) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--padding-end, 0px) + env(safe-area-inset-right, 0px));
+}
+
+html.xiaoma-guohe-mobile ion-toolbar {
+  --background: var(--surface-primary);
+  --border-color: var(--border-default);
+  --min-height: 52px;
+}
+
+html.xiaoma-guohe-mobile ion-item {
+  --background: var(--surface-primary);
+  --border-color: var(--border-default);
+  --min-height: var(--mobile-touch-target);
+}
+
+html.xiaoma-guohe-mobile ion-list {
+  background: var(--surface-primary);
+}
+
+html.xiaoma-guohe-mobile ion-card {
+  --background: var(--surface-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------------ *
+ * 统一排版
+ * ------------------------------------------------------------------ */
+
+html.xiaoma-guohe-mobile ion-title {
+  font-size: var(--mobile-font-size-title);
+  font-weight: 600;
+}
+
+html.xiaoma-guohe-mobile ion-title.title-large {
+  font-size: var(--mobile-font-size-display);
+  font-weight: 700;
+}
+
+html.xiaoma-guohe-mobile ion-list-header {
+  min-height: 34px;
+  align-items: flex-end;
+  font-size: var(--mobile-font-size-footnote);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--content-secondary);
+}
+
+html.xiaoma-guohe-mobile ion-list-header ion-label {
+  margin-top: 16px;
+  margin-bottom: 6px;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+html.xiaoma-guohe-mobile ion-item,
+html.xiaoma-guohe-mobile ion-label,
+html.xiaoma-guohe-mobile ion-input,
+html.xiaoma-guohe-mobile ion-textarea,
+html.xiaoma-guohe-mobile ion-select,
+html.xiaoma-guohe-mobile ion-card-content,
+html.xiaoma-guohe-mobile ion-item-option {
+  font-size: var(--mobile-font-size-body);
+}
+
+html.xiaoma-guohe-mobile ion-label.ion-text-wrap {
+  font-size: var(--mobile-font-size-body);
+  line-height: var(--mobile-line-height-normal);
+}
+
+html.xiaoma-guohe-mobile ion-label h1 {
+  font-size: var(--mobile-font-size-title);
+  font-weight: 600;
+  line-height: var(--mobile-line-height-tight);
+}
+
+html.xiaoma-guohe-mobile ion-label h2,
+html.xiaoma-guohe-mobile ion-label h3,
+html.xiaoma-guohe-mobile ion-label h4,
+html.xiaoma-guohe-mobile ion-label h5,
+html.xiaoma-guohe-mobile ion-label h6 {
+  font-size: var(--mobile-font-size-body);
+  font-weight: 600;
+  line-height: var(--mobile-line-height-normal);
+}
+
+html.xiaoma-guohe-mobile ion-label p {
+  font-size: var(--mobile-font-size-footnote);
+  line-height: var(--mobile-line-height-normal);
+}
+
+html.xiaoma-guohe-mobile ion-note {
+  font-size: var(--mobile-font-size-footnote);
+}
+
+html.xiaoma-guohe-mobile ion-badge {
+  font-size: var(--mobile-font-size-caption);
+  font-weight: 600;
+}
+
+html.xiaoma-guohe-mobile ion-chip {
+  height: 26px;
+  padding-inline: 10px;
+  font-size: var(--mobile-font-size-footnote);
+}
+
+html.xiaoma-guohe-mobile ion-chip[size="small"] {
+  height: 22px;
+  padding-inline: 8px;
+  font-size: var(--mobile-font-size-caption);
+}
+
+html.xiaoma-guohe-mobile ion-chip ion-label {
+  font-size: inherit;
+}
+
+html.xiaoma-guohe-mobile ion-chip ion-icon {
+  font-size: 1.15em;
+}
+
+html.xiaoma-guohe-mobile ion-button {
+  font-size: var(--mobile-font-size-body);
+  font-weight: 500;
+}
+
+html.xiaoma-guohe-mobile ion-button[size="small"] {
+  font-size: var(--mobile-font-size-footnote);
+}
+
+html.xiaoma-guohe-mobile ion-item > ion-icon[slot="start"],
+html.xiaoma-guohe-mobile ion-item > ion-icon[slot="end"] {
+  font-size: var(--mobile-icon-size);
+}
+
+html.xiaoma-guohe-mobile ion-searchbar .searchbar-input {
+  font-size: var(--mobile-font-size-body);
+}
+
+/*
+ * 空状态是多个移动端页面共用的结构（.empty-container），
+ * 字号集中在这里定义，页面里的 scoped 样式只负责布局，避免各页面各写一套字号。
+ */
+html.xiaoma-guohe-mobile .empty-icon {
+  font-size: var(--mobile-empty-icon-size);
+}
+
+html.xiaoma-guohe-mobile .empty-text {
+  font-size: var(--mobile-font-size-title);
+  font-weight: 600;
+}
+
+html.xiaoma-guohe-mobile .empty-description {
+  max-width: 260px;
+  margin: 0 0 var(--spacing-2xl);
+  color: var(--content-secondary);
+  font-size: var(--mobile-font-size-footnote);
+  line-height: var(--mobile-line-height-normal);
+}
+
+/*
+ * 空状态插画：线稿 + 单一强调色，与 ion-icon 的描边风格保持同一视觉重量。
+ * 具体图形见 components/mobile/illustrations/*.vue，这里只统一尺寸与间距。
+ */
+html.xiaoma-guohe-mobile .mobile-empty-illustration {
+  width: var(--mobile-illustration-size);
+  height: auto;
+  margin-bottom: var(--spacing-lg);
+}
+
+/* ------------------------------------------------------------------ *
+ * 分段控件（列表 / 网格切换）
+ * Ionic iOS 模式给 ion-segment-button 设了 min-width: 70px 与 line-height: 37px，
+ * 在窄的纯图标分段控件里会撑破 ion-segment 的 grid 轨道（overflow: hidden），
+ * 导致图标看上去偏移、不居中。这里统一解除这两条约束。
+ * ------------------------------------------------------------------ */
+
+html.xiaoma-guohe-mobile ion-segment-button {
+  --padding-top: 0;
+  --padding-bottom: 0;
+  min-width: 0;
+  font-size: var(--mobile-font-size-footnote);
+  line-height: 1;
+}
+
+html.xiaoma-guohe-mobile ion-segment-button ion-icon {
+  font-size: var(--mobile-icon-size);
+}
+
+html.xiaoma-guohe-mobile ion-segment-button ion-label {
+  line-height: 1.2;
+  font-size: inherit;
+}
+
+html.xiaoma-guohe-mobile ion-modal ion-content {
+  --background: var(--surface-body);
+  --padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+}
+
+html.xiaoma-guohe-mobile ion-searchbar {
+  --background: var(--surface-secondary);
+  --color: var(--content-primary);
+  --placeholder-color: var(--content-secondary);
+  --box-shadow: none;
+  padding-inline-start: 12px;
+  padding-inline-end: 12px;
+}
+
+html.xiaoma-guohe-mobile ion-alert,
+html.xiaoma-guohe-mobile ion-action-sheet,
+html.xiaoma-guohe-mobile ion-loading,
+html.xiaoma-guohe-mobile ion-picker {
+  --background: var(--surface-primary);
+}
+
+/* 弹窗文案使用纯文本（未开启 Ionic innerHTMLTemplatesEnabled），保留其中的换行 */
+html.xiaoma-guohe-mobile ion-alert.mobile-alert-preserve-lines .alert-message {
+  white-space: pre-line;
+}

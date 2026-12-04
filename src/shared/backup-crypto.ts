@@ -1,0 +1,333 @@
+/**
+ * 备份文件里的敏感字段加密（口令 + PBKDF2 + AES-256-GCM）。
+ *
+ * 设计目标：
+ * - 备份 JSON 里不再出现明文 API Key / Secret / 云同步口令；口令本身绝不写入文件。
+ * - 只加密「敏感字段的值」，其余数据结构、顺序、数组长度都保持不变，这样
+ *   scope 推断、条目预览、语义签名、导入范围选择全部照常工作。
+ * - 纯 Web Crypto API，Electron 渲染进程 / 浏览器 / 移动端 / Node(测试) 都能用，
+ *   不依赖 any Node 专有模块。
+ *
+ * 文件格式（schemaVersion 仍是 1，加密信息是新增的可选字段，旧备份无此字段即明文）：
+ *   {
+ *     schemaVersion: 1, ...,
+ *     encryption: { version: 1, algorithm: 'AES-256-GCM', kdf: 'PBKDF2',
+ *                   hash: 'SHA-256', iterations: 210000,
+ *                   salt: base64, iv: base64, fieldCount: number },
+ *     data: { aiConfigs: [{ apiKey: '<base64(iv|ct|tag)>', ... }], ... }
+ *   }
+ *
+ * 每个敏感值单独用随机 IV + 从同一 salt/口令派生的密钥加密，密文字符串带固定前缀
+ * ENCRYPTED_VALUE_PREFIX。AES-GCM 自带认证，口令错误会解密失败，因此 payload 的
+ * checksum 仍校验「密文数据」的完整性，无需额外 MAC。
+ */
+
+export const BACKUP_ENCRYPTION_VERSION = 1;
+export const ENCRYPTED_VALUE_PREFIX = 'enc:v1:';
+export const DEFAULT_PBKDF2_ITERATIONS = 210_000;
+const SALT_BYTES = 16;
+const IV_BYTES = 12;
+export type BackupEncryptionAlgorithm = 'AES-256-GCM';
+export type BackupEncryptionKdf = 'PBKDF2';
+export type BackupEncryptionHash = 'SHA-256';
+
+export interface BackupEncryptionMeta {
+  version: number;
+  algorithm: BackupEncryptionAlgorithm;
+  kdf: BackupEncryptionKdf;
+  hash: BackupEncryptionHash;
+  iterations: number;
+  /** base64，16 字节，PBKDF2 salt */
+  salt: string;
+  /** 兼容旧实现用的整包 IV；新实现每个字段独立 IV，此字段保留为空字符串 */
+  iv: string;
+  /** 被加密的字段数量，用于界面提示和完整性自查 */
+  fieldCount: number;
+}
+
+/** 加密失败原因，界面据此显示「口令错误」而不是「文件损坏」 */
+export type BackupDecryptErrorCode =
+  | 'password-required'
+  | 'wrong-password'
+  | 'unsupported-encryption'
+  | 'corrupted';
+
+export class BackupDecryptError extends Error {
+  readonly code: BackupDecryptErrorCode;
+
+  constructor(code: BackupDecryptErrorCode, message: string) {
+    super(message);
+    this.name = 'BackupDecryptError';
+    this.code = code;
+  }
+}
+
+/**
+ * 需要加密的字段名（全部小写、无下划线，和 normalizeFieldName 的归一化结果一致）。
+ * 只匹配字段名，不匹配内容，避免误伤普通文本。
+ */
+const SENSITIVE_FIELD_NAMES = new Set<string>([
+  'apikey', 'secretkey', 'accesskeyid', 'accesskeysecret',
+  'accesstoken', 'refreshtoken', 'authorization',
+  'token', 'password', 'passphrase'
+]);
+
+/** 已经是密文占位符的值不再重复加密（解密后二次备份时会出现） */
+export function isEncryptedValue(value: unknown): boolean {
+  return typeof value === 'string' && value.startsWith(ENCRYPTED_VALUE_PREFIX);
+}
+
+export function isBackupEncrypted(input: { encryption?: unknown } | null | undefined): boolean {
+  if (!input || typeof input !== 'object') return false;
+  const meta = input.encryption;
+  return !!meta && typeof meta === 'object' && !Array.isArray(meta)
+    && (meta as { version?: unknown }).version === BACKUP_ENCRYPTION_VERSION;
+}
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeFieldName(name: string): string {
+  // 字段名大小写、下划线风格都归一化，覆盖 apiKey / api_key / APIKEY
+  return name.toLowerCase().replace(/[-_]/g, '');
+}
+
+/** 收集 data 里所有需要加密的字段引用；跳过已是密文的值 */
+function collectSensitiveFields(
+  data: unknown,
+  shouldEncrypt?: (field: string) => boolean
+): { holder: Record<string, any>; key: string }[] {
+  const found: { holder: Record<string, any>; key: string }[] = [];
+  const visited = new WeakSet<object>();
+
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      if (visited.has(value)) return;
+      visited.add(value);
+      for (const item of value) walk(item);
+      return;
+    }
+    if (!isRecord(value)) return;
+    if (visited.has(value)) return;
+    visited.add(value);
+    for (const [key, child] of Object.entries(value)) {
+      const isSensitive = shouldEncrypt
+        ? shouldEncrypt(key)
+        : SENSITIVE_FIELD_NAMES.has(normalizeFieldName(key));
+      if (isSensitive
+        && typeof child === 'string' && child && !isEncryptedValue(child)) {
+        found.push({ holder: value, key });
+        continue;
+      }
+      // 敏感字段名但值不是字符串（如对象/空值）时继续向下遍历，避免漏掉嵌套结构里的密钥
+      walk(child);
+    }
+  };
+
+  walk(data);
+  return found;
+}
+
+function getCrypto(): Crypto {
+  const candidate = (typeof globalThis !== 'undefined' ? (globalThis as any).crypto : undefined)
+    ?? (typeof window !== 'undefined' ? (window as any).crypto : undefined);
+  if (!candidate?.subtle || typeof candidate.getRandomValues !== 'function') {
+    throw new Error('当前环境不支持 Web Crypto，无法加密备份');
+  }
+  return candidate as Crypto;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function fromBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+async function deriveKey(password: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
+  if (!password) throw new Error('备份口令不能为空');
+  const crypto = getCrypto();
+  const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: salt as BufferSource, iterations, hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export interface EncryptedBackupResult<T> {
+  data: T;
+  encryption: BackupEncryptionMeta | undefined;
+  /** 实际加密的字段数；0 表示这份数据里没有敏感字段，文件仍是明文 */
+  fieldCount: number;
+}
+
+/**
+ * 复制 data 并把其中的敏感字段替换为密文占位符。
+ * 不修改传入的 data，避免影响调用方的语义签名等计算。
+ */
+export async function encryptBackupData<T>(
+  data: T,
+  password: string,
+  options: { iterations?: number; shouldEncrypt?: (field: string) => boolean } = {}
+): Promise<EncryptedBackupResult<T>> {
+  const fields = collectSensitiveFields(data, options.shouldEncrypt);
+  if (fields.length === 0) {
+    // 没有敏感字段时无需口令，明文数据直接返回（提示词/分类备份照常工作）
+    return { data, encryption: undefined, fieldCount: 0 };
+  }
+  if (!password) throw new BackupDecryptError('password-required', '请先设置备份口令');
+
+  const iterations = options.iterations ?? DEFAULT_PBKDF2_ITERATIONS;
+  const crypto = getCrypto();
+  const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
+  const key = await deriveKey(password, salt, iterations);
+  // 深拷贝：数组/对象都复制，密文替换只发生在新对象上
+  const cloned = cloneForEncryption(data);
+  const clonedFields = collectSensitiveFields(cloned, options.shouldEncrypt);
+
+  for (const { holder, key: fieldKey } of clonedFields) {
+    const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+    const encrypted = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      encoder.encode(String(holder[fieldKey]))
+    );
+    const encryptedBytes = new Uint8Array(encrypted);
+    const combined = new Uint8Array(iv.length + encryptedBytes.length);
+    combined.set(iv, 0);
+    combined.set(encryptedBytes, iv.length);
+    holder[fieldKey] = ENCRYPTED_VALUE_PREFIX + toBase64(combined);
+  }
+
+  return {
+    data: cloned,
+    fieldCount: clonedFields.length,
+    encryption: {
+      version: BACKUP_ENCRYPTION_VERSION,
+      algorithm: 'AES-256-GCM',
+      kdf: 'PBKDF2',
+      hash: 'SHA-256',
+      iterations,
+      salt: toBase64(salt),
+      iv: '',
+      fieldCount: clonedFields.length
+    }
+  };
+}
+
+function cloneForEncryption<T>(value: T): T {
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value);
+    } catch {
+      // Vue 的响应式代理（ref/reactive 包过的对象）无法被 structuredClone 克隆，
+      // 会抛 DataCloneError。备份数据本身来自 JSON，退回 JSON 深拷贝即可，
+      // 同时也顺带把代理剥成普通对象。
+    }
+  }
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
+ * 把备份 data 里的密文占位符还原成明文。
+ * encryption 缺失表示旧版明文备份，原样返回；口令错误会抛 BackupDecryptError。
+ */
+export async function decryptBackupData<T>(
+  data: T,
+  password: string,
+  encryption: BackupEncryptionMeta | undefined
+): Promise<T> {
+  if (!encryption) return data;
+  if (encryption.version !== BACKUP_ENCRYPTION_VERSION) {
+    throw new BackupDecryptError('unsupported-encryption', `不支持的备份加密版本: ${encryption.version}`);
+  }
+  if (!password) throw new BackupDecryptError('password-required', '这份备份已加密，请输入备份口令');
+  if (encryption.algorithm !== 'AES-256-GCM' || encryption.kdf !== 'PBKDF2' || encryption.hash !== 'SHA-256') {
+    throw new BackupDecryptError('unsupported-encryption', '备份使用了不支持的加密算法');
+  }
+  if (typeof encryption.salt !== 'string' || !encryption.salt
+    || !Number.isFinite(encryption.iterations) || encryption.iterations <= 0) {
+    throw new BackupDecryptError('corrupted', '备份的加密参数无效');
+  }
+
+  // 克隆失败与口令无关（例如传进来的是无法克隆的代理对象），必须报成数据问题，
+  // 否则界面会把「拷贝失败」显示成「备份口令不正确」，让人一直换口令重试。
+  let cloned: T;
+  try {
+    cloned = cloneForEncryption(data);
+  } catch (error) {
+    throw new BackupDecryptError('corrupted', error instanceof Error ? error.message : String(error));
+  }
+  const encryptedFields: { holder: Record<string, any>; key: string }[] = [];
+  const visited = new WeakSet<object>();
+
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      if (visited.has(value)) return;
+      visited.add(value);
+      for (const item of value) walk(item);
+      return;
+    }
+    if (!isRecord(value) || visited.has(value)) return;
+    visited.add(value);
+    for (const [key, child] of Object.entries(value)) {
+      if (isEncryptedValue(child)) encryptedFields.push({ holder: value, key });
+      else walk(child);
+    }
+  };
+  walk(cloned);
+
+  let key: CryptoKey;
+  try {
+    key = await deriveKey(password, fromBase64(encryption.salt), encryption.iterations);
+  } catch (error) {
+    throw new BackupDecryptError('wrong-password', error instanceof Error ? error.message : String(error));
+  }
+
+  const crypto = getCrypto();
+  for (const { holder, key: fieldKey } of encryptedFields) {
+    const raw = String(holder[fieldKey]).slice(ENCRYPTED_VALUE_PREFIX.length);
+    try {
+      const combined = fromBase64(raw);
+      if (combined.length <= IV_BYTES) throw new Error('密文长度无效');
+      const iv = combined.slice(0, IV_BYTES);
+      const ciphertext = combined.slice(IV_BYTES);
+      const plain = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: iv as BufferSource },
+        key,
+        ciphertext as BufferSource
+      );
+      holder[fieldKey] = decoder.decode(plain);
+    } catch (error) {
+      throw new BackupDecryptError('wrong-password', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (typeof encryption.fieldCount === 'number' && encryption.fieldCount !== encryptedFields.length) {
+    throw new BackupDecryptError('corrupted', '备份里的加密字段数量与记录不一致');
+  }
+  return cloned;
+}
+
+/** 从任意 payload-shaped 对象上读取加密元数据，结构非法时当作无加密（旧备份兼容） */
+export function readBackupEncryption(value: unknown): BackupEncryptionMeta | undefined {
+  if (!isRecord(value) || !isRecord(value.encryption)) return undefined;
+  const meta = value.encryption;
+  if ((meta as any).version !== BACKUP_ENCRYPTION_VERSION) return undefined;
+  if (typeof (meta as any).salt !== 'string') return undefined;
+  if (!Number.isFinite((meta as any).iterations)) return undefined;
+  return meta as unknown as BackupEncryptionMeta;
+}

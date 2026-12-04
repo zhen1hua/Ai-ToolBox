@@ -1,0 +1,301 @@
+/**
+ * MySQL 连接与建表（阶段 A）。
+ *
+ * 只做三件事：按配置拼连接参数、测试连通性、创建同步用的三张表。
+ * 记录级读写留给阶段 B/C，避免一次改动太大。
+ *
+ * 连接只存在于主进程；密码由配置存储解密后传进来，不经过渲染进程。
+ */
+
+import mysql from 'mysql2/promise';
+import type {
+  MysqlTestConnectionResult,
+  MysqlEnsureSchemaResult,
+  MysqlListDatabasesResult,
+  MysqlSyncErrorCode,
+} from '../../shared/types/mysql-sync';
+import { classifyMysqlError, isUntrustedCertificateError, normalizeTablePrefix } from './mysql-errors';
+
+/** 建立连接所需的完整参数（含明文密码） */
+export interface MysqlConnectionSettings {
+  host: string
+  port: number
+  user: string
+  password: string
+  database: string
+  ssl: boolean
+  allowSelfSigned: boolean
+}
+
+/** 建表语句：表名、SQL 与用途 */
+export interface MysqlSchemaStatement {
+  table: string
+  sql: string
+  description: string
+}
+
+const CONNECT_TIMEOUT_MS = 10_000;
+
+/** 服务端自带的系统库，列库时过滤掉 */
+const SYSTEM_DATABASES = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
+
+/** 把配置转成 mysql2 的连接参数；includeDatabase=false 时先不指定库，单独验认证 */
+export function buildConnectionOptions(
+  settings: MysqlConnectionSettings,
+  options: { includeDatabase?: boolean } = {}
+): mysql.ConnectionOptions {
+  const connectionOptions: mysql.ConnectionOptions = {
+    host: settings.host,
+    port: settings.port,
+    user: settings.user,
+    password: settings.password,
+    connectTimeout: CONNECT_TIMEOUT_MS,
+    // 关掉多语句，避免拼接的 SQL 被当成多条执行
+    multipleStatements: false,
+  };
+
+  if (options.includeDatabase !== false && settings.database) {
+    connectionOptions.database = settings.database;
+  }
+
+  if (settings.ssl) {
+    connectionOptions.ssl = settings.allowSelfSigned
+      ? { rejectUnauthorized: false }
+      : { rejectUnauthorized: true };
+  }
+
+  return connectionOptions;
+}
+
+/** 用反引号包裹标识符，库名里的反引号自己转义 */
+function quoteIdentifier(name: string): string {
+  return `\`${name.replace(/`/g, '``')}\``;
+}
+
+/**
+ * 读该账号能看到的库。
+ *
+ * 有些托管服务把 SHOW DATABASES 关掉了，这时返回 undefined，
+ * 调用方跳过「库是否存在」的判断，而不是把整次连接判成失败。
+ */
+async function readVisibleDatabases(connection: mysql.Connection): Promise<string[] | undefined> {
+  try {
+    const [rows] = await connection.query('SHOW DATABASES');
+    const names = (rows as Record<string, unknown>[])
+      .map(row => Object.values(row)[0])
+      .filter((name): name is string => typeof name === 'string')
+      .filter(name => !SYSTEM_DATABASES.has(name.toLowerCase()));
+    return names.sort((left, right) => left.localeCompare(right));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 生成建表语句。
+ *
+ * 三张表：
+ * - sync_meta     每个 workspace 一行，保存全局递增游标
+ * - sync_devices  每台机器的已读游标与最后在线时间
+ * - sync_records  记录级数据（payload 存 JSON 文本，deleted_at 作 tombstone）
+ *
+ * 表名前缀由调用方给出，这里只保留字母数字下划线，防止拼出非法标识符。
+ */
+export function buildSchemaStatements(tablePrefix: string): MysqlSchemaStatement[] {
+  const prefix = normalizeTablePrefix(tablePrefix);
+  const meta = `${prefix}sync_meta`;
+  const devices = `${prefix}sync_devices`;
+  const records = `${prefix}sync_records`;
+
+  return [
+    {
+      table: meta,
+      description: '同步空间游标',
+      sql: `CREATE TABLE IF NOT EXISTS \`${meta}\` (
+  \`workspace_id\` VARCHAR(64) NOT NULL,
+  \`cursor\` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (\`workspace_id\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    },
+    {
+      table: devices,
+      description: '各设备的已读进度',
+      sql: `CREATE TABLE IF NOT EXISTS \`${devices}\` (
+  \`workspace_id\` VARCHAR(64) NOT NULL,
+  \`device_id\` VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  \`device_name\` VARCHAR(128) NULL,
+  \`last_cursor\` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  \`last_seen_at\` DATETIME(3) NULL,
+  \`created_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (\`workspace_id\`, \`device_id\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    },
+    {
+      table: records,
+      description: '记录级同步数据',
+      sql: `CREATE TABLE IF NOT EXISTS \`${records}\` (
+  \`workspace_id\` VARCHAR(64) NOT NULL,
+  \`collection\` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  \`record_key\` VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  \`payload\` LONGTEXT NOT NULL,
+  \`content_hash\` VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  \`version\` BIGINT UNSIGNED NOT NULL,
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  \`deleted_at\` DATETIME(3) NULL,
+  PRIMARY KEY (\`workspace_id\`, \`collection\`, \`record_key\`),
+  KEY \`idx_version\` (\`workspace_id\`, \`version\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    },
+  ];
+}
+
+type ConnectionFactory = (options: mysql.ConnectionOptions) => Promise<mysql.Connection>;
+
+export interface MysqlSyncClientOptions {
+  /** 测试注入；默认 mysql2 的 createConnection */
+  createConnection?: ConnectionFactory
+}
+
+function defaultCreateConnection(options: mysql.ConnectionOptions): Promise<mysql.Connection> {
+  return mysql.createConnection(options);
+}
+
+function describeError(error: unknown): MysqlTestConnectionResult {
+  const { errorCode, message } = classifyMysqlError(error);
+  return {
+    success: false,
+    error: message,
+    errorCode,
+    certificateUntrusted: isUntrustedCertificateError(error) || undefined,
+  };
+}
+
+/** 建表失败的归类：权限不足单独提示，其它沿用连接错误的分类 */
+function describeSchemaError(error: unknown): MysqlEnsureSchemaResult {
+  const { errorCode, message } = classifyMysqlError(error);
+  const code: MysqlSyncErrorCode = errorCode === 'unknown' ? 'schema' : errorCode;
+  return {
+    success: false,
+    error: message,
+    errorCode: code,
+    certificateUntrusted: isUntrustedCertificateError(error) || undefined,
+  };
+}
+
+export class MysqlSyncClient {
+  private readonly createConnection: ConnectionFactory;
+
+  constructor(options: MysqlSyncClientOptions = {}) {
+    this.createConnection = options.createConnection || defaultCreateConnection;
+  }
+
+  /**
+   * 测试连接。分四步走，为的是把「连不上」拆成能看懂的原因：
+   * 1. 不带库名连一次 —— 只验主机 / 端口 / 账号 / 密码 / 证书；
+   * 2. 读一次版本号，确认连的是哪个实例；
+   * 3. 读出该账号能看到的库，若配置里的库名不在其中，明确报「库名不对」，
+   *    而不是笼统说密码错（MySQL 对「库不存在」也常返回 1045，极易误导）；
+   * 4. 最后 USE 一次，确认对这个库有权限。
+   */
+  async testConnection(settings: MysqlConnectionSettings): Promise<MysqlTestConnectionResult> {
+    let connection: mysql.Connection | null = null;
+    try {
+      connection = await this.createConnection(
+        buildConnectionOptions(settings, { includeDatabase: false })
+      );
+      const [rows] = await connection.query('SELECT VERSION() AS version');
+      const list = rows as { version?: unknown }[];
+      const version = list[0]?.version;
+      const serverVersion = typeof version === 'string' ? version : undefined;
+
+      const databases = await readVisibleDatabases(connection);
+      const database = settings.database?.trim();
+
+      if (!database) {
+        return { success: true, serverVersion, databases };
+      }
+
+      if (databases && !databases.includes(database)) {
+        return {
+          success: false,
+          serverVersion,
+          databases,
+          databaseMissing: true,
+          errorCode: 'database',
+          error: `账号可以登录，但里面没有名为「${database}」的库`,
+        };
+      }
+
+      try {
+        await connection.query(`USE ${quoteIdentifier(database)}`);
+      } catch (error) {
+        const { message } = classifyMysqlError(error);
+        return {
+          success: false,
+          serverVersion,
+          databases,
+          errorCode: 'permission',
+          error: `账号能登录，但没有「${database}」这个库的权限：${message}`,
+        };
+      }
+
+      return { success: true, serverVersion, databases };
+    } catch (error) {
+      return describeError(error);
+    } finally {
+      await connection?.end().catch(() => undefined);
+    }
+  }
+
+  /** 只列该账号可访问的库，用于「库名填错了」时给候选 */
+  async listDatabases(settings: MysqlConnectionSettings): Promise<MysqlListDatabasesResult> {
+    let connection: mysql.Connection | null = null;
+    try {
+      connection = await this.createConnection(
+        buildConnectionOptions(settings, { includeDatabase: false })
+      );
+      const databases = await readVisibleDatabases(connection);
+      if (!databases) {
+        return { success: false, errorCode: 'permission', error: '该账号不允许查看数据库列表（SHOW DATABASES 被拒绝）' };
+      }
+      return { success: true, databases };
+    } catch (error) {
+      const { errorCode, message } = classifyMysqlError(error);
+      return {
+        success: false,
+        error: message,
+        errorCode,
+        certificateUntrusted: isUntrustedCertificateError(error) || undefined,
+      };
+    } finally {
+      await connection?.end().catch(() => undefined);
+    }
+  }
+
+  /**
+   * 创建同步用的表。已存在的表不会改动，可以反复调用。
+   *
+   * 数据库账号需要有建表权限；建完之后可以收回，只保留 SELECT / INSERT / UPDATE。
+   */
+  async ensureSchema(
+    settings: MysqlConnectionSettings,
+    tablePrefix: string
+  ): Promise<MysqlEnsureSchemaResult> {
+    const statements = buildSchemaStatements(tablePrefix);
+    let connection: mysql.Connection | null = null;
+    try {
+      connection = await this.createConnection(buildConnectionOptions(settings));
+      for (const statement of statements) {
+        await connection.query(statement.sql);
+      }
+      return { success: true, tables: statements.map(statement => statement.table) };
+    } catch (error) {
+      return describeSchemaError(error);
+    } finally {
+      await connection?.end().catch(() => undefined);
+    }
+  }
+}
+
+export const mysqlSyncClient = new MysqlSyncClient();

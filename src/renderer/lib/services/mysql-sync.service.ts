@@ -1,0 +1,626 @@
+/**
+ * MySQL 同步编排（阶段 C2，渲染进程）。
+ *
+ * 一轮同步的顺序：
+ *   1. 读出本机数据（含删除标记）与上次游标、基线
+ *   2. 从 MySQL 增量拉取远端行 → 拼成数据集
+ *   3. mergeCloudSyncData 三方合并（基线用空对象：远端每行都是「已合并结果」）
+ *   4. 安全检查通过后写回本机
+ *   5. 与基线比对算差量 → 推送 → 记下新基线与游标
+ *
+ * 这里不碰 SQL：读写全部通过 transport（主进程 IPC）完成。
+ * 也不实现合并规则：直接复用 cloud-sync-engine，避免出现两套口径。
+ */
+
+import {
+  mergeCloudSyncData,
+  type CloudSyncConflict,
+  type CloudSyncDataSet,
+  type CloudSyncMergeSummary
+} from '@shared/cloud-sync-engine'
+import {
+  createRecordIndex,
+  datasetToRecords,
+  diffDatasetForPush,
+  isMysqlSettingsSyncRow,
+  MYSQL_CONFIG_SYNC_RECORD_ID,
+  MYSQL_SETTINGS_SYNC_COLLECTION,
+  recordsToDataset,
+  toRecordIndexKey,
+  type MysqlSyncRecordIndex,
+  type MysqlSyncRecordRow,
+  type MysqlSyncSkippedRecord
+} from '@shared/mysql-sync-protocol'
+import type {
+  MysqlSyncPullRequest,
+  MysqlSyncPullResult,
+  MysqlSyncPushRequest,
+  MysqlSyncPushResult
+} from '@shared/types/mysql-sync'
+import { DatabaseServiceManager } from './database-manager.service'
+import { createAppSettingsBackupIdentity, type BackupDeviceIdentity } from './local-backup.service'
+
+/** 本地状态键：放在 syncMetadata 表里，不参与同步、写回时也保留 */
+export const MYSQL_SYNC_STATE_KEY = 'mysqlSync.state'
+export const MYSQL_SYNC_BASELINE_KEY = 'mysqlSync.baseline'
+
+/** 单轮最多拉多少页，防止远端数据异常时无限循环 */
+const MAX_PULL_PAGES = 50
+const PULL_PAGE_SIZE = 500
+
+export interface MysqlSyncLocalState {
+  workspaceId: string
+  /** 已经读到的远端最大 version */
+  cursor: number
+  lastSyncedAt?: string
+}
+
+export interface MysqlSyncTransport {
+  pull(request: MysqlSyncPullRequest): Promise<MysqlSyncPullResult>
+  push(request: MysqlSyncPushRequest): Promise<MysqlSyncPushResult>
+}
+
+/**
+ * MySQL 通道搬运用户配置所需的最小接口。由 settings-sync.ts 在应用启动时注入，
+ * 避免本模块直接依赖渲染层的设置同步单例（单测可单独注入）。
+ */
+export interface MysqlSettingsSyncProvider {
+  buildOutgoingForTransport(baselineChecksum?: string): Promise<{
+    status: 'ok' | 'unchanged' | 'no-password' | 'no-changes'
+    bytes: Uint8Array | null
+    checksum: string | null
+  }>
+  applyRemoteBytes(bytes: Uint8Array): Promise<{
+    status: string
+    appliedIds: string[]
+    reason?: string
+  }>
+}
+
+let settingsSyncProvider: MysqlSettingsSyncProvider | null = null
+
+/** 注入 MySQL 通道的用户配置搬运器；重复调用以最后一次为准 */
+export function setMysqlSettingsSyncProvider(provider: MysqlSettingsSyncProvider | null): void {
+  settingsSyncProvider = provider
+}
+
+export interface MysqlSyncDatabaseClient {
+  exportAllDataForSync(): Promise<{ success: boolean; data?: CloudSyncDataSet; error?: string; message?: string }>
+  replaceAllData(
+    data: CloudSyncDataSet,
+    options?: { preserveSyncMetadata?: boolean }
+  ): Promise<{ success: boolean; error?: string; message?: string }>
+  getLocalSyncMetadata?<T = any>(key: string): Promise<T | null>
+  setLocalSyncMetadata?<T = any>(key: string, value: T): Promise<void>
+}
+
+export interface MysqlSyncServiceDeps {
+  database?: MysqlSyncDatabaseClient
+  transport?: MysqlSyncTransport
+  identity?: BackupDeviceIdentity
+  /** 用户配置搬运器；不传则使用 setMysqlSettingsSyncProvider 注入的全局实现 */
+  settingsSync?: MysqlSettingsSyncProvider
+  /** 设备名，仅用于在远端标记是谁同步过 */
+  getDeviceName?: () => Promise<string | undefined>
+  now?: () => Date
+}
+
+export interface MysqlSyncRunResult {
+  success: boolean
+  error?: string
+  errorCode?: string
+  /** 本轮读到的远端行数 */
+  pulled: number
+  /** 本轮推送的行数 */
+  pushed: number
+  /** 是否把合并结果写回了本机 */
+  appliedLocal: boolean
+  /** 本轮是否从 MySQL 应用了用户配置 */
+  configApplied?: boolean
+  /** 本轮是否向 MySQL 推送了用户配置 */
+  configPushed?: boolean
+  summary?: CloudSyncMergeSummary
+  /** 需要用户在界面上选择保留哪一方的记录 */
+  conflicts?: CloudSyncConflict[]
+  /** 反序列化失败被跳过的远端行 */
+  skipped?: MysqlSyncSkippedRecord[]
+  cursor?: number
+}
+
+export interface MysqlSyncRunOptions {
+  /** 允许单次合并删掉大量记录（默认拒绝，避免一次错误合并清空数据） */
+  allowMassDeletion?: boolean
+}
+
+/** 设置页展示用的本地进度快照 */
+export interface MysqlSyncLocalStatus {
+  /** 已经读到的远端最大 version */
+  cursor: number
+  lastSyncedAt?: string
+  /** 推送基线里的记录数，用来判断是否已经同步过 */
+  baselineCount: number
+}
+
+/** 合并结果对本机数据的破坏性检查：某个集合要删掉的比例过高时中止 */
+export interface MysqlSyncSafetyReport {
+  blocked: boolean
+  collection?: string
+  localCount?: number
+  mergedCount?: number
+}
+
+/**
+ * 合并结果与当前数据对比，判断是否「像是一次错误合并」。
+ *
+ * 只在大批量减少时拦：比例超过 50% 且绝对数量超过 20 条。用户真的批量删除后
+ * 第一次同步会被拦住，这时用 allowMassDeletion 再跑一次即可。
+ */
+export function checkMysqlSyncSafety(
+  local: CloudSyncDataSet,
+  merged: CloudSyncDataSet
+): MysqlSyncSafetyReport {
+  for (const collection of Object.keys(local)) {
+    if (collection === 'syncTombstones') continue
+    const localList = local[collection]
+    if (!Array.isArray(localList) || localList.length <= 20) continue
+
+    const mergedList = merged[collection]
+    const mergedCount = Array.isArray(mergedList) ? mergedList.length : 0
+    const removed = localList.length - mergedCount
+    if (removed > 20 && removed / localList.length > 0.5) {
+      return { blocked: true, collection, localCount: localList.length, mergedCount }
+    }
+  }
+  return { blocked: false }
+}
+
+/** 按集合统计记录数，用于写回后核对 */
+function countRecords(data: CloudSyncDataSet): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const collection of Object.keys(data || {})) {
+    const list = data[collection]
+    if (Array.isArray(list)) counts.set(collection, list.length)
+  }
+  return counts
+}
+
+export class MysqlSyncService {
+  private readonly databaseRef?: MysqlSyncDatabaseClient
+  private readonly transportRef?: MysqlSyncTransport
+  private readonly settingsSyncRef?: MysqlSettingsSyncProvider
+  private readonly identity: BackupDeviceIdentity
+  private readonly getDeviceName: () => Promise<string | undefined>
+  private readonly now: () => Date
+  private running = false
+
+  constructor(deps: MysqlSyncServiceDeps = {}) {
+    this.databaseRef = deps.database
+    this.transportRef = deps.transport
+    this.settingsSyncRef = deps.settingsSync
+    this.identity = deps.identity || createAppSettingsBackupIdentity()
+    this.getDeviceName = deps.getDeviceName || (async () => {
+      try {
+        return await (globalThis as any)?.electronAPI?.app?.getDeviceName?.()
+      } catch {
+        return undefined
+      }
+    })
+    this.now = deps.now || (() => new Date())
+  }
+
+  private get database(): MysqlSyncDatabaseClient {
+    // 延迟取实例：模块加载期间（单测、Web 初始化前）不应触发数据库初始化
+    return this.databaseRef || (DatabaseServiceManager.getInstance() as unknown as MysqlSyncDatabaseClient)
+  }
+
+  private get transport(): MysqlSyncTransport {
+    if (this.transportRef) return this.transportRef
+    const api = (globalThis as any)?.electronAPI?.mysqlSync
+    if (!api?.pull || !api?.push) {
+      throw new Error('当前环境不支持 MySQL 同步')
+    }
+    return { pull: (request) => api.pull(request), push: (request) => api.push(request) }
+  }
+
+  private get settingsSync(): MysqlSettingsSyncProvider | null {
+    return this.settingsSyncRef ?? settingsSyncProvider
+  }
+
+  /** 正在跑的时候再调用直接返回 busy，避免两轮同步互相覆盖本机数据 */
+  isRunning(): boolean {
+    return this.running
+  }
+
+  async runOnce(options: MysqlSyncRunOptions = {}): Promise<MysqlSyncRunResult> {
+    if (this.running) {
+      return { success: false, error: '同步正在进行中', errorCode: 'busy', pulled: 0, pushed: 0, appliedLocal: false }
+    }
+    this.running = true
+    try {
+      return await this.runInternal(options)
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+        errorCode: 'unknown',
+        pulled: 0,
+        pushed: 0,
+        appliedLocal: false
+      }
+    } finally {
+      this.running = false
+    }
+  }
+
+  private async runInternal(options: MysqlSyncRunOptions): Promise<MysqlSyncRunResult> {
+    const exportResult = await this.database.exportAllDataForSync()
+    if (!exportResult.success || !exportResult.data) {
+      return {
+        success: false,
+        error: exportResult.error || exportResult.message || '读取本机同步数据失败',
+        errorCode: 'local-export',
+        pulled: 0,
+        pushed: 0,
+        appliedLocal: false
+      }
+    }
+
+    const localData = exportResult.data
+    const state = await this.readState()
+    const baseline = await this.readBaseline()
+
+    // 1. 拉取：失败时直接返回，本机数据一个字都不动
+    const pullOutcome = await this.pullAll(state.cursor)
+    if (!pullOutcome.success) {
+      return {
+        success: false,
+        error: pullOutcome.error,
+        errorCode: pullOutcome.errorCode,
+        pulled: 0,
+        pushed: 0,
+        appliedLocal: false,
+        cursor: state.cursor
+      }
+    }
+
+    // 用户配置是一行保留记录，不参与业务数据合并；先拆开，避免把配置当成未知名业务表
+    const configIndexKey = toRecordIndexKey(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID)
+    const configBaseline = baseline[configIndexKey]
+    const configRows = pullOutcome.rows.filter(isMysqlSettingsSyncRow)
+    const remoteRecords = pullOutcome.rows.filter(row => !isMysqlSettingsSyncRow(row))
+    const { data: remoteData, skipped } = recordsToDataset(remoteRecords)
+
+    // 1. 业务数据合并。远端每行已是合并结果，这里没有「共同的祖先」，基线传空对象，
+    //    冲突按记录时间取新的（prefer: 'newer'），并在结果里把冲突带出去。
+    const mergeResult = mergeCloudSyncData(localData, remoteData, {}, { prefer: 'newer' })
+
+    // 2. 没有差异就不写回，避免无意义的整库重写
+    const changed = hasRecordChanges(localData, mergeResult.data)
+    if (changed) {
+      const safety = checkMysqlSyncSafety(localData, mergeResult.data)
+      if (safety.blocked && !options.allowMassDeletion) {
+        return {
+          success: false,
+          error: `合并结果会让「${safety.collection}」从 ${safety.localCount} 条减少到 ${safety.mergedCount} 条，已中止写回`,
+          errorCode: 'safety-blocked',
+          pulled: remoteRecords.length,
+          pushed: 0,
+          appliedLocal: false,
+          summary: mergeResult.summary,
+          conflicts: mergeResult.conflicts,
+          skipped,
+          cursor: state.cursor
+        }
+      }
+
+      const applied = await this.applyMerged(localData, mergeResult.data)
+      if (!applied.success) {
+        return {
+          success: false,
+          error: applied.error,
+          errorCode: 'local-apply',
+          pulled: remoteRecords.length,
+          pushed: 0,
+          appliedLocal: false,
+          summary: mergeResult.summary,
+          conflicts: mergeResult.conflicts,
+          skipped,
+          cursor: state.cursor
+        }
+      }
+    }
+
+    // 3. 用户配置：按版本号取最新的一行，交给设置同步服务解密与冲突裁决。
+    //    配置应用失败只记警告，不回滚已经完成的业务数据同步。
+    const latestConfigRow = configRows.reduce<MysqlSyncRecordRow | null>((latest, row) => {
+      if (!latest || row.version > latest.version) return row
+      return latest
+    }, null)
+    let configApplied = false
+    // 远端配置没成功落到本机时，绝不能把本机配置推上去覆盖远端
+    // （典型场景：本机没有口令，读到远端含密钥的配置后直接回推一份空配置）
+    let configApplyFailed = false
+    if (latestConfigRow && this.settingsSync) {
+      try {
+        const result = await this.settingsSync.applyRemoteBytes(new TextEncoder().encode(latestConfigRow.payload))
+        configApplied = result.status === 'downloaded'
+        if (result.status === 'invalid' || result.status === 'no-password') {
+          configApplyFailed = true
+          console.warn('[mysql-sync] 用户配置未应用:', result.status, result.reason ?? '')
+        }
+      } catch (error) {
+        configApplyFailed = true
+        console.warn('[mysql-sync] 应用用户配置失败:', error)
+      }
+    }
+
+    // 4. 打包本机配置。以远端配置行的 stable checksum 作为基线：远端胜出时不再回声，
+    //    本机较新时 checksum 不同，仍会把新配置推上去。
+    let configBuild: Awaited<ReturnType<MysqlSettingsSyncProvider['buildOutgoingForTransport']>> | null = null
+    if (this.settingsSync) {
+      try {
+        configBuild = await this.settingsSync.buildOutgoingForTransport(
+          latestConfigRow?.contentHash || configBaseline?.contentHash
+        )
+      } catch (error) {
+        console.warn('[mysql-sync] 打包用户配置失败:', error)
+      }
+    }
+
+    // 5. 推送：以「合并后的数据」为准，和基线比差量
+    const nextBaselineSource = changed ? mergeResult.data : localData
+    // 本轮从远端读到的行视作「已经同步过」：它们的 payload 就是远端现状，
+    // 不该因为刚写进本机就被当成本地改动再推回去（否则每台机器都会回声一趟，
+    // 拉到 N 条就又推 N 条，白白翻倍写入量）
+    const pushBaseline: MysqlSyncRecordIndex = {
+      ...baseline,
+      ...createRecordIndex(remoteRecords)
+    }
+    const plan = diffDatasetForPush(nextBaselineSource, pushBaseline, { now: this.now() })
+    const configToPush = !configApplyFailed && configBuild?.status === 'ok' && configBuild.bytes && configBuild.checksum
+      ? {
+          collection: MYSQL_SETTINGS_SYNC_COLLECTION,
+          recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,
+          payload: new TextDecoder().decode(configBuild.bytes),
+          // 这里存明文配置的稳定指纹，不用密文哈希（salt/iv 每次都不同）
+          contentHash: configBuild.checksum,
+          deleted: false
+        }
+      : null
+    if (configToPush) plan.upserts.push(configToPush)
+    let pushed = 0
+    let configPushed = false
+
+    if (plan.upserts.length > 0 || plan.deletes.length > 0) {
+      const deviceId = await this.identity.getDeviceId()
+      const pushResult = await this.transport.push({
+        deviceId,
+        deviceName: await this.getDeviceName(),
+        upserts: plan.upserts,
+        deletes: plan.deletes
+      })
+
+      if (!pushResult.success) {
+        // 本机已经合并好，推送失败不影响本机数据；下次同步会重新算差量
+        return {
+          success: false,
+          error: pushResult.error || '推送失败',
+          errorCode: pushResult.errorCode || 'push',
+          pulled: remoteRecords.length,
+          pushed: 0,
+          appliedLocal: changed,
+          configApplied,
+          summary: mergeResult.summary,
+          conflicts: mergeResult.conflicts,
+          skipped,
+          cursor: state.cursor
+        }
+      }
+      pushed = pushResult.pushed ?? plan.upserts.length + plan.deletes.length
+      configPushed = Boolean(configToPush)
+    }
+
+    // 6. 记状态：基线取本机当前全量（此刻本机与远端一致），游标只前进
+    const nextBaseline = createRecordIndex(datasetToRecords(nextBaselineSource))
+    if (configApplyFailed) {
+      // 基线必须反映远端真实状态；写成本机指纹会掩盖「配置还没恢复」这件事
+      if (latestConfigRow) {
+        nextBaseline[configIndexKey] = {
+          collection: MYSQL_SETTINGS_SYNC_COLLECTION,
+          recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,
+          contentHash: latestConfigRow.contentHash,
+          deleted: false
+        }
+      } else if (configBaseline) {
+        nextBaseline[configIndexKey] = configBaseline
+      }
+    } else if (configBuild?.checksum) {
+      nextBaseline[configIndexKey] = {
+        collection: MYSQL_SETTINGS_SYNC_COLLECTION,
+        recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,
+        contentHash: configBuild.checksum,
+        deleted: false
+      }
+    } else if (configBaseline) {
+      nextBaseline[configIndexKey] = configBaseline
+    }
+    await this.writeBaseline(nextBaseline)
+    // 游标只跟「拉取」走。用推送分配的版本前移会跳过其它设备在这期间写入的行
+    // （我们推送拿到的版本号比它们大），下一轮会把这几条永远漏掉。重复读自己的行无害。
+    const nextCursor = Math.max(state.cursor, pullOutcome.cursor)
+    await this.writeState({
+      workspaceId: state.workspaceId,
+      cursor: nextCursor,
+      lastSyncedAt: this.now().toISOString()
+    })
+
+    return {
+      success: true,
+      pulled: remoteRecords.length,
+      pushed,
+      appliedLocal: changed,
+      configApplied,
+      configPushed,
+      summary: mergeResult.summary,
+      conflicts: mergeResult.conflicts,
+      skipped,
+      cursor: nextCursor
+    }
+  }
+
+  /**
+ * 逐页拉取，直到没有更多或达到页数上限。
+ * 返回成功时 rows 非空即为有远端数据；失败时调用方不得动本机数据。
+ */
+  private async pullAll(sinceVersion: number): Promise<
+    | { success: true; rows: MysqlSyncRecordRow[]; cursor: number }
+    | { success: false; error: string; errorCode?: string }
+  > {
+    const rows: MysqlSyncRecordRow[] = []
+    let cursor = sinceVersion
+
+    for (let page = 0; page < MAX_PULL_PAGES; page++) {
+      const result = await this.transport.pull({ sinceVersion: cursor, limit: PULL_PAGE_SIZE })
+      if (!result.success) {
+        return { success: false, error: result.error || '拉取远端数据失败', errorCode: result.errorCode }
+      }
+
+      if (result.records?.length) {
+        rows.push(...result.records)
+      }
+      cursor = Math.max(cursor, result.cursor ?? cursor)
+      if (!result.hasMore || !result.records?.length) break
+    }
+
+    return { success: true, rows, cursor }
+  }
+
+  private async applyMerged(
+    previous: CloudSyncDataSet,
+    merged: CloudSyncDataSet
+  ): Promise<{ success: boolean; error?: string }> {
+    let result: { success: boolean; error?: string; message?: string }
+    try {
+      result = await this.database.replaceAllData(merged, { preserveSyncMetadata: true })
+    } catch (error) {
+      result = { success: false, error: error instanceof Error ? error.message : String(error) }
+    }
+
+    if (!result.success) {
+      return { success: false, error: result.error || result.message || '合并结果写入本机失败' }
+    }
+
+    // 写回后核对条数，防止「写入成功但数据缺了一块」
+    const verify = await this.database.exportAllDataForSync()
+    if (!verify.success || !verify.data) {
+      await this.database.replaceAllData(previous, { preserveSyncMetadata: true }).catch(() => undefined)
+      return { success: false, error: '写回后校验读取失败，已尝试恢复同步前的数据' }
+    }
+
+    if (!sameRecordCounts(merged, verify.data)) {
+      await this.database.replaceAllData(previous, { preserveSyncMetadata: true }).catch(() => undefined)
+      return { success: false, error: '写回后数据条数不一致，已尝试恢复同步前的数据' }
+    }
+
+    return { success: true }
+  }
+
+  private async readState(): Promise<MysqlSyncLocalState> {
+    const fallback: MysqlSyncLocalState = { workspaceId: '', cursor: 0 }
+    try {
+      const stored = await this.database.getLocalSyncMetadata?.<MysqlSyncLocalState>(MYSQL_SYNC_STATE_KEY)
+      if (!stored) return fallback
+      const cursor = Number(stored.cursor)
+      return {
+        workspaceId: typeof stored.workspaceId === 'string' ? stored.workspaceId : '',
+        cursor: Number.isFinite(cursor) && cursor > 0 ? cursor : 0,
+        lastSyncedAt: stored.lastSyncedAt
+      }
+    } catch {
+      return fallback
+    }
+  }
+
+  private async writeState(state: MysqlSyncLocalState): Promise<void> {
+    try {
+      await this.database.setLocalSyncMetadata?.(MYSQL_SYNC_STATE_KEY, state)
+    } catch (error) {
+      // 游标写不进去只会导致下次重复合并（合并幂等），不该让本轮同步失败
+      console.warn('[mysql-sync] 保存同步进度失败:', error)
+    }
+  }
+
+  private async readBaseline(): Promise<MysqlSyncRecordIndex> {
+    try {
+      const stored = await this.database.getLocalSyncMetadata?.<MysqlSyncRecordIndex>(MYSQL_SYNC_BASELINE_KEY)
+      return stored && typeof stored === 'object' ? stored : {}
+    } catch {
+      return {}
+    }
+  }
+
+  private async writeBaseline(baseline: MysqlSyncRecordIndex): Promise<void> {
+    try {
+      await this.database.setLocalSyncMetadata?.(MYSQL_SYNC_BASELINE_KEY, baseline)
+    } catch (error) {
+      console.warn('[mysql-sync] 保存推送基线失败:', error)
+    }
+  }
+
+  /** 换 workspace 或想强制重推时清空进度 */
+  async resetLocalState(): Promise<void> {
+    await this.writeState({ workspaceId: '', cursor: 0 })
+    await this.writeBaseline({})
+  }
+
+  /**
+   * 读本地同步进度，供设置页展示。
+   * 只读，不触发同步；没有记录时返回全零，界面按「还没同步过」处理。
+   */
+  async getLocalStatus(): Promise<MysqlSyncLocalStatus> {
+    const state = await this.readState()
+    const baseline = await this.readBaseline()
+    return {
+      cursor: state.cursor,
+      lastSyncedAt: state.lastSyncedAt,
+      baselineCount: Object.keys(baseline).length
+    }
+  }
+}
+
+/** 只比条数，不看内容：写回后核对用 */
+function sameRecordCounts(left: CloudSyncDataSet, right: CloudSyncDataSet): boolean {
+  const leftCounts = countRecords(left)
+  const rightCounts = countRecords(right)
+
+  const collections = new Set([...leftCounts.keys(), ...rightCounts.keys()])
+  for (const collection of collections) {
+    if ((leftCounts.get(collection) || 0) !== (rightCounts.get(collection) || 0)) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * 判断合并有没有真的改变数据。
+ *
+ * 不能只看条数：改一个标题、改一段正文条数都不变。这里按记录内容哈希比，
+ * 和推送差量用的是同一套口径。
+ */
+function hasRecordChanges(before: CloudSyncDataSet, after: CloudSyncDataSet): boolean {
+  const left = createRecordIndex(datasetToRecords(before))
+  const right = createRecordIndex(datasetToRecords(after))
+
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
+  for (const key of keys) {
+    const leftEntry = left[key]
+    const rightEntry = right[key]
+    if (!leftEntry || !rightEntry) return true
+    if (leftEntry.contentHash !== rightEntry.contentHash) return true
+    if (leftEntry.deleted !== rightEntry.deleted) return true
+  }
+  return false
+}
+
+export const mysqlSyncService = new MysqlSyncService()
