@@ -1347,6 +1347,7 @@
     "fullBackupExportFailed": "Esportazione del backup completo non riuscita",
     "fullBackupExportSuccess": "Backup completo esportato",
     "fullBackupImportFailed": "Importazione del backup completo non riuscita",
+    "fullBackupImportNeedsLocation": "Nessuna cartella di backup impostata. L'importazione richiede prima uno snapshot di sicurezza: scegli una cartella in Impostazioni → Backup dati e riprova.",
     "fullBackupImportSuccess": "Backup completo importato",
     "getBackupListFailed": "Impossibile ottenere l'elenco dei backup",
     "loadSettingsFailed": "Impossibile caricare le impostazioni",

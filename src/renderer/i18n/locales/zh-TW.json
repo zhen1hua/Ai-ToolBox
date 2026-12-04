@@ -1347,6 +1347,7 @@
     "fullBackupExportFailed": "完整備份匯出失敗",
     "fullBackupExportSuccess": "完整備份已匯出",
     "fullBackupImportFailed": "完整備份匯入失敗",
+    "fullBackupImportNeedsLocation": "還沒設定備份目錄，匯入前需要先做一份保護性備份。請到 設定 → 資料備份 選一個目錄，再重試匯入。",
     "fullBackupImportSuccess": "完整備份已匯入",
     "getBackupListFailed": "取得備份清單失敗",
     "loadSettingsFailed": "載入設定失敗",

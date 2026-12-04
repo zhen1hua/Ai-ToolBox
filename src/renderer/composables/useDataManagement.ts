@@ -223,7 +223,11 @@ export function useDataManagement() {
       return false;
     } catch (err) {
       console.error('导入完整备份失败:', err);
-      error.value = tr('settingsMessages.fullBackupImportFailed');
+      // 这一句是用户唯一能自己解决的一类失败，必须点明该去哪儿设置，
+      // 不能和「文件坏了 / 版本太新」共用一句「导入失败」。
+      error.value = isBackupLocationNotReady(err)
+        ? tr('settingsMessages.fullBackupImportNeedsLocation')
+        : tr('settingsMessages.fullBackupImportFailed');
       return false;
     } finally {
       setLoading('import', false);

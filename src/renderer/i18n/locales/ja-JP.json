@@ -1347,6 +1347,7 @@
     "fullBackupExportFailed": "完全バックアップのエクスポートに失敗しました",
     "fullBackupExportSuccess": "完全バックアップをエクスポートしました",
     "fullBackupImportFailed": "完全バックアップのインポートに失敗しました",
+    "fullBackupImportNeedsLocation": "バックアップ先が未設定です。インポート前に保護用のスナップショットが必要です。設定 → データバックアップ でフォルダを選んでから、もう一度お試しください。",
     "fullBackupImportSuccess": "完全バックアップをインポートしました",
     "getBackupListFailed": "バックアップ一覧の取得に失敗しました",
     "loadSettingsFailed": "設定の読み込みに失敗しました",

@@ -15,6 +15,7 @@ import { useSpecSync } from '~/composables/useSpecSync'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
 import type { PrecheckResult } from '@shared/types/project-backup'
+import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
 
 const message = useMessage()
@@ -201,6 +202,17 @@ async function maybePrecheck(paths: string[]): Promise<boolean> {
   } finally {
     precheckBusy.value = false
   }
+}
+
+/** 起名弹窗里实时显示「这个项目会建成哪个仓库」，避免全中文名悄悄变成哈希。 */
+function draftRepoName(draft: { path: string; name: string }): string {
+  const repo = repoNameFor(draft.name.trim() || 'project', draft.path)
+  const owner = pbGithubLogin.value
+  return owner ? `${owner}/${repo}` : repo
+}
+
+function draftRepoIsOpaque(draft: { path: string; name: string }): boolean {
+  return isOpaqueRepoName(repoNameFor(draft.name.trim() || 'project', draft.path))
 }
 
 /** 预检面板里的时间与大小展示。 */
@@ -1207,12 +1219,24 @@ onMounted(async () => {
     <!-- 首次备份：给项目起名（决定备份文件夹名） -->
     <NModal v-model:show="showNameModal" preset="card" title="给项目起个备份名称" style="width: 560px">
       <p class="ui-help backup-modal__hint">
-        首次备份要确定它在备份目录里的文件夹名（也是 GitHub 仓库名）。之后想换名会丢历史，所以先起好。
+        首次备份要确定它在备份目录里的文件夹名{{ targetGithub ? '（也是 GitHub 仓库名）' : '' }}。之后想换名会丢历史，所以先起好。
       </p>
       <div class="backup-modal__names">
         <div v-for="draft in nameDrafts" :key="draft.path" class="backup-modal__name-row">
-          <span class="backup-modal__name-path">{{ draft.path }}</span>
-          <NInput v-model:value="draft.name" size="small" placeholder="备份名称" />
+          <div class="backup-modal__name-line">
+            <span class="backup-modal__name-path">{{ draft.path }}</span>
+            <NInput v-model:value="draft.name" size="small" placeholder="备份名称" class="backup-modal__name-input" />
+          </div>
+          <div
+            v-if="targetGithub && draft.name.trim()"
+            class="backup-modal__name-repo"
+            :class="{ 'is-opaque': draftRepoIsOpaque(draft) }"
+          >
+            GitHub 上将创建：{{ draftRepoName(draft) }}
+            <template v-if="draftRepoIsOpaque(draft)">
+              · 名字里没有可读的英文，建议改成英文名，否则在 GitHub 上对不上是哪个项目
+            </template>
+          </div>
         </div>
       </div>
       <template #footer>
@@ -1231,6 +1255,16 @@ onMounted(async () => {
             将把 <strong>{{ precheckPath }}</strong> 备份到 GitHub 仓库
             <strong>{{ pbGithubLogin ? `${pbGithubLogin}/` : '' }}{{ precheckResult.repoName }}</strong>
           </p>
+
+          <NAlert v-if="precheckResult.githubError" type="warning" :bordered="false" class="precheck__alert">
+            没能查询 GitHub：{{ precheckResult.githubError }}
+            <template v-if="precheckResult.githubError.includes('Token')">
+              下面只有本机信息，账号里有没有同名仓库<strong>还没确认</strong>。
+            </template>
+            <template v-else>
+              先按本机信息给结论，账号里有没有同名仓库<strong>还没确认</strong>。
+            </template>
+          </NAlert>
 
           <NAlert v-if="precheckResult.git.originFullName" type="info" :bordered="false" class="precheck__alert">
             这个项目本身已经有 GitHub 仓库
@@ -1265,7 +1299,9 @@ onMounted(async () => {
               </span>
             </div>
             <p v-if="precheckResult.candidates.length === 0" class="ui-help">
-              没找到像是同一个项目的旧仓库。可以直接新建。
+              {{ precheckResult.githubError
+                ? '没能读取仓库列表，这一项没有检查。'
+                : '没找到像是同一个项目的旧仓库。可以直接新建。' }}
             </p>
             <div v-for="repo in precheckResult.candidates" :key="repo.fullName" class="precheck__repo">
               <div class="precheck__repo-main">
@@ -1484,9 +1520,14 @@ onMounted(async () => {
 .backup-modal__targets { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border-default); border-radius: var(--radius-small); background: var(--surface-secondary); }
 .backup-modal__hint { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--content-tertiary); }
 .backup-modal__names { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow: auto; margin-top: 10px; }
-.backup-modal__name-row { display: flex; align-items: center; gap: 10px; }
+.backup-modal__name-row { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 8px 0; }
+.backup-modal__name-row + .backup-modal__name-row { border-top: 1px dashed var(--border-default); }
 .backup-modal__name-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--content-tertiary); }
 
+.backup-modal__name-line { display: flex; align-items: center; gap: 10px; }
+.backup-modal__name-input { flex: 0 0 200px; }
+.backup-modal__name-repo { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--content-tertiary); }
+.backup-modal__name-repo.is-opaque { color: var(--accent-warning); }
 .precheck__alert { margin-bottom: 12px; }
 .precheck__section { margin-top: 16px; }
 .precheck__section-title { margin-bottom: 8px; font-size: 13px; font-weight: 500; color: var(--content-primary); }

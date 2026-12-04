@@ -1347,6 +1347,7 @@
     "fullBackupExportFailed": "完整备份导出失败",
     "fullBackupExportSuccess": "完整备份导出成功",
     "fullBackupImportFailed": "完整备份导入失败",
+    "fullBackupImportNeedsLocation": "还没设置备份目录，导入前需要先做一份保护性备份。请到 设置 → 数据备份 选一个目录，再重试导入。",
     "fullBackupImportSuccess": "完整备份导入成功",
     "getBackupListFailed": "获取备份列表失败",
     "loadSettingsFailed": "加载设置失败",

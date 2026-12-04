@@ -1347,6 +1347,7 @@
     "fullBackupExportFailed": "Couldn't export the full backup",
     "fullBackupExportSuccess": "Full backup exported",
     "fullBackupImportFailed": "Couldn't import the full backup",
+    "fullBackupImportNeedsLocation": "No backup folder is set yet. Importing needs a safety snapshot first — pick a folder in Settings → Data backup, then try again.",
     "fullBackupImportSuccess": "Full backup imported",
     "getBackupListFailed": "Couldn't get the backup list",
     "loadSettingsFailed": "Couldn't load settings",

@@ -244,3 +244,43 @@ describe('预检整体', () => {
     expect(result.candidates).toHaveLength(0)
   })
 })
+
+describe('GitHub 查不动时的降级', () => {
+  it('Token 失效：仍然返回本机结论，并说明没查成', async () => {
+    const broken = (async () => json({ message: 'Bad credentials' }, 401)) as unknown as typeof fetch
+    const result = await precheckProject({
+      dir: projA,
+      name: 'alpha',
+      token: 'bad',
+      owner: 'alice',
+      fetchImpl: broken
+    })
+
+    // 本机结论照样有：仓名、根目录、包名都是本地读的
+    expect(result.repoName).toBe('alpha-backup')
+    expect(result.localEntries.length).toBeGreaterThan(0)
+    expect(result.localPackageName).toBeTruthy()
+    // GitHub 侧明确标成「没查成」，而不是「确实没有」
+    expect(result.githubError).toMatch(/Token/)
+    expect(result.candidates).toHaveLength(0)
+    expect(result.exists).toBe(false)
+    expect(result.scanned).toBe(0)
+    // 整段失败时不叠加次级提示，避免信息打架
+    expect(result.warning).toBeNull()
+  })
+
+  it('断网：降级原因带上「连不上」', async () => {
+    const offline = (async () => {
+      throw new Error('fetch failed')
+    }) as unknown as typeof fetch
+    const result = await precheckProject({
+      dir: projA,
+      name: 'alpha',
+      token: 'whatever',
+      owner: 'alice',
+      fetchImpl: offline
+    })
+    expect(result.githubError).toMatch(/连不上 GitHub/)
+    expect(result.repoName).toBe('alpha-backup')
+  })
+})

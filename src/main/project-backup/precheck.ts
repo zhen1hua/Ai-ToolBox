@@ -10,6 +10,7 @@
  */
 
 import {
+  GithubError,
   getRepoFileText,
   getRepoRootEntries,
   getRepoSummary,
@@ -62,6 +63,13 @@ export interface PrecheckResult {
   scanned: number
   /** 非致命问题（限流、候选太多只比了一部分等）。 */
   warning: string | null
+  /**
+   * GitHub 侧没查成的原因（Token 失效、断网、限流）。
+   *
+   * 非空时 `candidates` 为空、`exists` 不可信——只做了本机检查，
+   * 界面必须把这些信息标成「未确认」，不能让用户以为「账号里确实没有旧备份仓」。
+   */
+  githubError: string | null
 }
 
 /** 去掉非字母数字，用于名字相关性判断（`ai-toolbox-backup` → `aitoolboxbackup`）。 */
@@ -163,10 +171,20 @@ export async function precheckProject(options: PrecheckOptions): Promise<Prechec
   const repoName = repoNameFor(name, dir)
   const fullName = `${owner}/${repoName}`
 
-  // 目标仓名是否已存在：单独查一次，比从列表里筛更准（列表可能超过分页上限）。
-  const existingSummary = await getRepoSummary(token, fullName, fetchImpl)
+  let githubError: string | null = null
+  let existingSummary: GithubRepoSummary | null = null
+  let allRepos: GithubRepoSummary[] = []
 
-  const allRepos = await listOwnerRepos(token, { maxPages: options.listPages ?? 3 }, fetchImpl)
+  try {
+    // 目标仓名是否已存在：单独查一次，比从列表里筛更准（列表可能超过分页上限）。
+    existingSummary = await getRepoSummary(token, fullName, fetchImpl)
+    allRepos = await listOwnerRepos(token, { maxPages: options.listPages ?? 3 }, fetchImpl)
+  } catch (error) {
+    // 预检是提示、不是闸门：查不动 GitHub 也照样把本机结论给出去。
+    githubError =
+      error instanceof GithubError ? error.message : `查询 GitHub 失败：${error instanceof Error ? error.message : String(error)}`
+  }
+
   const others = allRepos.filter((repo) => repo.fullName.toLowerCase() !== fullName.toLowerCase())
 
   // 候选池：名字相关的优先，其次是所有备份仓（按最近更新排），避免 API 调用爆炸。
@@ -218,7 +236,9 @@ export async function precheckProject(options: PrecheckOptions): Promise<Prechec
   candidates.sort((left, right) => right.similarity - left.similarity)
 
   let warning: string | null = null
-  if (failed > 0) {
+  if (githubError) {
+    // 整段查询失败时不叠加「部分比对失败」这种次级提示，避免信息打架。
+  } else if (failed > 0) {
     warning = `有 ${failed} 个仓库没能读取内容（可能没有权限或已触发限流），比对结果可能不完整。`
   } else if (queue.length >= compareLimit && backupRepos.length > compareLimit) {
     warning = `账号下备份仓库较多，只比对了最近更新的 ${compareLimit} 个。`
@@ -240,6 +260,7 @@ export async function precheckProject(options: PrecheckOptions): Promise<Prechec
     candidates,
     compared,
     scanned: allRepos.length,
-    warning
+    warning,
+    githubError
   }
 }

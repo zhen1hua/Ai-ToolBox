@@ -8,12 +8,11 @@
  * - 建仓成功后把 `owner/repo` 记进项目配置，之后直接推，不再做存在性判断。
  */
 
+import { repoNameFor, sanitizeRepoName } from '../../shared/repo-name'
+
 const GITHUB_API = 'https://api.github.com'
 /** 出站请求头只能是 ASCII（中文会直接抛 ByteString 错误）。 */
 const USER_AGENT = 'xiaoma-guohe-project-backup'
-/** GitHub 仓库名上限 100，留出后缀余量。 */
-const MAX_REPO_NAME = 80
-
 export type GithubFetch = typeof fetch
 
 export class GithubError extends Error {
@@ -87,33 +86,8 @@ async function ghRequest<T>(
 }
 
 /** 把项目名变成合法的 GitHub 仓库名；中文等非法字符折成 `-`，全被折掉时用路径哈希兜底。 */
-export function sanitizeRepoName(name: string, fallbackSeed = ''): string {
-  const cleaned = name
-    .replace(/[^A-Za-z0-9._-]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^[-.]+/, '')
-    .replace(/[-.]+$/, '')
-    .slice(0, MAX_REPO_NAME)
-
-  if (cleaned.length > 0 && cleaned !== '.' && cleaned !== '..') return cleaned
-
-  // 全中文项目名：用种子哈希给一个稳定且唯一的名字。
-  let hash = 0
-  const seed = `${name}|${fallbackSeed}`
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0
-  }
-  return `project-${hash.toString(16).padStart(8, '0')}`
-}
-
-/**
- * 项目对应的仓库名。统一加 `-backup` 后缀：
- * 备份仓库是整份快照并会强推，跟同名源码仓库混在一起太危险。
- */
-export function repoNameFor(name: string, fallbackSeed = ''): string {
-  const base = sanitizeRepoName(name, fallbackSeed)
-  return `${base}-backup`.slice(0, 100)
-}
+// 仓名派生是纯函数，放在 shared 里让渲染层也能提前显示「会建成什么名字」。
+export { isOpaqueRepoName, repoNameFor, sanitizeRepoName } from '../../shared/repo-name'
 
 /** 读取 token 所属账号。 */
 export async function getGithubLogin(token: string, fetchImpl: GithubFetch = fetch): Promise<string> {
