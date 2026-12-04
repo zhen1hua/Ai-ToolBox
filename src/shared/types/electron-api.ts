@@ -379,6 +379,11 @@ export default interface ElectronApi {
   app: {
     isMacAppStore: boolean
     getVersion: () => Promise<string>
+    /** 检查我们自己仓库（zhen1hua/Ai-ToolBox）的最新 release；主进程带 Token 查，Token 不进渲染层 */
+    checkRelease: () => Promise<
+      | { found: true; release: { tag_name: string; name: string; body: string; html_url: string; published_at: string; prerelease: boolean; draft: boolean } }
+      | { found: false; reason: 'no-release' | 'no-permission' | 'network' | string; message?: string }
+    >
     /** 本机主机名（os.hostname()），用作云同步里的设备名；取不到时为空字符串 */
     getDeviceName: () => Promise<string>
     getPath: (name: string) => Promise<string>

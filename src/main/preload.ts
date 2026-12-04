@@ -344,6 +344,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   app: {
     isMacAppStore: process.mas === true,
     getVersion: () => ipcRenderer.invoke('app:get-version'),
+    // 检查我们自己的仓库有没有发新版本（私有仓库，主进程带备份配置里的 Token 去查）
+    checkRelease: () => ipcRenderer.invoke('app:check-release'),
     getDeviceName: () => ipcRenderer.invoke('app:get-device-name'),
     getPath: (name: string) => ipcRenderer.invoke('app:get-path', name),
     openDownloadPage: (url: string) => ipcRenderer.invoke('app:open-download-page', url),

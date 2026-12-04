@@ -64,10 +64,14 @@ const checkFailed = ref(false);
 let nextAutoCheckAt = 0;
 
 export function useUpdate() {
-  // 私有属性
-  const repoOwner = 'yarin-zhang';
-  const repoName = '小马过河Ai-ToolBox';
-  const githubApiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/releases/latest`;
+  /**
+   * 从 GitHub API 获取最新版本信息。
+   *
+   * 实际请求在主进程（app:check-release）：只查我们自己的仓库 zhen1hua/Ai-ToolBox，
+   * 私有仓库需要备份配置里的 Token，Token 由主进程持有、不进渲染层。
+   * 之前渲染层直连 API 有两个问题：仓库指向原作者 yarin-zhang 名下不存在的名字，
+   * 且中文名放进 User-Agent 请求头会抛 non ISO-8859-1 异常，功能整体失效。
+   */
 
   /**
    * 检查 Electron API 是否可用
@@ -99,22 +103,24 @@ export function useUpdate() {
   };
 
   /**
-   * 从 GitHub API 获取最新版本信息
+   * 从 GitHub API 获取最新版本信息（走主进程 app:check-release，见上方说明）
    */
   const fetchLatestReleaseInfo = async (): Promise<GitHubRelease> => {
     try {
-      const response = await fetch(githubApiUrl, {
-        headers: {
-          'User-Agent': `${repoName}/${await getCurrentVersion()}`,
-          'Accept': 'application/vnd.github.v3+json'
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error(`GitHub API ${response.status} ${response.statusText}`.trim());
+      const api = window.electronAPI?.app;
+      if (!api?.checkRelease) {
+        throw new Error('更新检查通道不可用');
       }
-
-      return await response.json();
+      const result = await api.checkRelease();
+      if (!result.found) {
+        const reasons: Record<string, string> = {
+          'no-release': '仓库还没有发布任何版本',
+          'no-permission': '没有访问发布仓库的权限（先在「设置 → 项目备份」里配置 GitHub Token）',
+          'network': '网络请求失败'
+        };
+        throw new Error(reasons[result.reason] ?? `检查失败（${result.reason}）`);
+      }
+      return result.release;
     } catch (error) {
       console.error('获取最新版本信息失败:', error);
       throw error;

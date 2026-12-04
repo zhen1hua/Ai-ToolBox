@@ -24,6 +24,8 @@ import { registerMysqlSyncIpcHandlers, registerMysqlSyncSettingsSyncIpc } from "
 import { registerLanClipboardIpcHandlers } from "./lan-clipboard-ipc";
 import { registerProjectBackupIpcHandlers } from "./project-backup-ipc";
 import { registerSpecSyncIpcHandlers } from "../spec-sync/spec-sync-ipc";
+import { projectBackupService } from "../project-backup/service";
+import { checkLatestRelease } from "./app-release-checker";
 
 /**
  * IPC 处理器管理器
@@ -230,6 +232,20 @@ class IpcHandlers {
     ipcMain.handle('app:get-version', () => {
       return updateManager.getCurrentVersion();
     });
+
+    // 检查新版本：只查我们自己的仓库（zhen1hua/Ai-ToolBox），不查他人的项目。
+    // 私有仓库匿名请求只会得到 404，所以带上备份配置里的 GitHub Token；
+    // 没配 Token 时按「无法检查」处理，而不是拿原作者的公开仓库凑数。
+    // 逻辑在 app-release-checker.ts（可单测），这里只负责接线。
+    ipcMain.handle('app:check-release', () =>
+      checkLatestRelease({
+        getToken: async () => {
+          const config = await projectBackupService.getConfig();
+          return config.github?.token ?? '';
+        },
+        currentVersion: updateManager.getCurrentVersion()
+      })
+    );
 
     // 导入备份失败时把底层原因落盘：界面只告诉用户「没导入」，具体哪张表/哪个字段
     // 写不进去得能事后查，否则只能靠猜（跨机导入尤其难复现）。
