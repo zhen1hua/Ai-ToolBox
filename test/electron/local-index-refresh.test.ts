@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   LOCAL_INDEX_VERSION,
+  canReuseEntry,
   isCompleteLocalIndex,
   isSameLocalDay,
   needsStartupRebuild,
@@ -130,5 +131,25 @@ describe('本地技能库索引：双缓冲替换', () => {
     ).rejects.toThrow('磁盘满');
     expect(renameSpy).not.toHaveBeenCalled();
     expect(io.files.get(active)).toBe('OLD-COMPLETE');
+  });
+});
+
+describe('canReuseEntry（增量索引指纹判定）', () => {
+  const prev = { mtimeMs: 1000, metaSize: 2048 };
+
+  it('指纹完全一致 → 复用（返回 true）', () => {
+    expect(canReuseEntry(prev, { mtimeMs: 1000, metaSize: 2048 })).toBe(true);
+  });
+
+  it('mtime 变化 → 重读（返回 false）', () => {
+    expect(canReuseEntry(prev, { mtimeMs: 2000, metaSize: 2048 })).toBe(false);
+  });
+
+  it('size 变化 → 重读（返回 false）', () => {
+    expect(canReuseEntry(prev, { mtimeMs: 1000, metaSize: 4096 })).toBe(false);
+  });
+
+  it('无上次条目 → 重读（返回 false）', () => {
+    expect(canReuseEntry(undefined, { mtimeMs: 1000, metaSize: 2048 })).toBe(false);
   });
 });

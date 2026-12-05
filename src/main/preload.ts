@@ -368,8 +368,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     readLegacyData: () => ipcRenderer.invoke('github:readLegacyData'),
   },
   workbuddy: {
-    listSkills: (pageNum?: number, pageSize?: number, categories?: string[]) =>
-      ipcRenderer.invoke('workbuddy:listSkills', { pageNum, pageSize, categories }),
+    listSkills: (pageNum?: number, pageSize?: number, categories?: string[], sortBy?: string, keyword?: string) =>
+      ipcRenderer.invoke('workbuddy:listSkills', { pageNum, pageSize, categories, sortBy, keyword }),
     categoryCounts: (keys: string[]) =>
       ipcRenderer.invoke('workbuddy:categoryCounts', { keys }),
     downloadUrl: (skillId: string) => ipcRenderer.invoke('workbuddy:downloadUrl', skillId),

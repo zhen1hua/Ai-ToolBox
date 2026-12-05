@@ -448,7 +448,9 @@ export default interface ElectronApi {
     listSkills: (
       pageNum?: number,
       pageSize?: number,
-      categories?: string[]
+      categories?: string[],
+      sortBy?: string,
+      keyword?: string
     ) => Promise<{ total: number; skills: import('./database').WbSkillItem[] }>
     /** 商城各分类技能数量（当日缓存：当日首次拉取后缓存，当天不再重算） */
     categoryCounts: (keys: string[]) => Promise<{

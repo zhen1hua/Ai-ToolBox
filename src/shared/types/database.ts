@@ -369,6 +369,11 @@ export interface WbSkillItem {
   categories?: string[];
   source?: string;
   tags?: string[];
+  /**
+   * 使用统计（接口 /skill/list 原样返回）：use_count=使用人数，install_count=安装量。
+   * 实测每条都带；用于卡片双数字展示与 use_count / install_count 排序。
+   */
+  use_stat?: { use_count?: number; install_count?: number };
 }
 
 /** 本地已下载技能库条目（索引式对接 H:\workbuddy，不复制文件） */

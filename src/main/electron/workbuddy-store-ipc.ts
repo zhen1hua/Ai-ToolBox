@@ -27,6 +27,7 @@ import {
 } from './wb-store-enumerate';
 import { appUserAgent } from './app-user-agent';
 import {
+  canReuseEntry,
   isCompleteLocalIndex,
   needsStartupRebuild,
   replaceLocalIndexFile,
@@ -1887,6 +1888,8 @@ interface LocalSkillIndexEntry {
   downloadedAt: number;
   hasSkillMd: boolean;
   mtimeMs: number;
+  /** _meta.json 字节数（增量指纹的一半） */
+  metaSize: number;
 }
 
 /** 索引缓存：进程内复用，避免重复扫描 4 万目录 */
@@ -1988,15 +1991,25 @@ async function readSkillEntry(
   cat: string
 ): Promise<LocalSkillIndexEntry | null> {
   try {
-    const meta = await readJsonFile<{
-      skillId?: unknown;
-      name?: unknown;
-      version?: unknown;
-      categories?: unknown;
-      source?: unknown;
-      downloadedAt?: unknown;
-      pkgHash?: unknown;
-    }>(path.join(dir, '_meta.json'));
+    const metaFile = path.join(dir, '_meta.json');
+    // stat 一次同时拿「是否存在」+ 增量指纹（mtime/size），替代单独的 pathExists
+    let metaStat: import('node:fs').Stats | null = null;
+    try {
+      metaStat = await fsp.stat(metaFile);
+    } catch {
+      metaStat = null;
+    }
+    const meta = metaStat
+      ? await readJsonFile<{
+          skillId?: unknown;
+          name?: unknown;
+          version?: unknown;
+          categories?: unknown;
+          source?: unknown;
+          downloadedAt?: unknown;
+          pkgHash?: unknown;
+        }>(metaFile)
+      : null;
 
     const plugin = await readJsonFile<{
       name?: unknown;
@@ -2033,7 +2046,8 @@ async function readSkillEntry(
       pkgHash: txt(meta?.pkgHash),
       downloadedAt: typeof meta?.downloadedAt === 'number' ? meta.downloadedAt : 0,
       hasSkillMd,
-      mtimeMs: 0,
+      mtimeMs: metaStat ? metaStat.mtimeMs : 0,
+      metaSize: metaStat ? metaStat.size : 0,
     };
   } catch {
     return null;
@@ -2109,7 +2123,50 @@ async function enumerateSkillDirsViaEverything(root: string): Promise<string[] |
 }
 
 /** 扫描本地技能库根目录，构建索引（并发） */
-async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
+/**
+ * 增量索引：若某目录的上次条目存在且 `_meta.json` 指纹（mtime+size）未变，
+ * 复用上次解析结果，省掉该目录的 plugin.json 读取与 SKILL.md 探测。
+ * `_meta.json` 由下载流程写入（含 pkgHash/版本），是技能内容变更最可靠的信号；
+ * 仅有 SKILL.md 正文改动（_meta.json 不变）不会触发重读，可接受。
+ * 指纹变化或无上次条目时返回 null，由调用方走完整 readSkillEntry。
+ */
+async function reuseIfUnchanged(
+  dir: string,
+  oldByDir: Map<string, LocalSkillIndexEntry> | null,
+  cat: string
+): Promise<LocalSkillIndexEntry | null> {
+  if (!oldByDir || oldByDir.size === 0) return null;
+  const prev = oldByDir.get(dir.toLowerCase());
+  if (!prev) return null;
+  let st: import('node:fs').Stats;
+  try {
+    st = await fsp.stat(path.join(dir, '_meta.json'));
+  } catch {
+    return null; // _meta.json 消失/不可访问，走完整读取让其自然判空
+  }
+  if (canReuseEntry(prev, { mtimeMs: st.mtimeMs, metaSize: st.size })) {
+    return { ...prev, categoryDir: cat };
+  }
+  return null;
+}
+
+/** 并发解析候选目录，优先复用指纹未变的上次条目（增量核心） */
+async function readEntriesWithReuse(
+  dirs: { dir: string; folder: string; cat: string }[],
+  oldByDir: Map<string, LocalSkillIndexEntry> | null,
+  concurrency: number
+): Promise<(LocalSkillIndexEntry | null)[]> {
+  return runPool(dirs, concurrency, async (d) => {
+    const reused = await reuseIfUnchanged(d.dir, oldByDir, d.cat);
+    if (reused) return reused;
+    return readSkillEntry(d.dir, d.folder, d.cat);
+  });
+}
+
+async function buildLocalIndex(
+  root: string,
+  prevEntries?: LocalSkillIndexEntry[]
+): Promise<LocalSkillIndexEntry[]> {
   const entries: LocalSkillIndexEntry[] = [];
   const seenDir = new Set<string>();
   const push = (e: LocalSkillIndexEntry | null) => {
@@ -2119,6 +2176,13 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
     seenDir.add(key);
     entries.push(e);
   };
+  // 增量索引：按目录建上次条目映射，供指纹未变时复用
+  const oldByDir = new Map<string, LocalSkillIndexEntry>();
+  if (Array.isArray(prevEntries)) {
+    for (const prev of prevEntries) {
+      if (prev && typeof prev.dir === 'string') oldByDir.set(prev.dir.toLowerCase(), prev);
+    }
+  }
   if (!(await pathExists(root))) return entries;
 
   const rootLow = root.toLowerCase();
@@ -2141,7 +2205,7 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
       dir,
       cat: catOf(dir),
     }));
-    const part = await runPool(dirs, 48, (d) => readSkillEntry(d.dir, d.folder, d.cat));
+    const part = await readEntriesWithReuse(dirs, oldByDir, 48);
     for (const p of part) push(p);
     return entries;
   }
@@ -2168,16 +2232,20 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
     }
     if (skillDirs.length === 0) continue;
 
-    const dirs = skillDirs.map((folder) => ({ folder, dir: path.join(catPath, folder) }));
-    const part = await runPool(dirs, 48, (d) => readSkillEntry(d.dir, d.folder, cat));
+    const dirs = skillDirs.map((folder) => ({
+      folder,
+      dir: path.join(catPath, folder),
+      cat,
+    }));
+    const part = await readEntriesWithReuse(dirs, oldByDir, 48);
     for (const p of part) push(p);
   }
 
   // 平铺技能：{root}/{技能}（单技能安装无分类）
   const flatDirs = categoryDirs
     .filter((name) => name !== '.downloads')
-    .map((folder) => ({ folder, dir: path.join(root, folder) }));
-  const flatPart = await runPool(flatDirs, 48, (d) => readSkillEntry(d.dir, d.folder, ''));
+    .map((folder) => ({ folder, dir: path.join(root, folder), cat: '' }));
+  const flatPart = await readEntriesWithReuse(flatDirs, oldByDir, 48);
   for (const p of flatPart) push(p);
 
   // 兜底：上面固定层级全部落空时，可能存在额外嵌套（如 {root}/skill/{分类}/{技能}，
@@ -2261,8 +2329,11 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
   // 统一并发读取候选（几万个目录时串行 await 会直接卡死）
   // 网络盘单文件读延迟约 150-200ms，串行/低并发会让 4 万目录扫上十几分钟，
   // 这里用较高并发摊平延迟（首轮完成后会落盘缓存，后续秒开）。
-  const firstPass = await runPool(candidates, 96, (c) =>
-    readSkillEntry(c.dir, path.basename(c.dir), c.cat)
+  // 走增量：指纹未变的目录复用上次条目。
+  const firstPass = await readEntriesWithReuse(
+    candidates.map((c) => ({ dir: c.dir, folder: path.basename(c.dir), cat: c.cat })),
+    oldByDir,
+    96
   );
   const misses: { dir: string; cat: string; depth: number }[] = [];
   firstPass.forEach((entry, i) => {
@@ -2288,8 +2359,10 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
         .map((d) => ({ dir: path.join(m.dir, d.name), cat: path.basename(m.dir) }));
     });
     const flat = deeper.flat();
-    const secondPass = await runPool(flat, 48, (c) =>
-      readSkillEntry(c.dir, path.basename(c.dir), c.cat)
+    const secondPass = await readEntriesWithReuse(
+      flat.map((c) => ({ dir: c.dir, folder: path.basename(c.dir), cat: c.cat })),
+      oldByDir,
+      48
     );
     for (const p3 of secondPass) push(p3);
   }
@@ -2393,7 +2466,8 @@ async function getLocalIndex(root: string, force = false): Promise<LocalSkillInd
         return disk.entries;
       }
     }
-    const entries = await buildLocalIndex(root);
+    const prev = await readDiskIndex(root);
+    const entries = await buildLocalIndex(root, prev?.entries);
     const snapshot: LocalIndexSnapshot = { root, builtAt: Date.now(), entries };
     await writeDiskIndex(snapshot);
     if (!localIndexCache || localIndexCache.root === root) localIndexCache = snapshot;
@@ -2417,7 +2491,7 @@ export async function refreshLocalIndexOnStartup(): Promise<void> {
       if (!localIndexCache) localIndexCache = latest;
       return;
     }
-    const entries = await buildLocalIndex(last.root);
+    const entries = await buildLocalIndex(last.root, last.entries);
     if (entries.length === 0) return; // 空结果不覆盖旧索引
     const snapshot: LocalIndexSnapshot = { root: last.root, builtAt: Date.now(), entries };
     await writeDiskIndex(snapshot);
@@ -2610,9 +2684,21 @@ async function installToAgent(
 export function registerWorkbuddyStoreIpcHandlers(): void {
   ipcMain.handle(
     'workbuddy:listSkills',
-    async (_e, payload?: { pageNum?: number; pageSize?: number; categories?: string[] }) => {
+    async (_e, payload?: {
+      pageNum?: number;
+      pageSize?: number;
+      categories?: string[];
+      sortBy?: string;
+      keyword?: string;
+    }) => {
       const cats = Array.isArray(payload?.categories) ? payload!.categories! : undefined;
-      return listSkills(payload?.pageNum ?? 1, payload?.pageSize ?? 50, cats);
+      const sortBy = typeof payload?.sortBy === 'string' && payload!.sortBy!.trim() !== ''
+        ? payload!.sortBy!.trim()
+        : undefined;
+      const keyword = typeof payload?.keyword === 'string' && payload!.keyword!.trim() !== ''
+        ? payload!.keyword!.trim()
+        : undefined;
+      return listSkills(payload?.pageNum ?? 1, payload?.pageSize ?? 50, cats, sortBy, keyword);
     }
   );
 

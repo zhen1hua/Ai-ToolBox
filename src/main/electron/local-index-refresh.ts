@@ -101,3 +101,23 @@ export async function replaceLocalIndexFile<T>(
   await io.writeFile(staging, content, 'utf8');
   await io.rename(staging, activeFile);
 }
+
+/** 增量指纹：目录内 `_meta.json` 的修改时间 + 字节数。二者都不变即视为技能未变。 */
+export interface MetaFingerprint {
+  mtimeMs: number;
+  metaSize: number;
+}
+
+/**
+ * 判断某技能目录能否复用上次索引条目（增量索引核心判定，纯函数）。
+ * prev 不存在、或指纹任一维度变化 → 返回 false（需重读该目录）。
+ * 只用 `_meta.json` 做指纹：它由下载流程写入（含 pkgHash/版本），是内容变更最可靠的信号；
+ * 仅有 SKILL.md 正文改动（_meta.json 不变）不触发重读，可接受。
+ */
+export function canReuseEntry<F extends MetaFingerprint>(
+  prev: F | undefined,
+  cur: MetaFingerprint
+): boolean {
+  if (!prev) return false;
+  return prev.mtimeMs === cur.mtimeMs && prev.metaSize === cur.metaSize;
+}

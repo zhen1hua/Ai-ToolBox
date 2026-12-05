@@ -31,6 +31,8 @@ export interface WbSkillItem {
   category?: string;
   categories?: string[];
   tags?: string[];
+  /** 使用统计（接口原样返回）：use_count=使用人数，install_count=安装量 */
+  use_stat?: { use_count?: number; install_count?: number };
 }
 
 /** 商城目录查询函数（由调用方注入：生产 = listSkills，测试 = 假接口） */
