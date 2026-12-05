@@ -65,7 +65,7 @@ export interface MysqlSyncPushPlan {
 export interface MysqlSyncSkippedRecord {
   collection: string
   recordKey: string
-  reason: 'invalid-payload' | 'invalid-tombstone'
+  reason: 'invalid-payload' | 'invalid-tombstone' | 'unsupported-collection'
 }
 
 /**

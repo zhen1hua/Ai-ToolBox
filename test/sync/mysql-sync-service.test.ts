@@ -64,8 +64,26 @@ class FakeServer {
   }
 }
 
+/**
+ * 生产环境的 exportAllDataForSync 永远带全部集合（空表也是空数组）。
+ * 测试桩也保持一致，否则「本机可写回的集合」这份白名单会被空数据集误判成空。
+ */
+const ALL_SYNC_COLLECTIONS = [
+  'categories', 'prompts', 'promptVariables', 'promptHistories',
+  'aiConfigs', 'quickOptimizationConfigs', 'aiHistory', 'settings', 'syncTombstones',
+  'githubProjects', 'githubCategories', 'installedSkills', 'skillStoreSources', 'specOrigins', 'specLinks'
+]
+
+function withAllCollections(data: CloudSyncDataSet): CloudSyncDataSet {
+  const padded: CloudSyncDataSet = {}
+  for (const collection of ALL_SYNC_COLLECTIONS) {
+    padded[collection] = Array.isArray(data[collection]) ? data[collection] : []
+  }
+  return { ...padded, ...data }
+}
+
 function createDatabase(initial: CloudSyncDataSet) {
-  let current = clone(initial)
+  let current = withAllCollections(clone(initial))
   const metadata = new Map<string, any>()
   const database = {
     exportAllDataForSync: vi.fn(async () => ({ success: true, data: clone(current) })),
@@ -509,5 +527,45 @@ describe('MysqlSyncService 用户配置通道', () => {
     expect(result.configPushed).toBe(false);
     expect(applyRemoteBytes).toHaveBeenCalledTimes(1);
     expect(provider.buildOutgoingForTransport).toHaveBeenCalledWith('cfg-hash-2');
+  });
+});
+
+describe('MysqlSyncService 远端残留集合', () => {
+  it('远端有本机不再同步的集合时不参与合并，同步照常成功', async () => {
+    const server = new FakeServer();
+    await server.push({
+      deviceId: 'other',
+      upserts: [
+        {
+          collection: 'agentProjects',
+          recordKey: 'path:D://old-project',
+          payload: JSON.stringify({ path: 'D://old-project', name: '旧项目' }),
+          contentHash: 'fnv1a32:leftover',
+          deleted: false
+        },
+        {
+          collection: 'prompts',
+          recordKey: 'uuid:remote-1',
+          payload: JSON.stringify(prompt('remote-1', '远端')),
+          contentHash: 'fnv1a32:remote-1',
+          deleted: false
+        }
+      ],
+      deletes: []
+    });
+
+    const { service, getData } = createService({ prompts: [prompt('p-1', '本机')] }, server);
+    const result = await service.runOnce();
+
+    expect(result.success).toBe(true);
+    expect(result.appliedLocal).toBe(true);
+    // 远端残留的 agentProjects 不参与合并，写回的合并结果里根本没有这张表
+    expect((getData() as any).agentProjects).toBeUndefined();
+    expect(result.pulled).toBe(1);
+    expect(
+      (result.skipped || []).some(
+        (item) => item.collection === 'agentProjects' && item.reason === 'unsupported-collection'
+      )
+    ).toBe(true);
   });
 });
