@@ -35,7 +35,7 @@ async function addNamed(svc: ProjectBackupService, projectPath: string): Promise
 function makeService(): ProjectBackupService {
   const store = new ProjectBackupConfigStore({ configPath: path.join(tmp, 'config.json') })
   // internalRoot 指向临时目录：备份目录留空时仓库落这里，测试不碰真实家目录。
-  return new ProjectBackupService(store, undefined, { internalRoot: path.join(tmp, 'internal') })
+  return new ProjectBackupService(store, undefined, { internalRoot: path.join(tmp, 'internal'), pushRetryBaseDelayMs: 1 })
 }
 
 describe('isProjectDue', () => {

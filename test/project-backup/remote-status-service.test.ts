@@ -59,7 +59,7 @@ async function makeRepo(name: string): Promise<string> {
 async function makeService(fetchImpl: typeof fetch): Promise<ProjectBackupService> {
   seq += 1
   const store = new ProjectBackupConfigStore({ configPath: path.join(tmp, `cfg-${seq}.json`) })
-  return new ProjectBackupService(store, fetchImpl, { internalRoot: path.join(tmp, `internal-${seq}`) })
+  return new ProjectBackupService(store, fetchImpl, { internalRoot: path.join(tmp, `internal-${seq}`), pushRetryBaseDelayMs: 1 })
 }
 
 beforeAll(async () => {

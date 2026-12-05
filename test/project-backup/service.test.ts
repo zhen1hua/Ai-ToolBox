@@ -37,7 +37,7 @@ beforeAll(async () => {
   service = new ProjectBackupService(
     new ProjectBackupConfigStore({ configPath: path.join(tmp, 'config.json') }),
     undefined,
-    { internalRoot: path.join(tmp, 'internal') }
+    { internalRoot: path.join(tmp, 'internal'), pushRetryBaseDelayMs: 1 }
   )
   await service.setBackupRoot(path.join(tmp, 'backup'))
   await addNamed(service, projA)

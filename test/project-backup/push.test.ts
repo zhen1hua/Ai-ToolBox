@@ -24,12 +24,12 @@ afterEach(() => {
 })
 
 /** 注入的假 http client：按脚本依次响应。 */
-function fakeHttp(responses: Array<{ throws?: Error; statusCode?: number; statusMessage?: string }>) {
+function fakeHttp(responses: { throws?: Error; statusCode?: number; statusMessage?: string }[]) {
   let call = 0
-  const calls: Array<{ url?: string; headers: Record<string, string> }> = []
+  const calls: { url?: string; headers: Record<string, string>; agent?: unknown }[] = []
   const client = {
-    request: async (req: { url?: string; headers?: Record<string, string> }) => {
-      calls.push({ url: req.url, headers: { ...(req.headers ?? {}) } })
+    request: async (req: { url?: string; headers?: Record<string, string>; agent?: unknown }) => {
+      calls.push({ url: req.url, headers: { ...(req.headers ?? {}) }, agent: req.agent })
       const script = responses[Math.min(call, responses.length - 1)]
       call += 1
       if (script.throws) throw script.throws
@@ -48,7 +48,7 @@ describe('pushBackupToRemote', () => {
     // push 前本地仓库需要有提交（先查本地 refs）。
     await backupProject({ fs, dir: proj, gitdir })
     const { client } = fakeHttp([{ throws: new Error('getaddrinfo ENOTFOUND') }])
-    const result = await pushBackupToRemote({ fs, gitdir, url: 'https://example.com/r.git', http: client as never })
+    const result = await pushBackupToRemote({ fs, gitdir, url: 'https://example.com/r.git', http: client as never, retryBaseDelayMs: 1 })
     expect(result.ok).toBe(false)
     expect(result.error).toContain('ENOTFOUND')
   })
@@ -74,6 +74,57 @@ describe('pushBackupToRemote', () => {
     const basic = Buffer.from('alice:tok-123').toString('base64')
     expect(calls[1].headers.Authorization).toBe(`Basic ${basic}`)
   })
+
+  it('网络超时自动重试：3 次尝试都失败后带重试提示', async () => {
+    await backupProject({ fs, dir: proj, gitdir })
+    const { client, calls } = fakeHttp([{ throws: new Error('Request timed out') }])
+    const result = await pushBackupToRemote({
+      fs,
+      gitdir,
+      url: 'https://example.com/r.git',
+      http: client as never,
+      retryBaseDelayMs: 1
+    })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain('Request timed out')
+    expect(result.error).toContain('已自动重试')
+    // 一次 push 尝试只发 1 个请求（全抛错），3 次尝试 = 3 个请求
+    expect(calls.length).toBe(3)
+  })
+
+  it('非网络类错误不重试：认证类失败一次就返回', async () => {
+    await backupProject({ fs, dir: proj, gitdir })
+    const { client, calls } = fakeHttp([{ throws: new Error('401 Unauthorized: bad credentials') }])
+    const result = await pushBackupToRemote({
+      fs,
+      gitdir,
+      url: 'https://example.com/r.git',
+      http: client as never,
+      retryBaseDelayMs: 1
+    })
+    expect(result.ok).toBe(false)
+    expect(result.error).not.toContain('已自动重试')
+    expect(calls.length).toBe(1)
+  })
+
+  it('注入系统代理 agent：每次尝试的请求都带上 agent', async () => {
+    await backupProject({ fs, dir: proj, gitdir })
+    const { client, calls } = fakeHttp([{ throws: new Error('Request timed out') }])
+    const agent = { dummy: 'proxy-agent' }
+    await pushBackupToRemote({
+      fs,
+      gitdir,
+      url: 'https://example.com/r.git',
+      http: client as never,
+      retryBaseDelayMs: 1,
+      proxyAgent: agent
+    })
+    // 3 次尝试全走注入的 http client；前 2 次带 agent 走代理，最后 1 次直连兜底
+    expect(calls.length).toBe(3)
+    expect(calls[0].agent).toBe(agent)
+    expect(calls[1].agent).toBe(agent)
+    expect(calls[2].agent).toBeUndefined()
+  })
 })
 
 describe('backupProject 集成远端推送', () => {
@@ -84,7 +135,8 @@ describe('backupProject 集成远端推送', () => {
       dir: proj,
       gitdir,
       remote: { url: 'https://example.com/r.git', token: 't' },
-      http: client as never
+      http: client as never,
+      retryBaseDelayMs: 1
     })
     expect(outcome.status).toBe('committed')
     expect(outcome.pushResult).toEqual({ ok: false, error: expect.stringContaining('network down') })

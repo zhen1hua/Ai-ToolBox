@@ -117,6 +117,7 @@
     "@langchain/core": "^0.3.57",
     "@langchain/ollama": "^0.2.1",
     "@langchain/openai": "^0.5.12",
+    "https-proxy-agent": "^7.0.6",
     "isomorphic-git": "^1.44.22",
     "mysql2": "^3.26.0",
     "node-diff3": "^2.0.0",

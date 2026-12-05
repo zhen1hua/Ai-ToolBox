@@ -42,7 +42,7 @@ function makeService(fetchImpl: typeof fetch) {
   return new ProjectBackupService(
     new ProjectBackupConfigStore({ configPath: path.join(tmp, `cfg-${seq}.json`) }),
     fetchImpl,
-    { internalRoot: path.join(tmp, `internal-${seq}`) }
+    { internalRoot: path.join(tmp, `internal-${seq}`), pushRetryBaseDelayMs: 1 }
   )
 }
 
