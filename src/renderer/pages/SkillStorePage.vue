@@ -1372,8 +1372,11 @@ onMounted(async () => {
           >
             <template v-if="wbTotalIsLowerBound">至少</template> {{ wbDisplayTotal.toLocaleString() }} 个技能 · 第 {{ wbPage }}/{{ pageCount }} 页
             <template v-if="!installingAll && syncStats && syncStats.done > 0">
-              <span class="skillstore-page__sync">
-                · Z 盘已下载 {{ syncStats.done.toLocaleString() }} 个
+              <span
+                class="skillstore-page__sync"
+                title="done.jsonl 流水累计：跨机器、跨时间去重后的历史下载总数，包含已删除的技能，不会因删除而减少。与「已下载本地库」的当前有效数口径不同。"
+              >
+                · Z 盘历史累计下载 {{ syncStats.done.toLocaleString() }} 个
                 <template v-if="syncStats.claimed">，{{ syncStats.claimed }} 个正在被其它电脑下载</template>
               </span>
             </template>
@@ -1571,7 +1574,10 @@ onMounted(async () => {
           >
             <template #prefix><NIcon :component="Search" /></template>
           </NInput>
-          <span class="skillstore-page__stats">
+          <span
+            class="skillstore-page__stats"
+            title="本次索引扫描到的当前有效技能目录数，已删除的技能不计入。与远端「Z盘历史累计下载」口径不同。"
+          >
             共 {{ localTotal }} 个 · 第 {{ localPage }}/{{ localPageCount }} 页
           </span>
           <NSpace :size="8" style="margin-left: auto">
