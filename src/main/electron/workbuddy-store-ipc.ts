@@ -18,6 +18,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { getAgentTarget, type AgentTargetDef } from '../../shared/agent-targets';
 import { WB_CATEGORIES, wbCategoryLabel } from '../../shared/wb-categories';
+import {
+  enumerateBucket,
+  WB_ENUMERATE_DEFAULTS,
+  type WbBucketResult,
+  type WbEnumerateConfig,
+  type WbSkillItem,
+} from './wb-store-enumerate';
 import { appUserAgent } from './app-user-agent';
 
 /** promisify execFile：Everything es.exe 查询用 */
@@ -42,20 +49,7 @@ interface WbAccount {
   refreshedAt?: number;
 }
 
-interface WbSkillItem {
-  skill_id: string;
-  name: string;
-  display_name_zh?: string;
-  display_name_en?: string;
-  description?: string;
-  description_zh?: string;
-  version?: string;
-  icon?: string;
-  lifecycle_status?: string;
-  category?: string;
-  categories?: string[];
-  tags?: string[];
-}
+// WbSkillItem 类型已迁移到 ./wb-store-enumerate（顶部 import type），字段保持一致
 
 /** 推给渲染层的账号信息 */
 export interface WbAccountInfo {
@@ -526,25 +520,29 @@ async function wbRequest<T>(endpoint: string, body: Record<string, unknown>): Pr
   );
 }
 
-/** 分页拉取目录（可选按分类筛选 + 换序，服务端支持 categories 数组与 sort_by） */
+/** 分页拉取目录（可选按分类筛选 + 换序 + keyword 切片，服务端支持 categories/sort_by/keyword） */
 async function listSkills(
   pageNum: number,
   pageSize: number,
   categories?: string[],
-  sortBy?: string
+  sortBy?: string,
+  keyword?: string
 ): Promise<{
   total: number;
   skills: WbSkillItem[];
 }> {
   // 服务端实测：分页参数名是 page（不是 pageNum，传 pageNum 会被忽略、恒返回第 1 页）；
   // pageSize 硬上限 20（传更大值实际仍返回 20 条）；total_count 封顶 10000；
-  // 页码上限 500，超出返回空数组。sort_by 支持 updated_at / use_count 换序。
+  // 页码上限 500，超出返回空数组。sort_by 支持 updated_at / use_count / score 换序。
+  // keyword 为模糊全文匹配（名字+描述），返回真实总数（<10000 时可信），支持空格 AND。
   const size = Math.max(1, Math.min(Math.trunc(pageSize) || 20, 20));
   const page = Math.max(1, Math.trunc(pageNum) || 1);
   const body: Record<string, unknown> = { page, pageSize: size };
   const cats = (categories ?? []).filter((c) => typeof c === 'string' && c.trim() !== '');
   if (cats.length > 0) body.categories = cats;
   if (sortBy) body.sort_by = sortBy;
+  const kw = (keyword ?? '').trim();
+  if (kw !== '') body.keyword = kw;
 
   const data = await wbRequest<{ total_count?: number; skills?: WbSkillItem[] }>(
     '/skill/list',
@@ -1325,88 +1323,9 @@ export async function readSyncStats(root: string): Promise<WbSyncStats> {
 }
 
 // ─── 全量枚举 + 指纹去重（一键下载整个商店）─────────────────────────────────
-
-/** 服务端硬限制：单页 20 条、页码上限 500 → 单次查询最多 10000 条 */
-const WB_PAGE_SIZE = 20;
-const WB_MAX_PAGES = 500;
-/** 单桶可达上限 */
-const WB_BUCKET_LIMIT = WB_PAGE_SIZE * WB_MAX_PAGES;
-
-/** 单桶枚举结果 */
-interface WbBucketResult {
-  skills: WbSkillItem[];
-  /** 服务端报告的总数（可能被 10000 封顶） */
-  total: number;
-  /** 是否撞到接口上限（该桶可能仍有未取到的技能） */
-  saturated: boolean;
-}
-
-/**
- * 枚举单个「桶」（一个分类，或全局）。
- * 商城 pageSize 硬上限 20、页码上限 500，所以单桶单次排序最多 10000 条。
- * 服务端支持 sort_by 换序（默认序 / updated_at / use_count 三种顺序互不相同），
- * 对超限的桶换序再取，能显著扩大覆盖面。
- */
-async function enumerateBucketOnce(
-  categories: string[] | undefined,
-  sortBy?: string
-): Promise<{ skills: WbSkillItem[]; total: number }> {
-  const skills: WbSkillItem[] = [];
-  const seen = new Set<string>();
-  let page = 1;
-  let reportedTotal = Number.POSITIVE_INFINITY;
-
-  while (page <= WB_MAX_PAGES && skills.length < reportedTotal) {
-    let r: { total: number; skills: WbSkillItem[] };
-    try {
-      r = await listSkills(page, WB_PAGE_SIZE, categories, sortBy);
-    } catch (e) {
-      // 首页失败向上抛（该桶整体失败）；中途失败保留已取到的部分
-      if (page === 1) throw e;
-      break;
-    }
-    reportedTotal = r.total;
-    let added = 0;
-    for (const s of r.skills) {
-      if (!s?.skill_id || seen.has(s.skill_id)) continue;
-      seen.add(s.skill_id);
-      skills.push(s);
-      added++;
-    }
-    if (added === 0) break; // 无增量，防死循环
-    if (r.skills.length < WB_PAGE_SIZE) break; // 已到末页
-    page++;
-  }
-
-  return { skills, total: reportedTotal === Number.POSITIVE_INFINITY ? 0 : reportedTotal };
-}
-
-/** 换序取数用的排序字段；undefined = 服务端默认序 */
-const WB_SORT_ORDERS: (string | undefined)[] = [undefined, 'updated_at', 'use_count'];
-
-async function enumerateBucket(categories?: string[]): Promise<WbBucketResult> {
-  const merged = new Map<string, WbSkillItem>();
-  let reportedTotal = 0;
-  let hitCap = false;
-
-  for (const sortBy of WB_SORT_ORDERS) {
-    const pass = await enumerateBucketOnce(categories, sortBy);
-    reportedTotal = Math.max(reportedTotal, pass.total);
-    for (const s of pass.skills) if (!merged.has(s.skill_id)) merged.set(s.skill_id, s);
-    // 这一轮没取满 10000，说明该桶已被完整枚举，换序没有增量
-    if (pass.skills.length < WB_BUCKET_LIMIT) break;
-    hitCap = true;
-  }
-
-  const skills = [...merged.values()];
-  // 撞过上限且合并后超过单次上限 → 说明该桶确实多于 1 万条，且仍可能没取全
-  const saturated = hitCap && skills.length > WB_BUCKET_LIMIT;
-  return {
-    skills,
-    total: Math.max(reportedTotal, skills.length),
-    saturated,
-  };
-}
+// 枚举核心（分片 + 换序 + keyword 切片补漏）已抽到 ./wb-store-enumerate（纯算法、可单测）。
+// 服务端硬限制：单页 20 条、页码上限 500、单次查询 total_count 封顶 10000。
+// 这里保留：缓存、跨机锁、进度上报与 IPC 编排。
 
 /** 目录缓存（当日有效）：避免每次一键下载都花十几分钟重新枚举 */
 interface WbCatalogCache {
@@ -1417,6 +1336,8 @@ interface WbCatalogCache {
   machine?: string;
   /** 枚举完成时间 */
   builtAt?: number;
+  /** true = 尚未枚举完的中间快照（中断/进行中落盘），下次可先用作部分清单 */
+  partial?: boolean;
 }
 
 function catalogCachePath(root?: string): string {
@@ -1453,6 +1374,7 @@ async function writeCatalogCache(cacheFile: string, entry: WbCatalogCache): Prom
         saturated: entry.saturated,
         machine: entry.machine,
         builtAt: entry.builtAt,
+        partial: entry.partial ?? false,
       }),
       'utf8'
     );
@@ -1507,6 +1429,8 @@ export interface WbCatalogResult {
   cached: boolean;
   /** 实际枚举耗时 */
   elapsedMs: number;
+  /** true = 来自尚未枚举完的中间快照 */
+  partial?: boolean;
 }
 
 /**
@@ -1516,9 +1440,12 @@ export interface WbCatalogResult {
  * 直接全量翻页永远只能拿到前 1 万条 —— 这就是「一键下载只下 1 万个、
  * 再点还是同一万个」的根因。
  *
- * 解法：按 15 个官方分类逐个分片查询（各分片独立计数，互不挤占 10000 额度），
- * 再按 skill_id 去重合并；另有全局桶兜底（分类字段缺失的极端情况）。
- * 实测 15 片去重后 62,469 个技能，且所有技能都至少有一个分类。
+ * 解法（两步）：
+ * 1. 按 15 个官方分类逐个分片查询（各分片独立计数，互不挤占 10000 额度），
+ *    每片再按 4 种排序换序取数去重合并；另有全局桶兜底（分类字段缺失的极端情况）；
+ * 2. 仍顶到上限的分片（服务端有 6 个分类已超 1 万条），用 keyword 单字符切片补漏
+ *    （字符集从语料动态收集，按新条目产出率优先续页，详见 ./wb-store-enumerate）。
+ * 实测（2026-12-05）：分类计数之和已达 108,167 且 6 个分类顶到 10000，仅靠分片覆盖不了。
  */
 export async function enumerateAllSkills(
   categories?: string[],
@@ -1527,6 +1454,8 @@ export async function enumerateAllSkills(
     /** 技能根目录：传入则清单缓存落在该盘的 .wb-sync 下，与其它电脑共用 */
     rootDir?: string;
     onProgress?: (done: number, total: number, label: string) => void;
+    /** 枚举参数覆盖（测试/调优用；默认走 WB_ENUMERATE_DEFAULTS） */
+    config?: Partial<WbEnumerateConfig>;
   }
 ): Promise<WbCatalogResult> {
   const t0 = Date.now();
@@ -1543,6 +1472,7 @@ export async function enumerateAllSkills(
         saturated: Array.isArray(cached.saturated) ? cached.saturated : [],
         cached: true,
         elapsedMs: Date.now() - t0,
+        partial: cached.partial === true,
       };
     }
     // 共享盘上另一台机正在枚举：等它写完直接复用，避免重复打接口
@@ -1557,6 +1487,7 @@ export async function enumerateAllSkills(
             saturated: Array.isArray(waited.saturated) ? waited.saturated : [],
             cached: true,
             elapsedMs: Date.now() - t0,
+            partial: waited.partial === true,
           };
         }
       }
@@ -1588,10 +1519,24 @@ async function enumerateAndCache(
   categories: string[] | undefined,
   cacheFile: string,
   isFullStore: boolean,
-  opts: { force?: boolean; rootDir?: string; onProgress?: (done: number, total: number, label: string) => void } | undefined,
+  opts: {
+    force?: boolean;
+    rootDir?: string;
+    onProgress?: (done: number, total: number, label: string) => void;
+    config?: Partial<WbEnumerateConfig>;
+  } | undefined,
   releaseLock: (() => Promise<void>) | undefined,
   t0: number
 ): Promise<WbCatalogResult> {
+  const cfg: WbEnumerateConfig = { ...WB_ENUMERATE_DEFAULTS, ...opts?.config };
+  const listFn = (args: {
+    page: number;
+    pageSize: number;
+    categories?: string[];
+    sortBy?: string;
+    keyword?: string;
+  }) => listSkills(args.page, args.pageSize, args.categories, args.sortBy, args.keyword);
+
   const buckets: { key: string; cats?: string[] }[] = isFullStore
     ? [
         ...WB_CATEGORIES.map((c) => ({ key: c.key, cats: [c.key] })),
@@ -1605,26 +1550,49 @@ async function enumerateAndCache(
   let finished = 0;
   let cursor = 0;
 
+  /** 每完成一个桶就落盘当日缓存：中断/崩溃后至少保住已枚举的部分 */
+  const flushCache = (partial: boolean) => {
+    if (!isFullStore) return;
+    void writeCatalogCache(cacheFile, {
+      date: localDateKey(),
+      skills: [...merged.values()],
+      saturated: [...saturated],
+      machine: machineId(),
+      builtAt: Date.now(),
+      partial,
+    });
+  };
+
   const worker = async () => {
     while (true) {
       const i = cursor++;
       if (i >= totalBuckets) return;
       const b = buckets[i];
+      const label = wbCategoryLabel(b.key) || b.key;
       try {
-        const res = await enumerateBucket(b.cats);
+        const res = await enumerateBucket(listFn, b.cats, cfg, (sliceLabel) => {
+          // 切片阶段进度：桶数不变，仅刷新 label，避免进度条长时间不动
+          opts?.onProgress?.(finished, totalBuckets, `${label} · ${sliceLabel}`);
+        });
         for (const s of res.skills) {
           if (!merged.has(s.skill_id)) merged.set(s.skill_id, s);
         }
         if (res.saturated) saturated.push(b.key);
+        if (res.gaps.length > 0) {
+          console.warn(
+            `[WorkBuddy] 分类 ${b.key} 深度枚举完成，仍有 ${res.gaps.length} 个切片未能穷尽（接口上限/预算）`
+          );
+        }
+        flushCache(finished + 1 < totalBuckets);
       } catch (e) {
         // 单个分类失败不影响其它分片
         console.warn(`[WorkBuddy] 分类 ${b.key} 枚举失败：`, e instanceof Error ? e.message : e);
       }
       finished++;
-      opts?.onProgress?.(finished, totalBuckets, wbCategoryLabel(b.key) || b.key);
+      opts?.onProgress?.(finished, totalBuckets, label);
     }
   };
-  // 并发 4：每个分类最多 3 轮换序，实测约 10 分钟（上万次请求）
+  // 并发 4：换序 + 切片动辄上万次请求，实测全程约 10 分钟～数小时（视饱和分片数量）
   try {
     await Promise.all(Array.from({ length: Math.min(4, totalBuckets) }, () => worker()));
   } finally {
@@ -1639,6 +1607,7 @@ async function enumerateAndCache(
       saturated,
       machine: machineId(),
       builtAt: Date.now(),
+      partial: false,
     });
   }
   return { skills, saturated, cached: false, elapsedMs: Date.now() - t0 };

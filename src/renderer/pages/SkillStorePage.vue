@@ -871,7 +871,7 @@ async function handleInstallAll(category?: string) {
     syncStats.value = res.sync ?? null
     throttleHits.value = res.throttled ?? 0
     const saturatedNote = res.saturated?.length
-      ? `；${res.saturated.length} 个分类已超接口上限（单分类单次最多 1 万条），可换天再跑补齐`
+      ? `；${res.saturated.length} 个分类仍有缺口（接口单查上限 1 万条，深度枚举后仍未能穷尽），可换天再跑补齐`
       : ''
     const busyNote = res.busy ? `，${res.busy} 个正被其它电脑下载已跳过` : ''
     // 服务端限流过就提示一次：说明速率档位可以再降一档
