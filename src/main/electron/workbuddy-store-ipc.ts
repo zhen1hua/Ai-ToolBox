@@ -1346,11 +1346,22 @@ function catalogCachePath(root?: string): string {
   return path.join(homeDir(), '.wb-switch', 'skill-catalog.json');
 }
 
+/** 缓存可用性判定（纯函数，可单测）：仅当日、非空、非 partial 的完整缓存可用。 */
+export function isUsableCatalogCache(
+  data: WbCatalogCache | null,
+  today = localDateKey()
+): data is WbCatalogCache {
+  if (!data || data.date !== today || !Array.isArray(data.skills) || data.skills.length === 0) {
+    return false;
+  }
+  // 深度枚举动辄数小时，中途落盘的 partial 缓存不完整——必须重新枚举，
+  // 否则会把半份清单当全量下载且无从告知用户。
+  return data.partial !== true;
+}
+
 async function readCatalogCache(cacheFile: string): Promise<WbCatalogCache | null> {
   const data = await readJsonFile<WbCatalogCache>(cacheFile);
-  if (!data || data.date !== localDateKey() || !Array.isArray(data.skills)) return null;
-  if (data.skills.length === 0) return null;
-  return data;
+  return isUsableCatalogCache(data) ? data : null;
 }
 
 async function writeCatalogCache(cacheFile: string, entry: WbCatalogCache): Promise<void> {
@@ -1549,18 +1560,26 @@ async function enumerateAndCache(
   const saturated: string[] = [];
   let finished = 0;
   let cursor = 0;
+  // 4 个 worker 并发完成桶，写入必须串行：writeCatalogCache 内部用同一个
+  // tmp 文件（cacheFile.tmp-machineId），并发写会互相覆盖且旧快照可能最后
+  // rename 回来。用 Promise 链排队，最后 await 完整版。
+  let cacheWriteChain: Promise<void> = Promise.resolve();
 
   /** 每完成一个桶就落盘当日缓存：中断/崩溃后至少保住已枚举的部分 */
   const flushCache = (partial: boolean) => {
     if (!isFullStore) return;
-    void writeCatalogCache(cacheFile, {
-      date: localDateKey(),
-      skills: [...merged.values()],
-      saturated: [...saturated],
-      machine: machineId(),
-      builtAt: Date.now(),
-      partial,
-    });
+    const snapshot = [...merged.values()];
+    const sat = [...saturated];
+    cacheWriteChain = cacheWriteChain.then(() =>
+      writeCatalogCache(cacheFile, {
+        date: localDateKey(),
+        skills: snapshot,
+        saturated: sat,
+        machine: machineId(),
+        builtAt: Date.now(),
+        partial,
+      })
+    );
   };
 
   const worker = async () => {
@@ -1601,6 +1620,7 @@ async function enumerateAndCache(
 
   const skills = [...merged.values()];
   if (isFullStore) {
+    await cacheWriteChain; // 等所有中途快照写完，再写最终完整版
     await writeCatalogCache(cacheFile, {
       date: localDateKey(),
       skills,

@@ -213,6 +213,20 @@ describe('enumerateBucket 单次上限边界', () => {
   });
 });
 
+describe('目录缓存完整性', () => {
+  it('partial 缓存不可当完整清单复用（防止半份清单被静默下载）', async () => {
+    const { isUsableCatalogCache } = await import('../../src/main/electron/workbuddy-store-ipc');
+    const today = '2026-12-05';
+    const base = { date: today, skills: [{ skill_id: 'a', name: 'A' }], saturated: [] };
+    expect(isUsableCatalogCache({ ...base, partial: true }, today)).toBe(false);
+    expect(isUsableCatalogCache({ ...base, partial: false }, today)).toBe(true);
+    expect(isUsableCatalogCache(base, today)).toBe(true);
+    expect(isUsableCatalogCache({ ...base }, '2026-12-06')).toBe(false);
+    expect(isUsableCatalogCache({ ...base, skills: [] }, today)).toBe(false);
+    expect(isUsableCatalogCache(null, today)).toBe(false);
+  });
+});
+
 describe('分页契约（防止服务端上限变化时静默截断）', () => {
   it('每页请求都不超过服务端硬上限 20 条、页码不超过 500', async () => {
     const { enumerateAllSkills } = await import('../../src/main/electron/workbuddy-store-ipc');

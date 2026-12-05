@@ -666,9 +666,12 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '项目名',
     key: 'name',
-    // 不给固定宽度：项目名和简介两列弹性伸缩，吃掉窗口多出来的空间。
-    minWidth: savedWidth('name') ?? 180,
-    ...(savedWidth('name') ? { width: savedWidth('name'), resizable: true, onResizeWidth: onColResize('name') } : {}),
+    // 始终给固定宽度 + resizable：否则 naive-ui 不在该列右边缘渲染拖拽把手，
+    // 用户看到「项目名和开发工具之间没有间隔」，两列之间无法调宽。
+    width: savedWidth('name') ?? 180,
+    minWidth: 120,
+    resizable: true,
+    onResizeWidth: onColResize('name'),
     render: (row) => h('div', { style: 'display:flex;flex-direction:column' }, [
       h('strong', row.name),
       h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, row.path),
@@ -805,8 +808,10 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
   {
     title: '项目简介',
     key: 'intro',
-    minWidth: savedWidth('intro') ?? 140,
-    ...(savedWidth('intro') ? { width: savedWidth('intro'), resizable: true, onResizeWidth: onColResize('intro') } : {}),
+    width: savedWidth('intro') ?? 140,
+    minWidth: 100,
+    resizable: true,
+    onResizeWidth: onColResize('intro'),
     ellipsis: {
       // 固定宽度 + 强制换行，交给 naive-ui follower 的 flip/shift 做边界检测，
       // 避免长简介单行铺满屏幕、超出窗口边界。
