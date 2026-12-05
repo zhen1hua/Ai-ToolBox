@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed, watch, h } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick, h } from 'vue'
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
   NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
@@ -7,10 +7,10 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
-import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff, History, CloudDownload } from '@vicons/tabler'
+import { Refresh, Trash, Folder, Bolt, Pencil, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff, History, CloudDownload } from '@vicons/tabler'
 import { api } from '~/lib/api'
 import { streamGeneration } from '~/lib/utils/ai-request'
-import { useAgentProjects } from '~/composables/useAgentProjects'
+import { useAgentProjects, displayName, isGenericName } from '~/composables/useAgentProjects'
 import type { AgentProjectRow } from '~/composables/useAgentProjects'
 import { useProjectBackup, pathKey } from '~/composables/useProjectBackup'
 import { useSpecSync } from '~/composables/useSpecSync'
@@ -41,6 +41,7 @@ const {
   clearEmptyProjects,
   setActiveTool,
   setIntro,
+  setCustomName,
   recalcSizes,
   humanSize,
 } = useAgentProjects()
@@ -109,20 +110,31 @@ const colWidths = ref<Record<string, number>>({ ...savedUiState.colWidths })
 
 const feed = useStatusBarFeed()
 
+// 拖列宽时 colWidths 会每帧变化，攒一下再落盘，避免拖动过程中反复写 localStorage
+let uiStateSaveTimer: ReturnType<typeof setTimeout> | null = null
+function flushUiState(): void {
+  if (uiStateSaveTimer) {
+    clearTimeout(uiStateSaveTimer)
+    uiStateSaveTimer = null
+  }
+  try {
+    const state: AgentProjectsUiState = {
+      navCollapsed: navCollapsed.value,
+      activeTool: String(activeTool.value),
+      searchText: searchText.value,
+      colWidths: { ...colWidths.value },
+    }
+    localStorage.setItem(UI_STATE_KEY, JSON.stringify(state))
+  } catch {
+    // localStorage 不可用时界面状态存不进去就算了，不影响功能。
+  }
+}
+
 watch(
   [navCollapsed, activeTool, searchText, colWidths],
   () => {
-    try {
-      const state: AgentProjectsUiState = {
-        navCollapsed: navCollapsed.value,
-        activeTool: String(activeTool.value),
-        searchText: searchText.value,
-        colWidths: { ...colWidths.value },
-      }
-      localStorage.setItem(UI_STATE_KEY, JSON.stringify(state))
-    } catch {
-      // localStorage 不可用时界面状态存不进去就算了，不影响功能。
-    }
+    if (uiStateSaveTimer) clearTimeout(uiStateSaveTimer)
+    uiStateSaveTimer = setTimeout(flushUiState, 300)
   },
   { deep: true }
 )
@@ -135,6 +147,12 @@ if (savedUiState.activeTool && savedUiState.activeTool !== 'all') {
 
 const showIntroModal = ref(false)
 const introTarget = ref<AgentProject | null>(null)
+/** 弹窗里的显示名（保存时才写 custom_name） */
+const introName = ref('')
+/** 名称输入框：双击改名打开弹窗后自动聚焦，键盘可直接输入 */
+const introNameRef = ref<{ focus: () => void } | null>(null)
+/** 弹窗形态：已有简介默认展示，没有简介默认编辑；展示态点「编辑」切到编辑态 */
+const introMode = ref<'view' | 'edit'>('edit')
 const introText = ref('')
 const isGeneratingIntro = ref(false)
 const cleaningTemp = ref(false)
@@ -535,12 +553,14 @@ function openDrawer(row: AgentProject) {
 }
 
 
-/** 搜索按项目名 / 路径 / 简介过滤，与左侧工具分类叠加 */
+/** 搜索按显示名 / 原名 / 路径 / 简介过滤，与左侧工具分类叠加 */
 const searchedProjects = computed(() => {
   const q = searchText.value.trim().toLowerCase()
   if (!q) return filteredProjects.value
   return filteredProjects.value.filter((p) =>
-    [p.name, p.path, p.intro || ''].some((s) => s.toLowerCase().includes(q))
+    [displayName(p), p.custom_name || '', p.name, p.path, p.intro || ''].some((s) =>
+      s.toLowerCase().includes(q)
+    )
   )
 })
 
@@ -656,15 +676,16 @@ async function checkEnv(force = false) {
 const hasFileCount = computed(() => filteredProjects.value.some((p) => (p.file_count ?? 0) > 0))
 
 // ─── 列宽自定义：拖过的列用保存的宽度，没拖过的用默认 ────────────────────
-/** 取用户保存的列宽；没有返回 undefined（走默认宽度）。 */
+/**
+ * 取用户保存的列宽；没有返回 undefined（走默认宽度）。
+ *
+ * 注意读的是**非响应式快照**：naive-ui 拖拽时列宽由它内部的 resizableWidths 负责，
+ * 若这里跟着 colWidths 变，columns 会在拖动过程中每帧重建，导致表头重渲染、拖动抖动。
+ * 保存下来的宽度只用于「下次打开时作为初始列宽」。
+ */
+const initialColWidths: Record<string, number> = { ...savedUiState.colWidths }
 function savedWidth(key: string): number | undefined {
-  return colWidths.value[key]
-}
-/** 生成 onResizeWidth 回调：拖拽结束写回 colWidths（自动持久化 + 同步）。 */
-function onColResize(key: string) {
-  return (width: number) => {
-    colWidths.value = { ...colWidths.value, [key]: Math.max(40, Math.round(width)) }
-  }
+  return initialColWidths[key]
 }
 
 const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
@@ -683,18 +704,37 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
     width: savedWidth('name') ?? 180,
     minWidth: 120,
     resizable: true,
-    onResizeWidth: onColResize('name'),
-    render: (row) => h('div', { style: 'display:flex;flex-direction:column' }, [
-      h('strong', row.name),
-      h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, row.path),
-    ]),
+    render: (row) => {
+      const shown = displayName(row)
+      // 起过中文名时，副标题保留原目录名，方便认出这是哪个目录、也方便判断 AI 起得对不对
+      const sub = shown !== row.name ? `${row.name} · ${row.path}` : row.path
+      const remote = row.sourceKind === 'remote'
+      return h(
+        'div',
+        {
+          style: 'display:flex;flex-direction:column',
+          // 双击项目名直接改名：入口比藏在「简介」按钮里直观得多
+          title: remote ? `来自 ${row.sourceDeviceName}，只能查看` : '双击修改显示名',
+          onDblclick: () => {
+            if (!remote) openIntroModal(row)
+          },
+        },
+        [
+          h('strong', shown),
+          h(
+            'span',
+            { style: 'font-size:11px;color:var(--n-text-color-3);word-break:break-all' },
+            sub
+          ),
+        ]
+      )
+    },
   },
   {
     title: '来源',
     key: 'source',
     width: savedWidth('source') ?? 96,
     resizable: true,
-    onResizeWidth: onColResize('source'),
     render: (row) =>
       h(
         NTag,
@@ -715,7 +755,6 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
     key: 'tools',
     width: savedWidth('tools') ?? 110,
     resizable: true,
-    onResizeWidth: onColResize('tools'),
     render: (row) =>
       row.tools.map((t) =>
         h(NTag, { size: 'small', style: 'margin-right:4px', type: 'info' }, { default: () => t })
@@ -726,7 +765,6 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
     key: 'size_bytes',
     width: savedWidth('size_bytes') ?? 88,
     resizable: true,
-    onResizeWidth: onColResize('size_bytes'),
     sorter: (a, b) => a.size_bytes - b.size_bytes,
     render: (row) => humanSize(row.size_bytes),
   },
@@ -736,7 +774,6 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
         key: 'file_count',
         width: savedWidth('file_count') ?? 64,
         resizable: true,
-        onResizeWidth: onColResize('file_count'),
         render: (row: AgentProject) =>
           row.file_count != null && row.file_count > 0 ? row.file_count.toLocaleString() : '-',
       }]
@@ -746,7 +783,6 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
     key: 'modified',
     width: savedWidth('modified') ?? 108,
     resizable: true,
-    onResizeWidth: onColResize('modified'),
     sorter: (a, b) => new Date(a.modified).getTime() - new Date(b.modified).getTime(),
     render: (row) => {
       if (!row.modified) return '-'
@@ -762,7 +798,6 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
     key: 'specStatus',
     width: savedWidth('specStatus') ?? 92,
     resizable: true,
-    onResizeWidth: onColResize('specStatus'),
     render: (row) => {
       const s = specStatus(row.path)
       if (!s || s.type === 'none') return h(NTag, { size: 'small', bordered: false }, { default: () => '未同步' })
@@ -777,7 +812,6 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
     key: 'backup',
     width: savedWidth('backup') ?? 150,
     resizable: true,
-    onResizeWidth: onColResize('backup'),
     // 本地备份状态 + 是否最新（对照「远端」列）。去向勾选走工具栏「Git 备份」弹窗。
     render: (row) => {
       const item = pb.itemFor(row.path)
@@ -824,7 +858,6 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
     key: 'remote',
     width: savedWidth('remote') ?? 84,
     resizable: true,
-    onResizeWidth: onColResize('remote'),
     render: (row) => {
       const badge = remoteBadge(row.path)
       if (!badge) {
@@ -835,39 +868,6 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
         NTag,
         { size: 'small', type: badge.type, bordered: false, title: badge.title, style: 'cursor:help' },
         { default: () => badge.text }
-      )
-    },
-  },
-  {
-    title: '项目简介',
-    key: 'intro',
-    width: savedWidth('intro') ?? 140,
-    minWidth: 100,
-    resizable: true,
-    onResizeWidth: onColResize('intro'),
-    ellipsis: {
-      // 固定宽度 + 强制换行，交给 naive-ui follower 的 flip/shift 做边界检测，
-      // 避免长简介单行铺满屏幕、超出窗口边界。
-      tooltip: {
-        placement: 'top',
-        flip: true,
-        width: 420,
-        contentStyle: {
-          whiteSpace: 'normal',
-          wordBreak: 'break-word',
-          overflowWrap: 'anywhere',
-          lineHeight: '1.6',
-        },
-      },
-    },
-    render: (row) => {
-      if (row.sourceKind === 'remote') {
-        return h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, '仅查看')
-      }
-      return h(
-        'span',
-        { style: 'font-size:13px;color:var(--n-text-color-2)' },
-        row.intro || '（点击「简介」生成）'
       )
     },
   },
@@ -917,14 +917,75 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
   },
 ])
 
+/** 各列宽度之和（以 columns 里的 width 为准）。 */
+function sumColumnWidths(): number {
+  return columns.value.reduce((sum, col) => {
+    const w = (col as { width?: number | string }).width
+    return sum + (typeof w === 'number' ? w : 0)
+  }, 0)
+}
+
+/**
+ * 表格总宽 = 各列宽度之和。
+ *
+ * 不能写死：table-layout: fixed 下，table 宽度大于列宽总和时，浏览器会把富余的那部分
+ * 按比例摊给每一列；于是拖动任意一列，富余重新分配，所有列的视觉宽度都跟着跳
+ * —— 这就是「拖一处、处处变」的根源。总宽与列宽之和严格相等，拖一列才只变一列。
+ *
+ * 用 ref 而不是 computed：拖动中由 handleUnstableColumnResize 直接增减总宽，
+ * 避免 columns 跟着重建（columns 重建会让表头重渲染、拖动发抖）。
+ */
+const tableScrollX = ref(sumColumnWidths())
+
+// 列集合本身变化（例如出现文件数列）时，重算一次基准总宽
+watch(hasFileCount, () => {
+  tableScrollX.value = sumColumnWidths()
+})
+
+/**
+ * naive-ui 拖拽列宽的官方回调（column 级的 onResizeWidth 在 2.44 并不存在）。
+ * 这里只做两件事：把总宽同步到新列宽；把宽度记进 colWidths 供下次打开使用。
+ */
+function handleUnstableColumnResize(
+  _resizedWidth: number,
+  limitedWidth: number,
+  column: { key?: string | number },
+  getColumnWidth: (key: string | number) => number | undefined
+): void {
+  if (!column || !('key' in column) || column.key == null) return
+  const key = String(column.key)
+  const next = Math.max(40, Math.round(limitedWidth))
+  // 回调触发时 naive 内部还没写入新宽度，此刻取到的就是改之前的宽度
+  const prev = Math.round(getColumnWidth(column.key) ?? initialColWidths[key] ?? next)
+  if (prev !== next) {
+    tableScrollX.value += next - prev
+  }
+  if (colWidths.value[key] !== next) {
+    colWidths.value = { ...colWidths.value, [key]: next }
+  }
+}
+
 function openFolder(path: string) {
   window.electronAPI?.agentProjects?.open(path)
 }
 
-function openIntroModal(row: AgentProject) {
+async function openIntroModal(row: AgentProject) {
   introTarget.value = row
+  introName.value = displayName(row)
   introText.value = row.intro || ''
+  // 有简介就先给人看，没有就直接进编辑——同一个弹窗，两种形态
+  introMode.value = introText.value.trim() ? 'view' : 'edit'
   showIntroModal.value = true
+  // 双击改名时直接就能输入，不用再点一下输入框
+  await nextTick()
+  if (introMode.value === 'edit') introNameRef.value?.focus()
+}
+
+/** 展示态点「编辑」：切到编辑态并聚焦名称框 */
+async function switchToEdit() {
+  introMode.value = 'edit'
+  await nextTick()
+  introNameRef.value?.focus()
 }
 
 /** 获取用户默认启用的 AI 配置（走主进程完整 provider，支持多协议/回退） */
@@ -938,28 +999,63 @@ async function getAIModel(): Promise<{ config: any; model: string } | null> {
   } catch { return null }
 }
 
-/** 构造项目简介的提示词：整体定位 + 多功能项目逐条列出核心功能 */
+/**
+ * 构造提示词：一次调用同时产出「中文项目名」和「项目简介」。
+ * 用固定的两行标记输出，前端解析；解析失败时退化为「整段当简介」，不影响原有功能。
+ */
 function buildIntroPrompt(name: string, context: string): string {
   return [
-    '根据以下项目信息，用中文写一段项目简介。',
-    '要求：先用一句话说清这个项目整体是做什么的；',
-    '如果项目包含多个功能或模块，再逐条列出每个核心功能（每条一句，用「·」开头）。',
-    '只描述功能本身，不要技术细节、维护状态、安装命令、编号；总长度控制在 160 字以内。',
+    '根据以下项目信息，用中文完成两件事：',
+    '1. 起一个简短的中文项目名：4-12 个字，概括项目用途，不要书名号/引号、不要标点结尾；',
+    '2. 写一段项目简介：先用一句话说清整体是做什么的；',
+    '   如果包含多个功能或模块，再逐条列出每个核心功能（每条一句，以「·」开头）。',
     '',
-    `项目: ${name}`,
+    '严格按下面格式输出（前两行标记必须保留，简介可以多行）：',
+    '名称：<中文项目名>',
+    '简介：<简介正文>',
+    '',
+    '只描述功能本身，不要技术细节、维护状态、安装命令、编号；简介总长度控制在 160 字以内。',
+    '',
+    `项目目录名: ${name}`,
     context,
   ].join('\n')
 }
 
-/** 生成单个项目简介文本：宿主 AI 优先，失败回退 Python 本地摘要（单条与批量共用） */
+/**
+ * 解析模型输出。兼容模型不老实、把标记写成「**名称：**」或「### 简介：」的情况。
+ * 拿不到标记时把整段当简介、名称留空——不能让改名把简介生成搞坏。
+ */
+function parseIntroResult(raw: string): { name: string; intro: string } {
+  const text = (raw || '').replace(/\r\n/g, '\n').trim()
+  if (!text) return { name: '', intro: '' }
+
+  const cleanLine = (s: string) =>
+    s.replace(/^[\s#*>-]+/, '').replace(/[*_`]+/g, '').replace(/^[「『"']|[」』"']$/g, '').trim()
+
+  const nameMatch = text.match(/^\s*[#*>\-]*\s*名称\s*[:：]\s*(.+)$/m)
+  const introMatch = text.match(/^\s*[#*>\-]*\s*简介\s*[:：]\s*([\s\S]*)$/m)
+
+  const name = nameMatch ? cleanLine(nameMatch[1]) : ''
+  let intro = introMatch ? introMatch[1] : ''
+
+  if (!intro) {
+    // 没有「简介：」标记：若识别到「名称：」，把名称那一行去掉，其余当简介；
+    // 若一个标记都没有，整段就是简介。
+    intro = name
+      ? text.replace(/^\s*[#*>\-]*\s*名称\s*[:：].*$/m, '')
+      : text
+  }
+  return { name: name.slice(0, 20), intro: intro.trim() }
+}
+
+/** 生成单个项目的简介与名称：宿主 AI 优先，失败回退 Python 本地摘要（单条与批量共用） */
 async function generateIntroText(
   project: AgentProject,
   ai: { config: any; model: string } | null
-): Promise<string> {
+): Promise<{ name: string; intro: string }> {
   const electron = window.electronAPI?.agentProjects
   if (!electron?.intro) throw new Error('当前环境不支持 AI 简介')
 
-  let text = ''
   // 首选：宿主 provider 调模型（自动处理 URL 拼接、多协议、密钥、回退）
   if (ai) {
     try {
@@ -970,40 +1066,43 @@ async function generateIntroText(
         prompt: buildIntroPrompt(ctx.name, ctx.context),
         topic: '项目简介生成',
       })
-      text = (res.generatedPrompt || '').trim()
+      const parsed = parseIntroResult(res.generatedPrompt || '')
+      if (parsed.intro) return parsed
     } catch (e) {
       console.warn('[intro] 宿主 AI 调用失败，回退本地摘要:', e)
     }
   }
 
-  // 回退：Python 扫描器（可能用其内置 AI，也可能给本地摘要）
-  if (!text) {
-    const result = await electron.intro(project.path, ai ? {
-      apiUrl: ai.config.baseURL,
-      apiKey: ai.config.apiKey || '',
-      model: ai.model,
-    } : undefined)
-    const aiLine = [...result.lines]
-      .reverse()
-      .find((l) => l.startsWith('[AI 简介]') && !l.includes('调用模型生成中'))
-    text = aiLine
-      ? aiLine.replace(/^\[AI 简介\]\s*/, '').trim()
-      : result.lines.join('\n').trim()
-  }
-  return text
+  // 回退：Python 扫描器（可能用其内置 AI，也可能给本地摘要）。这条路只出简介、不出名称。
+  const result = await electron.intro(project.path, ai ? {
+    apiUrl: ai.config.baseURL,
+    apiKey: ai.config.apiKey || '',
+    model: ai.model,
+  } : undefined)
+  const aiLine = [...result.lines]
+    .reverse()
+    .find((l) => l.startsWith('[AI 简介]') && !l.includes('调用模型生成中'))
+  const text = aiLine
+    ? aiLine.replace(/^\[AI 简介\]\s*/, '').trim()
+    : result.lines.join('\n').trim()
+  return { name: '', intro: text }
 }
 
-/** AI 生成简介（单条）：复用核心逻辑，写入弹窗文本框 */
+/** AI 生成简介（单条）：名称与简介都填进弹窗，用户确认后保存 */
 async function generateIntro() {
   if (!introTarget.value) return
   isGeneratingIntro.value = true
   try {
     const ai = await getAIModel()
     if (!ai) message.warning('未配置 AI 模型，将使用本地摘要')
-    const text = await generateIntroText(introTarget.value, ai)
-    if (text) {
-      introText.value = text
-      message.success('已生成简介')
+    const { name, intro } = await generateIntroText(introTarget.value, ai)
+    if (intro) {
+      introText.value = intro
+      // 已经人工/AI 起过名的，别被这次 AI 的名字顶掉（用户人工改过的名字必须留住）
+      const adoptName =
+        !!name && !introTarget.value.custom_name && isGenericName(introTarget.value.name)
+      if (adoptName) introName.value = name as string
+      message.success(adoptName ? `已生成：${name}` : '已生成简介')
     } else {
       message.warning('未生成内容，请检查 AI 配置')
     }
@@ -1022,9 +1121,11 @@ const batchDone = ref(0)
 const batchOk = ref(0)
 const batchFail = ref(0)
 
-/** 当前视图中缺少简介的项目（一键生成的目标） */
+/** 当前视图中缺少简介的本机项目（一键生成的目标；他机只读，不参与） */
 const missingIntroProjects = computed(() =>
-  filteredProjects.value.filter((p) => !p.intro || !p.intro.trim())
+  filteredProjects.value.filter(
+    (p) => p.sourceKind === 'local' && (!p.intro || !p.intro.trim())
+  )
 )
 
 /** 一键批量生成：有限并发（3 路），实时进度，可随时停止 */
@@ -1042,6 +1143,7 @@ async function handleBatchGenerate() {
   const chosenAi = ai
   const confirmed = window.confirm(
     `将为当前视图中的 ${targets.length} 个缺少简介的项目调用 AI 生成简介。\n` +
+    `名字是日期/时间戳这类无意义名称的，会顺带起一个中文项目名（有意义的名字不动）。\n` +
     `每个项目会读取其 README/.md 并请求一次模型，可能产生少量 token 消耗。\n\n是否继续？`
   )
   if (!confirmed) return
@@ -1052,6 +1154,7 @@ async function handleBatchGenerate() {
   batchDone.value = 0
   batchOk.value = 0
   batchFail.value = 0
+  let renamed = 0
 
   let cursor = 0
   const worker = async () => {
@@ -1060,9 +1163,15 @@ async function handleBatchGenerate() {
       if (idx >= targets.length) return
       const project = targets[idx]
       try {
-        const text = await generateIntroText(project, chosenAi)
-        if (text) {
-          await setIntro(project.path, text)
+        const { name, intro } = await generateIntroText(project, chosenAi)
+        if (intro) {
+          // 只在「没起过名 + 原名没信息量」时改名：
+          // 既避免把 yolov5-7.0 这类名字改掉，也不让批量把用户人工改好的名字覆盖掉
+          if (name && !project.custom_name && isGenericName(project.name)) {
+            await setCustomName(project.path, name)
+            renamed++
+          }
+          await setIntro(project.path, intro)
           batchOk.value++
         } else {
           batchFail.value++
@@ -1080,18 +1189,30 @@ async function handleBatchGenerate() {
     Array.from({ length: Math.min(3, targets.length) }, () => worker())
   )
   batchRunning.value = false
+  const renameNote = renamed > 0 ? `，其中 ${renamed} 个起了中文名` : ''
   if (batchStop.value) {
-    message.info(`已停止：完成 ${batchDone.value}/${batchTotal.value}，成功 ${batchOk.value}，失败 ${batchFail.value}`)
+    message.info(`已停止：完成 ${batchDone.value}/${batchTotal.value}，成功 ${batchOk.value}${renameNote}，失败 ${batchFail.value}`)
   } else {
-    message.success(`一键生成完成：成功 ${batchOk.value}，失败 ${batchFail.value}`)
+    message.success(`一键生成完成：成功 ${batchOk.value}${renameNote}，失败 ${batchFail.value}`)
   }
 }
 
 async function saveIntro() {
   if (!introTarget.value) return
-  await setIntro(introTarget.value.path, introText.value)
-  showIntroModal.value = false
+  const target = introTarget.value
+  const trimmedName = introName.value.trim()
+  // 名字没改动就不写，避免无意义地给他机快照重写一遍
+  if (trimmedName !== displayName(target)) {
+    await setCustomName(target.path, trimmedName)
+  }
+  await setIntro(target.path, introText.value)
   message.success('已保存')
+  // 存下内容就切回展示态，让用户当场看到保存结果；清空简介则直接关窗
+  if (introText.value.trim()) {
+    introMode.value = 'view'
+  } else {
+    showIntroModal.value = false
+  }
 }
 
 async function handleScan() {
@@ -1228,6 +1349,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   feed.setProjectStats(null)
+  // 切走时把攒着的界面状态（含刚拖完的列宽）立刻落盘
+  flushUiState()
 })
 </script>
 
@@ -1398,7 +1521,8 @@ onBeforeUnmount(() => {
               :columns="columns"
               :data="searchedProjects"
               v-model:checked-row-keys="checkedPaths"
-              :scroll-x="hasFileCount ? 1387 : 1315"
+              :scroll-x="tableScrollX"
+              :on-unstable-column-resize="handleUnstableColumnResize"
               :row-key="(row: AgentProject) => row.path"
               size="small"
               flex-height
@@ -1488,21 +1612,59 @@ onBeforeUnmount(() => {
       </template>
     </NModal>
 
-    <!-- 简介编辑弹窗 -->
-    <NModal v-model:show="showIntroModal" preset="card" title="项目简介" style="width: 560px">
-      <div class="intro-target">{{ introTarget?.path }}</div>
-      <NInput
-        v-model:value="introText"
-        type="textarea"
-        :rows="6"
-        placeholder="项目简介..."
-      />
-      <div style="display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end">
-        <NButton @click="generateIntro" :loading="isGeneratingIntro">
-          <template #icon><NIcon :component="Bolt" /></template>
-          AI 生成
-        </NButton>
-        <NButton type="primary" @click="saveIntro">保存</NButton>
+    <!-- 名称 + 简介弹窗：有简介先展示，没有直接进编辑；展示态可切回编辑 -->
+    <NModal
+      v-model:show="showIntroModal"
+      preset="card"
+      :title="introMode === 'view' ? '项目简介' : '项目名称与简介'"
+      class="intro-modal"
+      :style="{ width: 'min(600px, 94vw)' }"
+    >
+      <!-- 展示态 -->
+      <div v-if="introMode === 'view'" class="intro-pane">
+        <div class="intro-view__name">{{ introName }}</div>
+        <div class="intro-target">{{ introTarget?.path }}</div>
+        <div class="intro-view__body">{{ introText }}</div>
+        <div class="intro-pane__footer">
+          <NButton @click="switchToEdit">
+            <template #icon><NIcon :component="Pencil" /></template>
+            编辑
+          </NButton>
+          <NButton type="primary" @click="showIntroModal = false">关闭</NButton>
+        </div>
+      </div>
+      <!-- 编辑态 -->
+      <div v-else class="intro-pane">
+        <div class="intro-field">
+          <div class="intro-field__label">项目名</div>
+          <NInput
+            ref="introNameRef"
+            v-model:value="introName"
+            placeholder="中文项目名，例如「小红书笔记采集」"
+            maxlength="40"
+            show-count
+          />
+          <div class="intro-field__hint">
+            只改这里的显示名，不会重命名磁盘目录；下次扫描也不会被目录名冲掉。
+          </div>
+        </div>
+        <div class="intro-target">{{ introTarget?.path }}</div>
+        <NInput
+          v-model:value="introText"
+          type="textarea"
+          class="intro-pane__textarea"
+          placeholder="项目简介..."
+        />
+        <div class="intro-pane__footer">
+          <NButton v-if="(introTarget?.intro || '').trim()" @click="introMode = 'view'">
+            返回展示
+          </NButton>
+          <NButton @click="generateIntro" :loading="isGeneratingIntro">
+            <template #icon><NIcon :component="Bolt" /></template>
+            AI 生成
+          </NButton>
+          <NButton type="primary" @click="saveIntro">保存</NButton>
+        </div>
       </div>
     </NModal>
 
@@ -1762,6 +1924,78 @@ onBeforeUnmount(() => {
     font-size: 12px;
     color: var(--content-secondary);
     white-space: nowrap;
+  }
+}
+
+.intro-field {
+  margin-bottom: 10px;
+
+  &__label {
+    font-size: 12px;
+    color: var(--n-text-color-2);
+    margin-bottom: 4px;
+  }
+
+  &__hint {
+    font-size: 11px;
+    color: var(--n-text-color-3);
+    margin-top: 4px;
+  }
+}
+
+/* 弹窗内容区：按 1200×800 的窗口留出标题栏与内边距后撑满，长简介/长编辑区在内部滚动 */
+.intro-pane {
+  /* 600×800 的窗口：内容区 + 标题栏/内边距（约 82）≈ 800，窗口不够高时自适应收缩 */
+  height: min(718px, calc(100vh - 120px));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+
+  /* 编辑态的 textarea 吃掉剩余高度，而不是固定 6 行 */
+  &__textarea {
+    flex: 1;
+    min-height: 0;
+
+    :deep(.n-input-wrapper) {
+      height: 100%;
+    }
+
+    :deep(.n-input__textarea-el) {
+      height: 100% !important;
+      resize: none;
+    }
+  }
+
+  &__footer {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+}
+
+/* 简介展示态：保留换行，正文吃满剩余高度并在内部滚动 */
+.intro-view {
+  &__name {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    word-break: break-word;
+  }
+
+  &__body {
+    flex: 1;
+    min-height: 0;
+    margin-top: 10px;
+    padding: 2px 0 2px 12px;
+    border-left: 3px solid var(--n-border-color);
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--n-text-color-2);
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-y: auto;
   }
 }
 

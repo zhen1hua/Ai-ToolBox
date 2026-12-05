@@ -482,7 +482,14 @@ export type AgentScanTool =
 export interface AgentProject {
   id?: number;
   uuid: string;
+  /** 扫描器按目录名给的名字（WorkBuddy 会话目录会是 2026-11-14-12-12-28 这种） */
   name: string;
+  /**
+   * 用户或 AI 起的显示名（中文项目名）。
+   * 单独一个字段而不是直接改 name：扫描入库会对已存在记录做全字段覆盖（含 name），
+   * 直接改会被下次扫描打回目录名；扫描结果里不带本字段，所以它天然不会被覆盖。
+   */
+  custom_name?: string;
   path: string;
   tools: AgentScanTool[];
   size_bytes: number;
@@ -515,6 +522,8 @@ export interface AgentRemoteProject {
   /** 该机器上的绝对路径（在本机打不开） */
   path: string;
   name: string;
+  /** 该机器上的显示名（用户/AI 起的中文名；没起过时等于 name） */
+  display_name?: string;
   tools: AgentScanTool[];
   size_bytes: number;
   file_count?: number;
@@ -534,6 +543,17 @@ export interface AgentRemoteSnapshot {
   scannedAt: string;
   projects: AgentRemoteProject[];
 }
+
+/**
+ * 写跨机快照所需的最小字段集。
+ * 扫描结果 JSON 与 IndexedDB 记录都满足；比整个 AgentProject 轻，
+ * 也明确「只搬这些字段」——不会把 id/createdAt 这类本机元数据带出去。
+ */
+export type AgentProjectSnapshotInput = Pick<
+  AgentProject,
+  'name' | 'path' | 'tools' | 'size_bytes' | 'is_complete' | 'created' | 'modified'
+> &
+  Partial<Pick<AgentProject, 'file_count' | 'git_origin' | 'package_name' | 'custom_name'>>;
 
 // ─── 规范文件同步（三方合并）─────────────────────────────────────────────────
 

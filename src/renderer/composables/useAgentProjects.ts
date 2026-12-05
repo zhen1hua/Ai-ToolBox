@@ -4,7 +4,12 @@
  * 迁移自 PromptHub 的 useAgentProjectsStore + window.api.agentProjects.*
  */
 import { ref, computed, readonly } from "vue";
-import type { AgentProject, AgentRemoteProject, AgentScanTool } from "@shared/types/database";
+import type {
+  AgentProject,
+  AgentProjectSnapshotInput,
+  AgentRemoteProject,
+  AgentScanTool,
+} from "@shared/types/database";
 import { agentProjectService } from "~/lib/services";
 import { useDatabase } from "./useDatabase";
 
@@ -30,6 +35,9 @@ export interface AgentProjectRow extends AgentProject {
   sourceDeviceId: string;
   sourceDeviceName: string;
 }
+
+/** 列表/搜索统一用的显示名：用户或 AI 起过名就用它，否则退回目录名。 */
+export { displayName, isGenericName } from "@shared/agent-project-name";
 
 export function useAgentProjects() {
   const { safeDbOperation } = useDatabase();
@@ -57,7 +65,10 @@ export function useAgentProjects() {
       // 他机记录没有本机 id/uuid，用占位值满足类型；只读行不会走任何按 id 的写操作
       id: undefined,
       uuid: "",
+      // name 保留该机上的原始目录名，custom_name 放显示名：
+      // 这样表格「主标题=显示名、副标题=原目录名」对两种来源表现一致。
       name: p.name,
+      custom_name: p.display_name || p.name,
       path: p.path,
       tools: p.tools,
       size_bytes: p.size_bytes,
@@ -174,6 +185,8 @@ export function useAgentProjects() {
         }
       }
       await loadProjects();
+      // 扫描后把最新列表（含已有显示名）写到自己那份共享盘快照，其它机器即可看到
+      void publishSnapshot();
       // 顺带刷一次他机快照：别的机器可能刚扫完写了自己的那份
       void loadRemoteProjects();
       // 这里不再重复跑一遍 recalc —— 那是历史上为「数字长期不更新」加的双保险，
@@ -212,6 +225,60 @@ export function useAgentProjects() {
     project.intro = intro;
     if (project.id) {
       await safeDbOperation(() => agentProjectService.updateProject(project.id!, { intro }));
+    }
+  }
+
+  /**
+   * 设置显示名（用户手改或 AI 起的名）。空串表示恢复用目录名。
+   *
+   * 写 custom_name 而不是 name：扫描入库会全字段覆盖 name，
+   * 改 name 下次扫描就打回日期目录名；custom_name 不在扫描结果里，所以能长久保留。
+   */
+  async function setCustomName(projectPath: string, name: string): Promise<void> {
+    const project = projects.value.find((p) => p.path === projectPath);
+    const clean = (name ?? "").trim();
+    if (!project) return;
+    project.custom_name = clean || undefined;
+    if (project.id) {
+      await safeDbOperation(() =>
+        agentProjectService.updateProject(project.id!, { custom_name: clean || undefined })
+      );
+    }
+    // 显示名变了，同步给他机看的那份快照
+    void publishSnapshot();
+  }
+
+  /** 把当前本机项目列表（含显示名）写到自己那份共享盘快照；失败只告警。 */
+  async function publishSnapshot(): Promise<void> {
+    try {
+      const api = window.electronAPI?.agentProjects;
+      if (!api?.publishSnapshot) return;
+      if (projects.value.length === 0) return;
+      // 必须先转成纯数据再发 IPC：projects 里是 Vue 的响应式代理，数组/对象字段也是
+      // Proxy，Electron 的结构化克隆复制不了，会抛 "An object could not be cloned."。
+      const payload = JSON.parse(
+        JSON.stringify(
+          projects.value.map((p) => ({
+            name: p.name,
+            custom_name: p.custom_name,
+            path: p.path,
+            tools: p.tools,
+            size_bytes: p.size_bytes,
+            file_count: p.file_count,
+            is_complete: p.is_complete,
+            created: p.created,
+            modified: p.modified,
+            git_origin: p.git_origin,
+            package_name: p.package_name,
+          }))
+        )
+      ) as AgentProjectSnapshotInput[];
+      const res = await api.publishSnapshot(payload);
+      if (res && res.written === false && res.error && !/未配置备份根目录/.test(res.error)) {
+        console.warn("[publishSnapshot] 写跨机快照失败：", res.error);
+      }
+    } catch (error) {
+      console.warn("[publishSnapshot] 写跨机快照异常：", error);
     }
   }
 
@@ -278,6 +345,8 @@ export function useAgentProjects() {
     clearEmptyProjects,
     setActiveTool,
     setIntro,
+    setCustomName,
+    publishSnapshot,
     recalcSizes,
     humanSize,
   };

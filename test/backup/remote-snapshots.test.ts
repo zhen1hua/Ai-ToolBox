@@ -87,4 +87,22 @@ describe('Agent 项目跨机快照', () => {
     expect(read.projects).toHaveLength(1)
     expect(read.devices.map(d => d.deviceId)).toEqual(['A'])
   })
+
+  it('带上用户/AI 起的中文名（display_name），没起过则等于目录名', async () => {
+    await writeRemoteSnapshot({
+      backupRoot: root,
+      deviceId: 'PC-A',
+      deviceName: 'PC-A',
+      projects: [
+        project({ name: '2026-11-14-12-12-28', custom_name: '小红书笔记采集', path: 'D:/a' }),
+        project({ name: 'yolov5-7.0', path: 'D:/b' }),
+      ],
+    })
+
+    const read = await readRemoteProjects({ backupRoot: root, selfDeviceId: 'me' })
+    const byPath = new Map(read.projects.map((p) => [p.path, p]))
+    expect(byPath.get('D:/a')?.name).toBe('2026-11-14-12-12-28')
+    expect(byPath.get('D:/a')?.display_name).toBe('小红书笔记采集')
+    expect(byPath.get('D:/b')?.display_name).toBe('yolov5-7.0')
+  })
 })

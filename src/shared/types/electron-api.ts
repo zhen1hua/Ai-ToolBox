@@ -679,6 +679,10 @@ export default interface ElectronApi {
       projects: import('./database').AgentRemoteProject[]
       devices: { deviceId: string; deviceName: string; scannedAt: string; count: number }[]
     }>
+    /** 把本机项目列表（含显示名）写到自己那份共享盘快照；未配置备份目录时 written=false */
+    publishSnapshot: (
+      projects: import('./database').AgentProjectSnapshotInput[]
+    ) => Promise<{ written: boolean; error?: string }>
     /** 在资源管理器中打开项目 */
     open: (dirPath: string) => Promise<{ success: boolean; error?: string }>
     /** 打开项目文件夹（兼容旧调用） */

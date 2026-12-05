@@ -15,7 +15,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import type {
-  AgentProject,
+  AgentProjectSnapshotInput,
   AgentRemoteProject,
   AgentRemoteSnapshot,
 } from '../../shared/types/database';
@@ -38,24 +38,25 @@ function snapshotDir(backupRoot: string): string {
   return path.join(backupRoot, SNAPSHOT_DIR);
 }
 
-/** 写快照时只需要这些字段（扫描结果 JSON 与 IndexedDB 记录都满足）。 */
-export type RemoteSnapshotProjectInput = Pick<
-  AgentProject,
-  'name' | 'path' | 'tools' | 'size_bytes' | 'file_count' | 'is_complete' | 'created' | 'modified'
-> &
-  Partial<Pick<AgentProject, 'git_origin' | 'package_name'>>;
+/** 写快照时只需要这些字段（类型定义在 shared/types/database，与渲染进程共用）。 */
+export type RemoteSnapshotProjectInput = AgentProjectSnapshotInput;
 
 /** 扫描结果 → 快照项目条目（只留展示需要的字段，不带 intro 等本机用户标注）。 */
 function toRemoteProject(
-  p: Partial<RemoteSnapshotProjectInput>,
+  p: Partial<RemoteSnapshotProjectInput> & { display_name?: string },
   deviceId: string,
   deviceName: string
 ): AgentRemoteProject {
+  const name = String(p.name ?? '');
+  // 显示名优先取用户/AI 起的中文名；没起过就退回目录名。
+  // 兼容上一版快照（当时只写了 display_name、没有 custom_name）。
+  const displayName = String(p.custom_name ?? '').trim() || String(p.display_name ?? '').trim() || name;
   return {
     deviceId,
     deviceName,
     path: String(p.path ?? ''),
-    name: String(p.name ?? ''),
+    name,
+    display_name: displayName,
     tools: Array.isArray(p.tools) ? p.tools : [],
     size_bytes: Number(p.size_bytes) || 0,
     file_count: p.file_count,

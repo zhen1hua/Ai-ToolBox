@@ -189,21 +189,27 @@ function readProjectsResult(): unknown[] {
 }
 
 /**
- * 把本机扫描结果写到共享盘 `.wb-sync/agent-projects/<deviceId>.json`。
+ * 把本机项目列表写到共享盘 `.wb-sync/agent-projects/<deviceId>.json`。
+ *
+ * 数据源是渲染进程的 IndexedDB 记录（不是扫描器输出的原始 JSON）：
+ * 只有表里有用户/AI 起的 custom_name，扫描器输出里没有。
  * 未配置备份根目录时什么都不做，也不报错——跨机总览是可选的加分项。
  */
-async function publishSnapshotQuietly(projects: unknown[]): Promise<void> {
+async function publishSnapshot(
+  projects: import('../project-backup/remote-snapshots').RemoteSnapshotProjectInput[]
+): Promise<{ written: boolean; error?: string }> {
   try {
     const backupRoot = await resolveBackupRoot();
-    if (!backupRoot || projects.length === 0) return;
-    await writeRemoteSnapshot({
+    if (!backupRoot) return { written: false, error: '未配置备份根目录' };
+    if (!Array.isArray(projects) || projects.length === 0) return { written: false, error: '没有可写的项目' };
+    return await writeRemoteSnapshot({
       backupRoot,
       deviceId: machineId(),
       deviceName: machineName(),
-      projects: projects as import('../project-backup/remote-snapshots').RemoteSnapshotProjectInput[],
+      projects,
     });
   } catch (error) {
-    console.warn('[agent-projects] 写跨机快照失败：', error instanceof Error ? error.message : error);
+    return { written: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -311,16 +317,20 @@ export function registerSkillStoreIpcHandlers(): void {
       const args = ['scan'];
       if (options?.fingerprint) args.push('--fingerprint');
       await runScanner(args);
-      const projects = readProjectsResult();
-      // 扫描成功后顺手把自己这份写到共享盘，其它机器下次打开就能看到。
-      // 快照失败不影响扫描结果返回（只是跨机总览少一份）。
-      void publishSnapshotQuietly(projects);
-      return projects;
+      return readProjectsResult();
     }
   );
 
   // Agent 项目：读取上次扫描结果（不重扫）
   ipcMain.handle('agent-projects:list', async () => readProjectsResult());
+
+  // Agent 项目：把本机项目列表（含用户/AI 起的显示名）写到自己那份共享盘快照。
+  // 由渲染进程在扫描入库后、改名后调用——那里才有 custom_name。
+  ipcMain.handle(
+    'agent-projects:publishSnapshot',
+    async (_e, projects?: import('../project-backup/remote-snapshots').RemoteSnapshotProjectInput[]) =>
+      publishSnapshot(Array.isArray(projects) ? projects : [])
+  );
 
   // Agent 项目：读取其它机器的扫描快照（只读，不含本机；未配置共享目录时返回空）
   ipcMain.handle('agent-projects:remoteList', async () => {
