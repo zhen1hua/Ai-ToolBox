@@ -26,6 +26,11 @@ import {
   type WbSkillItem,
 } from './wb-store-enumerate';
 import { appUserAgent } from './app-user-agent';
+import {
+  isCompleteLocalIndex,
+  needsStartupRebuild,
+  replaceLocalIndexFile,
+} from './local-index-refresh';
 
 /** promisify execFile：Everything es.exe 查询用 */
 const execFileAsync = promisify(execFile);
@@ -1885,11 +1890,13 @@ interface LocalSkillIndexEntry {
 }
 
 /** 索引缓存：进程内复用，避免重复扫描 4 万目录 */
-let localIndexCache: {
+interface LocalIndexCache {
   root: string;
   builtAt: number;
   entries: LocalSkillIndexEntry[];
-} | null = null;
+}
+
+let localIndexCache: LocalIndexCache | null = null;
 
 /**
  * 盘符自愈：配置里的盘符被改名/卸载时（例如 H: 改成 Z:），
@@ -2291,8 +2298,7 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
 }
 
 /** 索引缓存文件（落盘，避免每次启动重扫 4 万目录）
- *  v3：buildLocalIndex 新增平铺技能(root/{skillId})扫描，旧 v2 缓存缺平铺项，需失效重建。 */
-const INDEX_CACHE_VERSION = 3;
+ *  缓存版本统一由 local-index-refresh.LOCAL_INDEX_VERSION 定义。 */
 
 function indexCacheFile(): string {
   try {
@@ -2302,35 +2308,68 @@ function indexCacheFile(): string {
   }
 }
 
-async function readDiskIndex(root: string): Promise<typeof localIndexCache> {
+type LocalIndexSnapshot = LocalIndexCache;
+
+/** 读正式索引（root 必须匹配，否则视为无索引） */
+async function readDiskIndex(root: string): Promise<LocalIndexSnapshot | null> {
   const data = await readJsonFile<{
     version?: number;
     root?: string;
     builtAt?: number;
     entries?: LocalSkillIndexEntry[];
   }>(indexCacheFile());
-  if (!data || data.version !== INDEX_CACHE_VERSION) return null;
-  if (data.root !== root) return null;
-  if (!Array.isArray(data.entries) || data.entries.length === 0) return null;
-  return { root, builtAt: data.builtAt ?? 0, entries: data.entries };
+  if (!data || typeof data.root !== 'string') return null;
+  if (!isCompleteLocalIndex<LocalSkillIndexEntry>(data, { root })) return null;
+  return { root, builtAt: data.builtAt as number, entries: data.entries as LocalSkillIndexEntry[] };
 }
 
-async function writeDiskIndex(cache: NonNullable<typeof localIndexCache>): Promise<void> {
-  try {
-    await fsp.mkdir(path.dirname(indexCacheFile()), { recursive: true });
-    await fsp.writeFile(
-      indexCacheFile(),
-      JSON.stringify({
-        version: INDEX_CACHE_VERSION,
-        root: cache.root,
-        builtAt: cache.builtAt,
-        entries: cache.entries,
-      }),
-      'utf8'
-    );
-  } catch {
-    /* 缓存写入失败不影响主流程 */
-  }
+/** 读正式索引（不校验 root，供启动时判断「上次索引」用） */
+async function readAnyDiskIndex(): Promise<LocalIndexSnapshot | null> {
+  const data = await readJsonFile<{
+    version?: number;
+    root?: string;
+    builtAt?: number;
+    entries?: LocalSkillIndexEntry[];
+  }>(indexCacheFile());
+  if (!data || typeof data.root !== 'string') return null;
+  if (!isCompleteLocalIndex<LocalSkillIndexEntry>(data, { root: data.root })) return null;
+  return {
+    root: data.root,
+    builtAt: data.builtAt as number,
+    entries: data.entries as LocalSkillIndexEntry[],
+  };
+}
+
+/**
+ * 双缓冲写：所有写操作串行，避免「启动后台刷新」与「手动重新扫描」同时写
+ * 同一个 staging 文件，旧快照最后覆盖完整版。
+ */
+let indexWriteChain: Promise<void> = Promise.resolve();
+
+async function writeDiskIndex(cache: LocalIndexSnapshot): Promise<void> {
+  indexWriteChain = indexWriteChain.catch(() => undefined).then(async () => {
+    try {
+      await fsp.mkdir(path.dirname(indexCacheFile()), { recursive: true });
+      await replaceLocalIndexFile<LocalSkillIndexEntry>(indexCacheFile(), cache, {
+        writeFile: (file, data, encoding) =>
+          fsp.writeFile(file, data, { encoding: encoding as BufferEncoding }),
+        rename: (from, to) => fsp.rename(from, to),
+      });
+    } catch (error) {
+      // 写入失败不影响主流程，旧索引继续可用
+      console.warn('[local-index] 索引落盘失败，保留上一次索引:', error);
+    }
+  });
+  return indexWriteChain;
+}
+
+/** 所有「重建」任务串行：启动后台刷新与手动扫描互不踩踏 */
+let indexBuildChain: Promise<unknown> = Promise.resolve();
+
+function enqueueIndexBuild<T>(task: () => Promise<T>): Promise<T> {
+  const run = indexBuildChain.then(task, task);
+  indexBuildChain = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 async function getLocalIndex(root: string, force = false): Promise<LocalSkillIndexEntry[]> {
@@ -2345,10 +2384,45 @@ async function getLocalIndex(root: string, force = false): Promise<LocalSkillInd
     }
   }
 
-  const entries = await buildLocalIndex(root);
-  localIndexCache = { root, builtAt: Date.now(), entries };
-  await writeDiskIndex(localIndexCache);
-  return entries;
+  return enqueueIndexBuild(async () => {
+    // 排队期间可能已被启动刷新/另一次扫描重建，重新确认再决定是否真扫
+    if (!force) {
+      const disk = await readDiskIndex(root);
+      if (disk) {
+        localIndexCache = disk;
+        return disk.entries;
+      }
+    }
+    const entries = await buildLocalIndex(root);
+    const snapshot: LocalIndexSnapshot = { root, builtAt: Date.now(), entries };
+    await writeDiskIndex(snapshot);
+    if (!localIndexCache || localIndexCache.root === root) localIndexCache = snapshot;
+    return entries;
+  });
+}
+
+/**
+ * 启动时后台刷新：沿用「上次索引」的 root 重建，当天已完成则不重复。
+ * 全程不阻塞窗口；重建失败时旧索引原封不动。
+ */
+export async function refreshLocalIndexOnStartup(): Promise<void> {
+  const last = await readAnyDiskIndex();
+  if (!last) return; // 首次安装没有上次索引，交给首次进入页面时常规扫描
+  if (!needsStartupRebuild(last, { now: Date.now(), root: last.root })) return;
+
+  await enqueueIndexBuild(async () => {
+    // 排队期间可能已被扫描重建，二次检查
+    const latest = await readAnyDiskIndex();
+    if (latest && !needsStartupRebuild(latest, { now: Date.now(), root: last.root })) {
+      if (!localIndexCache) localIndexCache = latest;
+      return;
+    }
+    const entries = await buildLocalIndex(last.root);
+    if (entries.length === 0) return; // 空结果不覆盖旧索引
+    const snapshot: LocalIndexSnapshot = { root: last.root, builtAt: Date.now(), entries };
+    await writeDiskIndex(snapshot);
+    if (!localIndexCache || localIndexCache.root === last.root) localIndexCache = snapshot;
+  });
 }
 
 /** 只读已就绪的索引（内存 → 磁盘），不触发全量扫描 */

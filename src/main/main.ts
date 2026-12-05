@@ -19,6 +19,7 @@ import {
   dataManagementService
 } from './data';
 import { CloudBackupManager } from './cloud/cloud-backup-manager';
+import { refreshLocalIndexOnStartup } from './electron/workbuddy-store-ipc';
 
 // 全局变量定义
 let isQuitting = false; // 标记应用是否正在退出
@@ -223,6 +224,12 @@ app.whenReady().then(async () => {
   // 创建主窗口
   const mainWindow = windowManager.createMainWindow();
   attachSystemSessionEndHandler(mainWindow);
+
+  // 本地技能库索引：后台沿用上次索引，每天完整重建一次（当天完成不重复）。
+  // 必须在窗口之后触发且不 await：全量扫描 4 万目录可能耗时数分钟，绝不阻塞启动。
+  void refreshLocalIndexOnStartup().catch((error) => {
+    console.warn('[local-index] 启动后台刷新失败，继续使用上次索引:', error);
+  });
 
   // 配置网络代理：在窗口创建之后再执行，且不阻塞启动。
   // resolveProxy 在某些环境（本地 Clash + Electron 32）会永久挂起，
