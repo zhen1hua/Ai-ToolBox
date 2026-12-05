@@ -499,6 +499,42 @@ export interface AgentProject {
   updatedAt: Date;
 }
 
+/**
+ * 跨机总览用的「他机项目快照」——只读，不代表本机磁盘上有这个目录。
+ *
+ * 为什么单独开一个类型而不在 AgentProject 上加 deviceId：
+ * agentProjects 表的 path 是唯一索引，且 7 处业务（清理空项目/统计/搬家认亲/规范同步/
+ * Git 备份等）都默认「这表全是本机」。把别机记录塞进同一张表会全局误伤。
+ * 所以本机记录仍存 agentProjects 表，他机记录只走共享盘 + 内存态展示。
+ */
+export interface AgentRemoteProject {
+  /** 来源机器标识（hostname-xxxxxx，与商城主进程共用） */
+  deviceId: string;
+  /** 来源主机名，界面展示用 */
+  deviceName: string;
+  /** 该机器上的绝对路径（在本机打不开） */
+  path: string;
+  name: string;
+  tools: AgentScanTool[];
+  size_bytes: number;
+  file_count?: number;
+  is_complete: boolean;
+  created: string;
+  modified: string;
+  git_origin?: string | null;
+  package_name?: string | null;
+}
+
+/** 每台机器在共享盘 .wb-sync/agent-projects/<deviceId>.json 写一份的快照 */
+export interface AgentRemoteSnapshot {
+  schemaVersion: 1;
+  deviceId: string;
+  deviceName: string;
+  /** 该机器最近一次扫描时间（ISO），用于界面提示数据新鲜度 */
+  scannedAt: string;
+  projects: AgentRemoteProject[];
+}
+
 // ─── 规范文件同步（三方合并）─────────────────────────────────────────────────
 
 /** 原稿的单个历史版本快照（内容存于软件内部，不依赖磁盘原文件） */

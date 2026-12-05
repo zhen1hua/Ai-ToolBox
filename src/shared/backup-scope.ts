@@ -8,6 +8,14 @@
  * - 本文件位于 shared 层，不依赖 renderer / main，避免层级倒置。
  */
 
+/**
+ * 备份范围分组 id。
+ *
+ * 注意：'agentProjects' 已不在 BACKUP_GROUP_DEFINITIONS 里（本机磁盘快照，跨机恢复无意义），
+ * 但类型里保留它——旧备份文件的 scope 元数据可能还带着这个 id，
+ * 删掉会导致 isBackupScope 判定非法、整份旧备份读不出来。保留 id 只是兼容读取，
+ * 不会再有任何分组数据被它带进新备份。
+ */
 export type BackupScopeGroup =
   | 'prompts'
   | 'categories'
@@ -68,12 +76,6 @@ export const BACKUP_GROUP_DEFINITIONS: readonly BackupGroupDefinition[] = [
     descriptionKey: 'dataBackup.scope.skillsDesc'
   },
   {
-    id: 'agentProjects',
-    fields: ['agentProjects'],
-    labelKey: 'dataBackup.scope.agentProjects',
-    descriptionKey: 'dataBackup.scope.agentProjectsDesc'
-  },
-  {
     id: 'specs',
     fields: ['specOrigins', 'specLinks'],
     labelKey: 'dataBackup.scope.specs',
@@ -119,10 +121,19 @@ export function inferScopeFromData(data: unknown): BackupScope {
     .map(group => group.id);
 }
 
+/**
+ * 已废弃、但仍需被旧备份文件识别的分组 id。
+ * 只用于「读旧文件不报错」，不会出现在新备份的可选组里，也不会带出任何数据。
+ */
+const LEGACY_SCOPE_IDS: readonly string[] = ['agentProjects'];
+
 /** 校验是否为结构合法的 scope（允许空数组；不校验是否为空）。 */
 export function isBackupScope(value: unknown): value is BackupScope {
   if (!Array.isArray(value)) return false;
-  const validIds = new Set<string>(BACKUP_GROUP_DEFINITIONS.map(group => group.id));
+  const validIds = new Set<string>([
+    ...BACKUP_GROUP_DEFINITIONS.map(group => group.id),
+    ...LEGACY_SCOPE_IDS
+  ]);
   const seen = new Set<string>();
   for (const item of value) {
     if (typeof item !== 'string' || !validIds.has(item) || seen.has(item)) return false;

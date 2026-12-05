@@ -482,6 +482,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   agentProjects: {
     scan: (options?: { fingerprint?: boolean }) => ipcRenderer.invoke('agent-projects:scan', options),
     list: () => ipcRenderer.invoke('agent-projects:list'),
+    remoteList: () => ipcRenderer.invoke('agent-projects:remoteList'),
     open: (dirPath: string) => ipcRenderer.invoke('agent-projects:open', dirPath),
     openFolder: (dirPath: string) => ipcRenderer.invoke('agent-projects:openFolder', dirPath),
     clearEmpty: (options?: { yes?: boolean }) => ipcRenderer.invoke('agent-projects:clearEmpty', options),

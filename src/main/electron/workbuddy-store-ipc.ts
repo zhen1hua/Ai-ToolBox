@@ -26,6 +26,7 @@ import {
   type WbSkillItem,
 } from './wb-store-enumerate';
 import { appUserAgent } from './app-user-agent';
+import { machineId } from './machine-id';
 import {
   canReuseEntry,
   isCompleteLocalIndex,
@@ -1145,30 +1146,8 @@ const CLAIM_TTL_MS = 15 * 60 * 1000;
 /** 枚举锁有效期 */
 const CATALOG_LOCK_TTL_MS = 30 * 60 * 1000;
 
-let cachedMachineId = '';
-/** 本机标识（跨重启稳定），写入 userData，不参与同步 */
-function machineId(): string {
-  if (cachedMachineId) return cachedMachineId;
-  const file = path.join(app.getPath('userData'), 'machine-id.txt');
-  try {
-    const v = fs.readFileSync(file, 'utf8').trim();
-    if (v) {
-      cachedMachineId = v;
-      return v;
-    }
-  } catch {
-    /* 首次运行 */
-  }
-  const id = `${os.hostname().replace(/[^\w.-]/g, '_')}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, id, 'utf8');
-  } catch {
-    /* 写不进去就用内存值，仅本次有效 */
-  }
-  cachedMachineId = id;
-  return id;
-}
+// 本机标识抽到 machine-id.ts：Agent 项目跨机快照必须与商城共用同一个 ID，
+// 否则「排除自己」失效，自己的数据会被当成别人的展示出来。
 
 /** done.jsonl 的一行 */
 interface WbDoneRecord {

@@ -674,6 +674,11 @@ export default interface ElectronApi {
     scan: (options?: { fingerprint?: boolean }) => Promise<import('./database').AgentProject[]>
     /** 读取上次扫描结果，不重新扫描 */
     list: () => Promise<import('./database').AgentProject[]>
+    /** 读取其它机器的扫描快照（只读；未配置共享目录时为空） */
+    remoteList: () => Promise<{
+      projects: import('./database').AgentRemoteProject[]
+      devices: { deviceId: string; deviceName: string; scannedAt: string; count: number }[]
+    }>
     /** 在资源管理器中打开项目 */
     open: (dirPath: string) => Promise<{ success: boolean; error?: string }>
     /** 打开项目文件夹（兼容旧调用） */

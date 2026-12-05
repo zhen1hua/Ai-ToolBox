@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount, computed, watch, h } from 'vue'
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
   NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
+  NSelect,
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
@@ -10,6 +11,7 @@ import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftC
 import { api } from '~/lib/api'
 import { streamGeneration } from '~/lib/utils/ai-request'
 import { useAgentProjects } from '~/composables/useAgentProjects'
+import type { AgentProjectRow } from '~/composables/useAgentProjects'
 import { useProjectBackup, pathKey } from '~/composables/useProjectBackup'
 import { useSpecSync } from '~/composables/useSpecSync'
 import { useStatusBarFeed } from '~/composables/useStatusBarFeed'
@@ -21,15 +23,19 @@ import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer
 
 const message = useMessage()
 const {
-  projects,
   isLoading,
   isScanning,
   activeTool,
+  sourceFilter,
   filteredProjects,
   toolCounts,
+  sourceOptions,
+  sourceScopedRows,
   totalSizeFormatted,
   emptyProjects,
   loadProjects,
+  loadRemoteProjects,
+  setSourceFilter,
   scanProjects,
   deleteProject,
   clearEmptyProjects,
@@ -44,7 +50,7 @@ const envOk = ref<boolean | null>(null)
 const envMessage = ref('')
 
 const toolOptions = computed(() => [
-  { label: '全部', value: 'all' as const, count: projects.value.length },
+  { label: '全部', value: 'all' as const, count: sourceScopedRows.value.length },
   ...Object.entries(toolCounts.value).map(([tool, count]) => ({
     label: tool,
     value: tool as AgentScanTool | 'all',
@@ -647,7 +653,7 @@ async function checkEnv(force = false) {
 }
 
 /** 扫描器在没有 Everything 时 file_count 恒为 0，此时不显示该列 */
-const hasFileCount = computed(() => projects.value.some((p) => (p.file_count ?? 0) > 0))
+const hasFileCount = computed(() => filteredProjects.value.some((p) => (p.file_count ?? 0) > 0))
 
 // ─── 列宽自定义：拖过的列用保存的宽度，没拖过的用默认 ────────────────────
 /** 取用户保存的列宽；没有返回 undefined（走默认宽度）。 */
@@ -661,8 +667,14 @@ function onColResize(key: string) {
   }
 }
 
-const columns = computed<DataTableColumns<AgentProject>>(() => [
-  { type: 'selection', fixed: 'left', width: 44 },
+const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
+  {
+    type: 'selection',
+    fixed: 'left',
+    width: 44,
+    // 他机记录只读：不能勾选，避免误参与「同步规范 / Git 备份 / 删除」
+    disabled: (row: AgentProjectRow) => row.sourceKind === 'remote',
+  },
   {
     title: '项目名',
     key: 'name',
@@ -676,6 +688,27 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
       h('strong', row.name),
       h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, row.path),
     ]),
+  },
+  {
+    title: '来源',
+    key: 'source',
+    width: savedWidth('source') ?? 96,
+    resizable: true,
+    onResizeWidth: onColResize('source'),
+    render: (row) =>
+      h(
+        NTag,
+        {
+          size: 'small',
+          bordered: false,
+          type: row.sourceKind === 'local' ? 'success' : 'default',
+          title:
+            row.sourceKind === 'local'
+              ? '本机扫描到的项目，可正常操作'
+              : `来自 ${row.sourceDeviceName}，路径在本机不存在，只能查看`,
+        },
+        { default: () => (row.sourceKind === 'local' ? '本机' : row.sourceDeviceName) }
+      ),
   },
   {
     title: '开发工具',
@@ -827,20 +860,32 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
         },
       },
     },
-    render: (row) =>
-      h(
+    render: (row) => {
+      if (row.sourceKind === 'remote') {
+        return h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, '仅查看')
+      }
+      return h(
         'span',
         { style: 'font-size:13px;color:var(--n-text-color-2)' },
         row.intro || '（点击「简介」生成）'
-      ),
+      )
+    },
   },
   {
     title: '操作',
     key: 'actions',
     width: 224,
     fixed: 'right',
-    render: (row) =>
-      h(NSpace, { size: 4, wrap: false, align: 'center' }, {
+    render: (row) => {
+      // 他机项目路径本机不存在：打开/历史/简介/删除全部不可用，只提示去那台机器操作
+      if (row.sourceKind === 'remote') {
+        return h(
+          'span',
+          { style: 'font-size:11px;color:var(--n-text-color-3)' },
+          `请在 ${row.sourceDeviceName} 上操作`
+        )
+      }
+      return h(NSpace, { size: 4, wrap: false, align: 'center' }, {
         default: () => [
           h(
             NButton,
@@ -867,7 +912,8 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
             }
           ),
         ],
-      }),
+      })
+    },
   },
 ])
 
@@ -1171,6 +1217,8 @@ watch(
 onMounted(async () => {
   await checkEnv()
   await loadProjects()
+  // 他机快照：未配置共享目录时返回空，界面自然退化为「仅本机」
+  void loadRemoteProjects()
   await spec.loadAll()
   await pb.load()
   // 打开页面后台查一次远端更新：多机协作时「有没有新提交」一眼可见。
@@ -1251,6 +1299,13 @@ onBeforeUnmount(() => {
           >
             <template #prefix><NIcon :component="Search" /></template>
           </NInput>
+          <NSelect
+            :value="sourceFilter"
+            :options="sourceOptions"
+            style="width: 140px"
+            :title="'按来源机器筛选：全部电脑 / 仅本机 / 某一台电脑'"
+            @update:value="(v: string) => setSourceFilter(v)"
+          />
           <NSpace :size="8">
             <NButton size="small" quaternary @click="toggleAllChecked">
               {{ checkedPaths.length === searchedProjects.length && searchedProjects.length > 0 ? '取消全选' : '全选' }}

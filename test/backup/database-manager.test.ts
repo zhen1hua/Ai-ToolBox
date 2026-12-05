@@ -291,7 +291,7 @@ describe('DatabaseServiceManager', () => {
       expect(result.data!.settings).toHaveLength(1)
     })
 
-    it('导出包含新增业务表（GitHub / 技能 / Agent / 规范）', async () => {
+    it('导出包含新增业务表（GitHub / 技能 / 规范），但不含 agentProjects', async () => {
       const spy = vi.spyOn(manager as any, 'readBackupStore').mockImplementation(
         async (storeName: string) => storeName === 'githubProjects'
           ? [{ id: 1, uuid: 'project-1', ownerRepo: 'owner/repo' }]
@@ -304,7 +304,8 @@ describe('DatabaseServiceManager', () => {
       expect(result.success).toBe(true)
       expect(result.data!.githubProjects).toHaveLength(1)
       expect(result.data!.githubProjects[0].ownerRepo).toBe('owner/repo')
-      expect(result.data!.agentProjects).toHaveLength(1)
+      // agentProjects 是本机磁盘快照，不参与跨机备份导出
+      expect(result.data!.agentProjects).toBeUndefined()
       expect(result.data!.specLinks).toEqual([])
       spy.mockRestore()
     })
