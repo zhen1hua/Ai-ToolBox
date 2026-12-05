@@ -8,6 +8,7 @@ import { BrowserWindow, dialog, app, nativeTheme } from 'electron';
 import { getAppIconPath } from './utils';
 import { preferencesManager } from './preferences-manager';
 import { getMainStrings } from './main-locale';
+import { updateManager } from './update-manager';
 import designTokens from '../../renderer/design-tokens.json';
 
 /**
@@ -148,6 +149,13 @@ class WindowManager {
     // 记住位置尺寸：释放窗口后重建时恢复，不然每次回到默认大小
     this.mainWindow.on('resized', () => this.rememberBounds());
     this.mainWindow.on('moved', () => this.rememberBounds());
+
+    // 标题栏带上版本号：版本号只从 package.json 取一份，前端不用再维护
+    this.mainWindow.on('page-title-updated', (event, title) => {
+      event.preventDefault();
+      const suffix = ` v${updateManager.getCurrentVersion()}`;
+      this.mainWindow?.setTitle(title.endsWith(suffix) ? title : `${title}${suffix}`);
+    });
 
     // 开发者工具支持
     this.setupDevToolsShortcuts();
