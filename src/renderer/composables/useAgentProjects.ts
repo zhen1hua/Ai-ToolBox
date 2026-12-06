@@ -48,7 +48,9 @@ export function useAgentProjects() {
   const isLoading = ref(false);
   const isScanning = ref(false);
   const activeTool = ref<AgentScanTool | "all">("all");
-  const sourceFilter = ref<AgentProjectSource>("all");
+  // 默认只看本机：跨机项目需要主动切「全部电脑」才混进来。
+  // 来源筛选不参与界面状态持久化，所以每次打开都是「本机」。
+  const sourceFilter = ref<AgentProjectSource>("local");
   const intros = ref<Record<string, string>>({});
 
   // ─── Computed ──────────────────────────────────────────────────────────
@@ -200,11 +202,14 @@ export function useAgentProjects() {
   async function deleteProject(id: number): Promise<void> {
     await safeDbOperation(() => agentProjectService.deleteProject(id));
     await loadProjects();
+    // 列表变了就同步他机那份快照，否则别的机器还会看到已删除的项目
+    void publishSnapshot();
   }
 
   async function clearEmptyProjects(): Promise<number> {
     const count = (await safeDbOperation(() => agentProjectService.clearEmptyProjects(), 0)) ?? 0;
     await loadProjects();
+    void publishSnapshot();
     return count;
   }
 
@@ -315,6 +320,8 @@ export function useAgentProjects() {
     }
     const after = projects.value.reduce((sum, p) => sum + p.size_bytes, 0);
     console.log(`[recalcSizes] 匹配更新 ${changed}/${results.length} 项，总量 ${(before/1024**3).toFixed(2)}GB -> ${(after/1024**3).toFixed(2)}GB`);
+    // 占用变了，他机看到的数字也该跟着变
+    if (changed > 0) void publishSnapshot();
     return changed;
   }
 

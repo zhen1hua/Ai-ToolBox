@@ -35,6 +35,7 @@ const {
   emptyProjects,
   loadProjects,
   loadRemoteProjects,
+  publishSnapshot,
   setSourceFilter,
   scanProjects,
   deleteProject,
@@ -1338,6 +1339,10 @@ watch(
 onMounted(async () => {
   await checkEnv()
   await loadProjects()
+  // 打开页面就把本机这份快照写出去（主进程按内容哈希去重，没变化不重复写库）。
+  // 以前只在「扫描」「改名」后发布，导致另一台机只要不点扫描就永远看不到这台机，
+  // 跨机总览的「来源」列形同虚设。
+  void publishSnapshot()
   // 他机快照：未配置共享目录时返回空，界面自然退化为「仅本机」
   void loadRemoteProjects()
   await spec.loadAll()
