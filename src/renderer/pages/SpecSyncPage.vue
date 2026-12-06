@@ -57,18 +57,25 @@
               <h3 class="origin-detail__name">{{ selectedOrigin.name }}</h3>
               <div class="origin-detail__path" :title="selectedOrigin.diskPath">原稿：{{ selectedOrigin.diskPath }}</div>
             </div>
-            <NSpace>
-              <NButton size="small" @click="handleRecordVersion(selectedOrigin)">记录新版本</NButton>
-              <NButton size="small" type="primary" :loading="isSyncing" @click="handleSync(selectedOrigin)">同步全部项目</NButton>
+            <div class="origin-detail__actions">
+              <NSpace :size="8" :wrap="false">
+                <NButton size="small" @click="openEditor(selectedOrigin)">
+                  <template #icon><NIcon><Pencil /></NIcon></template>
+                  编辑原稿
+                </NButton>
+                <NButton size="small" @click="handleRecordVersion(selectedOrigin)">记录新版本</NButton>
+                <NButton size="small" type="primary" :loading="isSyncing" @click="handleSync(selectedOrigin)">同步全部项目</NButton>
+                <NButton size="small" type="primary" @click="openAddLink(selectedOrigin)">
+                  <template #icon><NIcon><FolderPlus /></NIcon></template>
+                  挂载项目
+                </NButton>
+              </NSpace>
+              <span class="origin-detail__divider" />
               <NPopconfirm @positive-click="handleRemoveOrigin(selectedOrigin)">
                 <template #trigger><NButton size="small" quaternary type="error">删除原稿</NButton></template>
                 删除原稿会一并移除其所有项目挂载（不会删除项目文件），确定吗？
               </NPopconfirm>
-              <NButton size="small" type="primary" @click="openAddLink(selectedOrigin)">
-                <template #icon><NIcon><FolderPlus /></NIcon></template>
-                挂载项目
-              </NButton>
-            </NSpace>
+            </div>
           </div>
 
           <div class="origin-detail__table-wrap">
@@ -167,6 +174,41 @@
       </template>
     </NModal>
 
+    <!-- 编辑原稿（Markdown） -->
+    <NModal
+      v-model:show="showEditor"
+      preset="card"
+      :title="editorTitle"
+      :mask-closable="false"
+      :close-on-esc="!editorDirty"
+      style="width: 1040px; max-width: 94vw"
+    >
+      <template #header-extra>
+        <span class="editor-modal__path" :title="selectedOrigin?.diskPath">{{ selectedOrigin?.diskPath }}</span>
+      </template>
+      <div class="editor-modal__body">
+        <component
+          :is="OriginMarkdownEditor"
+          v-if="OriginMarkdownEditor"
+          v-model="editContent"
+          :dark="isDark"
+          @save="handleSaveOrigin"
+        />
+        <div v-else class="editor-modal__loading"><NSpin size="small" /></div>
+      </div>
+      <template #footer>
+        <div class="editor-modal__footer">
+          <span class="editor-modal__hint">保存只写磁盘；点「同步全部项目」后各项目才会收到更新。</span>
+          <NSpace :size="8">
+            <NButton @click="closeEditor">{{ discardArmed ? '确认放弃' : '取消' }}</NButton>
+            <NButton type="primary" :loading="isSavingOrigin" :disabled="!editorDirty" @click="handleSaveOrigin">
+              保存
+            </NButton>
+          </NSpace>
+        </div>
+      </template>
+    </NModal>
+
     <!-- 备份 / 回滚 -->
     <NModal v-model:show="showBackups" preset="card" title="备份与回滚" style="width: 560px; max-width: 90vw">
       <template v-if="activeLink">
@@ -184,14 +226,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, defineAsyncComponent } from 'vue'
 import {
-  NButton, NIcon, NTag, NEmpty, NSpace, NModal, NPopconfirm,
+  NButton, NIcon, NTag, NEmpty, NSpace, NModal, NPopconfirm, NSpin,
   NAlert, NRadioGroup, NRadioButton, useMessage,
 } from 'naive-ui'
-import { FileText, FilePlus, Folder, FolderPlus, Refresh, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand } from '@vicons/tabler'
+import { FileText, FilePlus, Folder, FolderPlus, Refresh, Pencil, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand } from '@vicons/tabler'
 import type { SpecOrigin, SpecLink } from '@shared/types/database'
 import { useSpecSync, type SyncReport, type SyncReportItem } from '~/composables/useSpecSync'
+import { useTheme } from '~/composables/useTheme'
 
 type Choice = 'origin' | 'target' | 'both'
 
@@ -272,6 +315,71 @@ async function syncAll() {
 async function handleRemoveOrigin(origin: SpecOrigin) {
   await removeOrigin(origin.id!)
   message.success('已删除原稿及其挂载')
+}
+
+// ── 编辑原稿（md-editor-v3，按需加载，不进主包）──────────────────────────
+const { isDark } = useTheme()
+const OriginMarkdownEditor = defineAsyncComponent(
+  () => import('~/components/spec-sync/OriginMarkdownEditor.vue')
+)
+
+const showEditor = ref(false)
+const editContent = ref('')
+/** 打开时的内容快照，用来判断有没有改动 */
+const editBaseline = ref('')
+const isSavingOrigin = ref(false)
+/** 有未保存修改时，取消要点两次：先变成「确认放弃」，避免手滑丢改动 */
+const discardArmed = ref(false)
+
+const editorDirty = computed(() => editContent.value !== editBaseline.value)
+const editorTitle = computed(() =>
+  selectedOrigin.value ? `编辑原稿 · ${selectedOrigin.value.name}` : '编辑原稿'
+)
+
+async function openEditor(origin: SpecOrigin) {
+  const a = api()
+  if (!a) { message.error('当前环境不支持文件操作'); return }
+  try {
+    // 先读到位再开弹窗，避免编辑器先以空内容挂载、随后被覆盖
+    const { content } = await a.readWithHash(origin.diskPath)
+    editContent.value = content
+    editBaseline.value = content
+    discardArmed.value = false
+    showEditor.value = true
+  } catch (e) {
+    message.error(`读取原稿失败：${(e as Error).message}`)
+  }
+}
+
+function closeEditor() {
+  if (editorDirty.value && !discardArmed.value) {
+    discardArmed.value = true
+    message.warning('还有未保存的修改，再点一次「确认放弃」才会关闭')
+    return
+  }
+  showEditor.value = false
+  discardArmed.value = false
+}
+
+async function handleSaveOrigin() {
+  const origin = selectedOrigin.value
+  const a = api()
+  if (!origin || origin.id === undefined || !a) return
+  if (!editorDirty.value) { showEditor.value = false; return }
+  isSavingOrigin.value = true
+  try {
+    await a.atomicWrite(origin.diskPath, editContent.value)
+    editBaseline.value = editContent.value
+    // 顺手记一版：否则会出现「磁盘改了、版本历史里没有」的空档
+    const r = await recordVersion(origin.id)
+    message.success(r.ok ? `已保存，${r.message}` : '已保存到磁盘（内容与最新版相同，未新增版本）')
+    showEditor.value = false
+    discardArmed.value = false
+  } catch (e) {
+    message.error(`保存失败：${(e as Error).message}`)
+  } finally {
+    isSavingOrigin.value = false
+  }
 }
 
 // ── 挂载 ──────────────────────────────────────────────────────────────────
@@ -362,6 +470,13 @@ const lastReport = ref<SyncReport | null>(null)
 /* 右侧详情 */
 .origin-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--border-default); border-radius: var(--radius-panel); background: var(--surface-secondary); overflow: hidden; }
 .origin-detail__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--border-default); flex: none; }
+.origin-detail__actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
+.origin-detail__divider { width: 1px; height: 18px; background: var(--border-default); }
+.editor-modal__body { height: min(64vh, 600px); }
+.editor-modal__loading { display: flex; align-items: center; justify-content: center; height: 100%; }
+.editor-modal__footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.editor-modal__hint { font-size: 12px; color: var(--content-tertiary); }
+.editor-modal__path { display: block; max-width: 440px; font-size: 12px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .origin-detail__meta { min-width: 0; }
 .origin-detail__name { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--content-primary); }
 .origin-detail__path { font-size: 12px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }

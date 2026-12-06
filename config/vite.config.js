@@ -23,6 +23,11 @@ const config = defineConfig({
         port: 8080,
     },
     open: false,
+    // md-editor-v3 只有在打开「编辑原稿」时才动态加载；放进预构建，
+    // 免得首次打开时 Vite 才去发现新依赖、中途强制整页刷新。
+    optimizeDeps: {
+        include: ['md-editor-v3'],
+    },
     build: {
         outDir: Path.join(Root, 'build', 'renderer'),
         emptyOutDir: true,
