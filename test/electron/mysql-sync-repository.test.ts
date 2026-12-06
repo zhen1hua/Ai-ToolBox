@@ -311,7 +311,7 @@ describe('MysqlSyncRepository 快照表', () => {
   it('内容没变时跳过写入', async () => {
     const { repository } = createRepository((sql) => {
       if (sql.includes('SELECT content_hash')) {
-        return [[{ content_hash: 'fnv1a32:same' }]]
+        return [[{ content_hash: 'fnv1a32:same', device_name: 'PC1' }]]
       }
       return [[]]
     })
@@ -327,6 +327,36 @@ describe('MysqlSyncRepository 快照表', () => {
     expect(result.success).toBe(true)
     expect(result.skipped).toBe(true)
     expect(result.written).toBe(false)
+  })
+
+  it('内容没变但主机名改了，只更新设备名、不重写 payload', async () => {
+    const { repository, created } = createRepository((sql) => {
+      if (sql.includes('SELECT content_hash')) {
+        return [[{ content_hash: 'fnv1a32:same', device_name: 'DESKTOP-OLD' }]]
+      }
+      return [[]]
+    })
+
+    const result = await repository.upsertAgentProjectSnapshot(settings, 'xiaoma_', 'team-a', {
+      deviceId: 'pc-1',
+      deviceName: 'DESKTOP-NEW',
+      scannedAt: '2026-12-06T02:00:00.000Z',
+      payload: '{"projects":[]}',
+      contentHash: 'fnv1a32:same'
+    })
+
+    expect(result.success).toBe(true)
+    expect(result.written).toBe(true)
+    expect(result.skipped).toBeFalsy()
+    const sqls = created[0].calls.map(call => call.sql).join('\n')
+    // 只改名字，不该再走整行 upsert
+    expect(sqls).toContain('UPDATE')
+    expect(sqls).toContain('device_name = ?')
+    expect(sqls).not.toContain('ON DUPLICATE KEY UPDATE')
+    // payload 不能被动过
+    const renameCall = created[0].calls.find(call => call.sql.includes('SET device_name = ?'))
+    expect(renameCall?.params).toContain('DESKTOP-NEW')
+    expect(JSON.stringify(renameCall?.params)).not.toContain('projects')
   })
 
   it('内容变化时 upsert，并以设备为唯一键', async () => {

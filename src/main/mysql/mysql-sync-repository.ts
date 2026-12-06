@@ -340,13 +340,29 @@ export class MysqlSyncRepository {
       connection = await this.createConnection(buildConnectionOptions(settings));
 
       const [existing] = await connection.query(
-        `SELECT content_hash FROM \`${tables.snapshots}\` WHERE workspace_id = ? AND device_id = ?`,
+        `SELECT content_hash, device_name FROM \`${tables.snapshots}\` WHERE workspace_id = ? AND device_id = ?`,
         [workspaceId, deviceId]
       );
-      const currentHash = Array.isArray(existing)
-        ? (existing as { content_hash?: unknown }[])[0]?.content_hash
+      const existingRow = Array.isArray(existing)
+        ? (existing as { content_hash?: unknown; device_name?: unknown }[])[0]
         : undefined;
+      const currentHash = existingRow?.content_hash;
       if (typeof currentHash === 'string' && currentHash === input.contentHash) {
+        // 内容没变，但设备名可能变了（Windows 改了计算机名）。
+        // 只更新名字，不重写 payload / scanned_at，否则他机一直显示旧主机名，
+        // 直到哪天项目有增删导致哈希变化才跟着更新。
+        const nextName = input.deviceName || null;
+        const prevName =
+          typeof existingRow?.device_name === 'string' && existingRow.device_name
+            ? existingRow.device_name
+            : null;
+        if (nextName !== prevName) {
+          await connection.query(
+            `UPDATE \`${tables.snapshots}\` SET device_name = ? WHERE workspace_id = ? AND device_id = ?`,
+            [nextName, workspaceId, deviceId]
+          );
+          return { success: true, written: true };
+        }
         return { success: true, written: false, skipped: true };
       }
 

@@ -4,8 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  buildSnapshot,
   flattenSnapshots,
   readRemoteProjects,
+  snapshotContentFingerprint,
   writeRemoteSnapshot,
   type RemoteSnapshotProjectInput,
 } from '../../src/main/project-backup/remote-snapshots'
@@ -145,5 +147,50 @@ describe('flattenSnapshots（MySQL 与共享盘共用）', () => {
 
     expect(result.projects).toEqual([])
     expect(result.devices).toEqual([])
+  })
+})
+
+describe('snapshotContentFingerprint（决定要不要重写快照的口径）', () => {
+  const base = {
+    deviceId: 'pc-1',
+    deviceName: 'DESKTOP-OLD',
+    projects: [project({ name: 'demo', custom_name: '演示项目' })],
+  }
+
+  it('扫描时间与计算机名变化不算内容变化', () => {
+    const early = buildSnapshot({ ...base, scannedAt: '2026-12-06T01:00:00.000Z' })
+    // 改了计算机名，过几小时又发布一次
+    const later = buildSnapshot({
+      ...base,
+      deviceName: 'DESKTOP-NEW',
+      scannedAt: '2026-12-06T09:30:00.000Z',
+    })
+
+    expect(snapshotContentFingerprint(later)).toEqual(snapshotContentFingerprint(early))
+  })
+
+  it('项目改名或占用变化会改变指纹', () => {
+    const before = buildSnapshot(base)
+    const renamed = buildSnapshot({
+      ...base,
+      projects: [project({ name: 'demo', custom_name: '新名字' })],
+    })
+    const resized = buildSnapshot({
+      ...base,
+      projects: [project({ name: 'demo', custom_name: '演示项目', size_bytes: 2048 })],
+    })
+
+    expect(snapshotContentFingerprint(renamed)).not.toEqual(snapshotContentFingerprint(before))
+    expect(snapshotContentFingerprint(resized)).not.toEqual(snapshotContentFingerprint(before))
+  })
+
+  it('项目数量变化会改变指纹', () => {
+    const one = buildSnapshot(base)
+    const two = buildSnapshot({
+      ...base,
+      projects: [project({ name: 'demo' }), project({ name: 'demo2', path: 'D:/work/demo2' })],
+    })
+
+    expect(snapshotContentFingerprint(two)).not.toEqual(snapshotContentFingerprint(one))
   })
 })

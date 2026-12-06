@@ -90,6 +90,22 @@ export function buildSnapshot(input: {
 }
 
 /**
+ * 快照内容指纹：只取项目内容，剔除扫描时间与设备标识。
+ *
+ * 用来判断「内容有没有变」。scannedAt 每次发布都是新时间、deviceName 改计算机名就变，
+ * 把它们算进哈希等于永远不命中，每次打开页面都会整行重写一遍 payload。
+ * 设备名变化由写入方单独更新，不需要靠哈希发现。
+ */
+export function snapshotContentFingerprint(snapshot: AgentRemoteSnapshot): Record<string, unknown>[] {
+  return snapshot.projects.map((p) => {
+    const copy: Record<string, unknown> = { ...(p as unknown as Record<string, unknown>) };
+    delete copy.deviceId;
+    delete copy.deviceName;
+    return copy;
+  });
+}
+
+/**
  * 把多份快照拍平成一个项目列表，排除本机与历史遗留 ID。
  * 共享盘与 MySQL 两条通道读出来的都是同一结构，统一走这里，避免出现两套口径。
  */

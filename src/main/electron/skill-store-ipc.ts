@@ -23,6 +23,7 @@ import {
   flattenSnapshots,
   readRemoteProjects,
   resolveBackupRoot,
+  snapshotContentFingerprint,
   writeRemoteSnapshot,
 } from '../project-backup/remote-snapshots';
 import { createStableChecksum } from '../../shared/data-checksum';
@@ -217,12 +218,16 @@ async function publishSnapshot(
 
   // 1. MySQL（主通道）
   try {
+    // 指纹只算项目内容：scannedAt 每次发布都是新时间、deviceName 改计算机名就变，
+    // 算进去等于永远不命中「内容没变」，每次打开页面都整行重写 26KB payload。
+    // 设备名变化由 repository 侧单独 UPDATE，扫描时间随内容一起走。
+    const contentHash = createStableChecksum(snapshotContentFingerprint(snapshot));
     const res = await publishAgentProjectSnapshot({
       deviceId,
       deviceName,
       scannedAt: snapshot.scannedAt,
       payload: JSON.stringify(snapshot),
-      contentHash: createStableChecksum(snapshot),
+      contentHash,
     });
     if (res.success) {
       written = true;
