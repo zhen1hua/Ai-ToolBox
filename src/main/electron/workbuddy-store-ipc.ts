@@ -2,7 +2,8 @@
  * WorkBuddy 官方技能商城 IPC（主进程）
  *
  * 依据源项目 workbuddy-official.ts 移植：
- * - 复用本机 wb-switch 登录态（~/.wb-switch/accounts.json）的 access_token + domain
+ * - 复用本机配套软件（WorkBuddy Shift / 旧版 wb-switch）登录态的 access_token + domain
+ *   新版写 ~/.workbuddy-shift/accounts.json，旧版写 ~/.wb-switch/accounts.json，两处都读
  * - POST /skill/list        分页拉取技能目录（约 5.8 万条）
  * - POST /skill/download-url 取技能下载地址
  * - GET  下载并解压 skill zip → 本地技能目录
@@ -49,7 +50,7 @@ interface WbAccount {
   expiresAt?: number;
   email?: string | null;
   nickname?: string;
-  /** wb-switch 标记：refresh token 已被服务端吊销，需要重新登录 */
+  /** 配套软件标记：refresh token 已被服务端吊销，需要重新登录 */
   needs_relogin?: boolean;
   needs_relogin_reason?: string;
   enterpriseName?: string | null;
@@ -260,10 +261,48 @@ function homeDir(): string {
 }
 
 function accountsPath(): string {
-  return path.join(homeDir(), '.wb-switch', 'accounts.json');
+  return path.join(wbStateDir(), 'accounts.json');
 }
 
-/** 账号偏好：本机选过的账号优先用（存在 userData，不污染 wb-switch 自己的数据） */
+/**
+ * 配套软件状态目录（按优先级）：新版 WorkBuddy Shift → 旧版 wb-switch。
+ * 2026-12 起配套软件改名 WorkBuddy Shift，数据目录也从 ~/.wb-switch 迁到
+ * ~/.workbuddy-shift；旧目录可能还在（旧版残留），所以两处都要认。
+ */
+const WB_STATE_DIR_NAMES = ['.workbuddy-shift', '.wb-switch'] as const;
+
+function isDir(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** 当前生效的状态目录：优先新版；都不存在时返回新版路径（写入时会自动创建） */
+function wbStateDir(): string {
+  for (const name of WB_STATE_DIR_NAMES) {
+    const dir = path.join(homeDir(), name);
+    if (isDir(dir)) return dir;
+  }
+  return path.join(homeDir(), WB_STATE_DIR_NAMES[0]);
+}
+
+/**
+ * 状态目录候选（按优先级）。
+ * 读账号时逐个尝试，不以「目录是否存在」预筛——目录在、文件被删的情况下
+ * 也应该继续看下一个候选。
+ */
+function wbStateDirs(): string[] {
+  return WB_STATE_DIR_NAMES.map((name) => path.join(homeDir(), name));
+}
+
+/** 登录态缺失时的提示路径（两个候选都列出来，用户按提示能直接找到） */
+function accountsHint(): string {
+  return WB_STATE_DIR_NAMES.map((name) => `~/${name}/accounts.json`).join(' 或 ');
+}
+
+/** 账号偏好：本机选过的账号优先用（存在 userData，不污染配套软件自己的数据） */
 function preferredAccountFile(): string {
   return path.join(app.getPath('userData'), 'workbuddy-account.json');
 }
@@ -285,31 +324,74 @@ let accountsMtimeMs = 0;
 /** 运行期确认可用的账号（选过账号后也清零） */
 let runtimePreferredId = '';
 
+/** 账号新鲜度：token 刷新时间优先，其次过期时间（用于两处目录合并时择优） */
+function accountFreshness(a: WbAccount): number {
+  return Math.max(a.refreshedAt ?? 0, a.expiresAt ?? 0);
+}
+
+/**
+ * 读取登录态：新版 ~/.workbuddy-shift 与旧版 ~/.wb-switch 都读，按 uid 合并。
+ *
+ * 为什么不能只读一个目录：
+ * - 只读新目录 → 用户还没升级配套软件时商城直接不可用；
+ * - 只读旧目录 → 新软件刷新后的 token 拿不到，旧 token 到期后整页报失效；
+ * - 两处都有同一账号时取「更新」的那条，避免用到旧目录里已被刷新的过期 token。
+ */
 function readAccounts(): WbAccount[] {
-  let raw: string;
+  const dirs = wbStateDirs();
+
   let mtime = 0;
-  try {
-    mtime = fs.statSync(accountsPath()).mtimeMs;
-    raw = fs.readFileSync(accountsPath(), 'utf8');
-  } catch {
-    throw new Error('未检测到 WorkBuddy 登录态（~/.wb-switch/accounts.json 不存在），请先登录 WorkBuddy');
+  let readAny = false;
+  let parseFailed = false;
+  const merged = new Map<string, WbAccount>();
+  const order: string[] = [];
+
+  for (const dir of dirs) {
+    const file = path.join(dir, 'accounts.json');
+    let raw: string;
+    try {
+      mtime = Math.max(mtime, fs.statSync(file).mtimeMs);
+      raw = fs.readFileSync(file, 'utf8');
+      readAny = true;
+    } catch {
+      continue;
+    }
+    let list: unknown;
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      parseFailed = true;
+      continue;
+    }
+    const arr = Array.isArray(list)
+      ? list
+      : Array.isArray((list as { accounts?: unknown })?.accounts)
+        ? ((list as { accounts: unknown[] }).accounts as unknown[])
+        : [];
+    for (const item of arr as WbAccount[]) {
+      if (!item || typeof item !== 'object') continue;
+      const key = accountKey(item);
+      const prev = merged.get(key);
+      if (!prev) {
+        merged.set(key, item);
+        order.push(key);
+      } else if (accountFreshness(item) > accountFreshness(prev)) {
+        merged.set(key, item);
+      }
+    }
+  }
+
+  if (!readAny) {
+    throw new Error(`未检测到 WorkBuddy 登录态（${accountsHint()} 不存在），请先登录 WorkBuddy`);
+  }
+  if (merged.size === 0 && parseFailed) {
+    throw new Error('WorkBuddy 登录态文件解析失败');
   }
   if (mtime !== accountsMtimeMs) {
     accountsMtimeMs = mtime;
     rejectedAccounts.clear();
   }
-  let list: unknown;
-  try {
-    list = JSON.parse(raw);
-  } catch {
-    throw new Error('WorkBuddy 登录态文件解析失败');
-  }
-  const arr = Array.isArray(list)
-    ? list
-    : Array.isArray((list as { accounts?: unknown })?.accounts)
-      ? ((list as { accounts: unknown[] }).accounts as unknown[])
-      : [];
-  return (arr as WbAccount[]).filter((a) => a && typeof a === 'object');
+  return order.map((key) => merged.get(key)!);
 }
 
 function readPreferredId(): string {
@@ -400,7 +482,7 @@ export function listAccounts(): WbAccountInfo[] {
 export function setActiveAccount(id: string): { ok: boolean; error?: string } {
   const all = readAccounts();
   if (!all.some((a) => accountKey(a) === id)) {
-    return { ok: false, error: '账号不存在，可能已在 wb-switch 中删除' };
+    return { ok: false, error: '账号不存在，可能已在 WorkBuddy Shift 中删除' };
   }
   writePreferredId(id);
   rejectedAccounts.delete(id);
@@ -569,9 +651,9 @@ interface WbCategoryCountsCache {
   counts: Record<string, number>;
 }
 
-/** 分类计数缓存文件放在 ~/.wb-switch 下，与登录态同目录 */
+/** 分类计数缓存文件放在配套软件状态目录下，与登录态同目录 */
 function categoryCountsCachePath(): string {
-  return path.join(homeDir(), '.wb-switch', 'category-counts.json');
+  return path.join(wbStateDir(), 'category-counts.json');
 }
 
 /** 本地日期 YYYY-MM-DD（不用 toISOString，避免 UTC 时区导致跨天判断偏差） */
@@ -1328,7 +1410,7 @@ interface WbCatalogCache {
 function catalogCachePath(root?: string): string {
   // 配置了技能根目录（通常是 Z 盘共享盘）就放共享位置，多台机共用一份清单
   if (root && root.trim()) return syncPaths(root.trim()).catalog;
-  return path.join(homeDir(), '.wb-switch', 'skill-catalog.json');
+  return path.join(wbStateDir(), 'skill-catalog.json');
 }
 
 /** 缓存可用性判定（纯函数，可单测）：仅当日、非空、非 partial 的完整缓存可用。 */
@@ -3029,7 +3111,7 @@ export function registerWorkbuddyStoreIpcHandlers(): void {
     }
   });
 
-  /** 切换商城使用的账号（写本机偏好，不动 wb-switch 的数据） */
+  /** 切换商城使用的账号（写本机偏好，不动配套软件的数据） */
   ipcMain.handle('workbuddy:setAccount', async (_e, payload?: { id?: string }) => {
     const id = typeof payload?.id === 'string' ? payload.id : '';
     if (!id) throw new Error('缺少账号 ID');

@@ -258,7 +258,8 @@ const wbAuthMessage = ref('')
 const wbAuthWarning = ref('')
 
 /**
- * 商城账号：复用本机 wb-switch（~/.wb-switch/accounts.json）里的登录态。
+ * 商城账号：复用本机 WorkBuddy Shift（~/.workbuddy-shift/accounts.json，
+ * 旧版 wb-switch 的 ~/.wb-switch/accounts.json 也兼容）里的登录态。
  * 主进程会跳过 needs_relogin / 已过期的账号，这里把结果列出来，可直接在本页切换。
  */
 interface WbAccountRow {
