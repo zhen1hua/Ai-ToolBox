@@ -34,6 +34,11 @@ export interface CleanPlanTarget {
   project: string
   /** 所属项目根路径 */
   projectPath: string
+  /**
+   * 项目「最近活动」时间（epoch 秒）：max(项目根 mtime, 最近一次 git 提交时间)。
+   * 界面用它判断项目是否够旧、可以放心清；0 / 缺失表示时间未知，按「可能还在用」处理。
+   */
+  lastActive?: number
 }
 
 export interface CleanPlanSkip {
@@ -76,7 +81,15 @@ export interface CleanTempResult {
 export interface CleanTempOptions {
   /** false/省略 = 只构建计划（dry-run）；true = 执行清理 */
   yes?: boolean
-  /** 要清理的路径（必须是计划里出现过的路径，主进程会重新校验） */
+  /**
+   * 项目范围：只处理这些项目根目录。省略/空数组 = 全部已扫描项目。
+   * 界面里勾选了项目就传勾选的，没勾选就传 undefined。
+   */
+  projectPaths?: string[]
+  /**
+   * 要清理的路径（必须是计划里出现过的路径，主进程会重新校验）。
+   * 注意与 projectPaths 区分：前者是「删哪些目录」，后者是「计划覆盖哪些项目」。
+   */
   paths?: string[]
   /** 是否允许清理 risky 级别（node_modules 等） */
   includeRisky?: boolean

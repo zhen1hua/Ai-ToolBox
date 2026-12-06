@@ -19,6 +19,7 @@ agent-scanner —— AI 编码工具开发过的项目识别与管理工作台(�
   python agent_scanner.py clear-empty --yes        # 实际删除
   python agent_scanner.py open <path|name>         # 在资源管理器中打开项目
   python agent_scanner.py clean-temp               # 扫描项目临时文件(dry-run)
+  python agent_scanner.py clean-temp --only <路径>  # 只处理指定项目(可重复)
   python agent_scanner.py clean-temp --yes         # 实际清理
   python agent_scanner.py intro <path|name>        # AI 生成项目简介
 
@@ -238,18 +239,15 @@ SPECIAL_WORKSPACES = [
     (os.path.join(HOME, "Documents", "Loomy Workspace"), "Loomy", True),
 ]
 # 临时文件/构建产物目录名(clean-temp 清理目标)
-# 注意：node_modules / .venv / venv 等"依赖目录"已从清理目标中移除——
-# 依赖重装慢、易受安全软件/文件占用影响，误删会导致项目(尤其本应用自身)无法启动。
-# 依赖目录由 PROTECTED_DEP_DIRS 显式保护，永远不清理；这里只保留纯缓存与构建产物。
+# 注意：node_modules / .venv / venv 等"依赖目录"不在这里——它们单独归入 risky 级别
+# （见 TEMP_KIND_LABELS），默认不勾选，只有用户显式确认后才会被清理。
+# 理由：依赖重装慢、易受安全软件/文件占用影响，误删会让项目（尤其本应用自身）起不来。
 TEMP_DIR_NAMES = ("dist", "build", "target", "__pycache__",
                   ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache",
                   ".turbo", ".nuxt", ".next", "coverage",
                   ".vite", ".parcel-cache")
 # 注意：刻意不含 .idea / .vs 等 IDE 配置目录——删它们会丢失用户的 IDE 个人设置，
 # 违反「清理后对项目本身不影响」。
-# 依赖目录：永不清理。删除它们曾导致应用自身 node_modules 被清空、启动失败。
-PROTECTED_DEP_DIRS = ("node_modules", ".venv", "venv", ".pnpm_store",
-                      ".yarn", ".tox", ".nox", "site-packages")
 
 # 两类临时目录区分对待，兼顾「清理彻底」与「100% 不误删源文件」：
 #   ALWAYS_SAFE_TEMP_DIRS：纯依赖 / 包管理缓存 / 字节码缓存，内容 100% 可由锁文件或
@@ -670,6 +668,32 @@ def _classify_target(dirname, project_root, target_abs, ecosystems, git_cache):
     }, None
 
 
+def _project_last_active(project_root, git_cache):
+    """项目「最后一次动过」的时间（epoch 秒）。
+
+    取 max(项目根目录 mtime, 最近一次 commit 时间)：
+    - 根目录 mtime 只在顶层新增/删除/改名时变化，改文件内容不会动它，单靠它会低估新鲜度；
+    - git 项目用 HEAD 提交时间补上这个盲区（`git log -1 --format=%ct`）。
+
+    两个都拿不到时返回 0，界面按「时间未知」处理：不做新鲜度判断、照常默认勾选。
+    宁可少清也不要误清——判不出新旧时按「可能还在用」对待。
+    """
+    ts = 0.0
+    try:
+        ts = os.stat(project_root).st_mtime
+    except OSError:
+        pass
+    top = _git_top_level(project_root, git_cache)
+    if top:
+        rc, out = _git_run(top, ["log", "-1", "--format=%ct"])
+        if rc == 0:
+            try:
+                ts = max(ts, float(out.strip() or 0))
+            except ValueError:
+                pass
+    return int(ts)
+
+
 def build_clean_plan(projects, max_targets=2000, workers=8):
     """构建清理计划。纯计算，不删除任何东西。
 
@@ -697,6 +721,8 @@ def build_clean_plan(projects, max_targets=2000, workers=8):
             continue
 
         ecosystems = _detect_ecosystems(root)
+        # 每个项目只算一次「最近活动」，同一项目的多个目标共用
+        last_active = _project_last_active(root, git_cache)
         scan_roots = [root]
         try:
             scan_roots.extend(_workspace_dirs(root))
@@ -755,6 +781,8 @@ def build_clean_plan(projects, max_targets=2000, workers=8):
                         "ecosystem": info.get("ecosystem", ""),
                         "project": display,
                         "projectPath": root,
+                        # 「最近活动」时间戳，界面据此决定是否默认勾选（老项目才放心清）
+                        "lastActive": last_active,
                     })
                     # 目标目录自身不再深入，避免把内部同名目录重复计入
                     dirnames.remove(d)
@@ -1800,6 +1828,35 @@ def cmd_clean_temp(args):
             print("暂无扫描结果，请先运行: python agent_scanner.py scan")
         return
 
+    # 界面勾选了项目时只处理勾选范围；不传 --only 就是全部。
+    # 用 realpath + normcase 比对，避免 Windows 8.3 短名 / 大小写 / 尾部分隔符造成的漏匹配。
+    only = [p for p in (getattr(args, "only", None) or []) if p]
+    if only:
+        wanted = set()
+        for p in only:
+            try:
+                wanted.add(os.path.normcase(os.path.realpath(p)))
+            except Exception:
+                wanted.add(os.path.normcase(os.path.abspath(p)))
+        scoped = []
+        for item in projects:
+            root = item.get("path") or ""
+            try:
+                key = os.path.normcase(os.path.realpath(root))
+            except Exception:
+                key = os.path.normcase(os.path.abspath(root))
+            if key in wanted:
+                scoped.append(item)
+        if not scoped:
+            if as_json:
+                print(json.dumps({"version": 1, "error": "no-scope-match",
+                                  "message": "勾选的项目不在扫描结果里，请重新扫描后再试"},
+                                 ensure_ascii=False))
+            else:
+                print("勾选的项目不在扫描结果里，请重新扫描后再试。")
+            return
+        projects = scoped
+
     log(f"正在为 {len(projects)} 个项目构建清理计划（只看证据，不靠目录名猜）...")
     plan = build_clean_plan(projects)
 
@@ -1840,6 +1897,10 @@ def cmd_clean_temp(args):
             print(f"  - {t['path']}  {human_size(t['size'])}")
             print(f"      理由: {t['reason']}")
             print(f"      恢复: {t['rebuild']}")
+            la = t.get("lastActive") or 0
+            if la:
+                days = max(0, int((time.time() - la) / 86400))
+                print(f"      最近活动: {days} 天前")
         if len(group) > 40:
             print(f"  ... 另有 {len(group) - 40} 个")
 
@@ -2236,6 +2297,8 @@ def main():
                     help="命令行直接永久删除(不进回收站)；只清 safe+caution")
     tp.add_argument("--include-risky", action="store_true",
                     help="配合 --yes：连依赖目录(node_modules/.venv)一起永久删除")
+    tp.add_argument("--only", action="append", metavar="项目路径", default=None,
+                    help="只处理指定项目根目录（可重复）；不传则处理全部已扫描项目")
     tp.set_defaults(func=cmd_clean_temp)
 
     rlp = sub.add_parser("recalc-sizes", help="只重算现有项目占用大小(清理后刷新统计)")

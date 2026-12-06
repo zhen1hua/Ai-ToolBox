@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "resources", "agent-scanner"))
@@ -73,6 +74,10 @@ def build_fixture():
     for cmd in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-qm", "init"]):
         subprocess.run(cmd, cwd=g, env=env, capture_output=True)
     write(os.path.join(g, "dist", "app.js"), "bundled")
+    # 把项目根目录的 mtime 改成 400 天前，模拟「只在文件内容里改了东西、顶层没增删」：
+    # 这时单看根目录 mtime 会误判成陈旧项目，必须靠 git 最近提交时间纠正。
+    old = time.time() - 400 * 86400
+    os.utime(g, (old, old))
 
     ext = os.path.join(root, "ext")
     write(os.path.join(ext, "manifest.json"), '{"manifest_version":3}')
@@ -80,6 +85,91 @@ def build_fixture():
 
     names = ("vite-app", "cargo-app", "cpp-app", "py-app", "dirty-node", "git-app", "ext")
     return root, [{"path": os.path.join(root, n), "name": n} for n in names]
+
+
+def _run_scanner_cli(args, output_dir):
+    """以子进程跑 CLI，用 AGENT_SCANNER_OUTPUT_DIR 把扫描结果目录指到临时目录。
+
+    cmd_clean_temp 读的是 agent_projects.json，直接 import 调用会写到仓库里，
+    所以范围过滤这块必须走真实 CLI。
+    """
+    env = dict(os.environ)
+    env["AGENT_SCANNER_OUTPUT_DIR"] = output_dir
+    script = os.path.join(ROOT, "resources", "agent-scanner", "agent_scanner.py")
+    proc = subprocess.run(
+        [sys.executable, script, *args],
+        env=env, capture_output=True, encoding="utf-8", text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"CLI 退出码 {proc.returncode}: {proc.stderr.strip()[:400]}")
+    return json.loads(proc.stdout)
+
+
+def verify_only_scope(root, projects):
+    """--only 范围过滤：只处理勾选的项目；不传 --only 仍是全量。"""
+    out_dir = tempfile.mkdtemp(prefix="cleanplan-result-")
+    try:
+        with io.open(os.path.join(out_dir, "agent_projects.json"), "w", encoding="utf-8") as f:
+            json.dump(projects, f, ensure_ascii=False)
+
+        bad = []
+        vite_root = os.path.join(root, "vite-app")
+
+        one = _run_scanner_cli(["clean-temp", "--json", "--only", vite_root], out_dir)
+        got = {os.path.relpath(t["projectPath"], root).replace("\\", "/") for t in one["targets"]}
+        if got != {"vite-app"}:
+            bad.append(f"--only vite-app 应只含 vite-app，实际 {sorted(got) or '空'}")
+
+        two_paths = [os.path.join(root, "vite-app"), os.path.join(root, "py-app")]
+        two = _run_scanner_cli(
+            ["clean-temp", "--json", "--only", two_paths[0], "--only", two_paths[1]], out_dir)
+        got2 = {os.path.relpath(t["projectPath"], root).replace("\\", "/") for t in two["targets"]}
+        if got2 != {"vite-app", "py-app"}:
+            bad.append(f"--only 两个项目应只含这两个，实际 {sorted(got2) or '空'}")
+
+        full = _run_scanner_cli(["clean-temp", "--json"], out_dir)
+        got3 = {os.path.relpath(t["projectPath"], root).replace("\\", "/") for t in full["targets"]}
+        if not {"vite-app", "py-app", "cargo-app"}.issubset(got3):
+            bad.append(f"不传 --only 应为全量，实际 {sorted(got3)}")
+
+        miss = _run_scanner_cli(
+            ["clean-temp", "--json", "--only", os.path.join(root, "not-in-result")], out_dir)
+        if miss.get("error") != "no-scope-match":
+            bad.append(f"勾选项目不在扫描结果里应报 no-scope-match，实际 {miss.get('error')}")
+
+        # 尾部分隔符 / 大小写差异不应漏匹配（Windows 上用户路径常见）
+        messy = os.path.join(root, "vite-app") + os.sep
+        loose = _run_scanner_cli(["clean-temp", "--json", "--only", messy], out_dir)
+        got4 = {os.path.relpath(t["projectPath"], root).replace("\\", "/") for t in loose["targets"]}
+        if got4 != {"vite-app"}:
+            bad.append(f"--only 带尾分隔符应仍匹配，实际 {sorted(got4) or '空'}")
+
+        return bad
+    finally:
+        import shutil
+        shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def verify_last_active(root, plan):
+    """lastActive：所有目标都带时间戳；git 项目要用提交时间纠正过旧的根目录 mtime。"""
+    bad = []
+    missing = [t["path"] for t in plan["targets"] if not t.get("lastActive")]
+    if missing:
+        bad.append(f"目标缺少 lastActive：{missing[0]}")
+
+    git_targets = [t for t in plan["targets"]
+                   if os.path.normcase(os.path.abspath(t.get("projectPath") or ""))
+                   == os.path.normcase(os.path.abspath(os.path.join(root, "git-app")))]
+    if not git_targets:
+        bad.append("git-app 没有清理目标，无法校验新鲜度")
+    else:
+        # fixture 把 git-app 根目录 mtime 改成了 400 天前，最近一次 commit 是刚才；
+        # 拿到的 lastActive 必须是「近期」，否则说明只看了根目录 mtime。
+        age_days = (time.time() - git_targets[0]["lastActive"]) / 86400
+        if age_days > 1:
+            bad.append(f"git 项目的 lastActive 应为近期，实际 {age_days:.0f} 天前"
+                       "（说明没使用 commit 时间纠正根目录 mtime）")
+    return bad
 
 
 def main():
@@ -117,12 +207,15 @@ def main():
         if skip_of.get(path) != reason:
             bad.append(f"{path} 期望 skip:{reason}，实际 {skip_of.get(path) or '未跳过'}")
 
+    bad.extend(verify_only_scope(root, projects))
+    bad.extend(verify_last_active(root, plan))
+
     if bad:
         print("\n[FAIL] 判据与预期不符：")
         for line in bad:
             print("  -", line)
         return 1
-    print("\n[OK] 9 种边界场景全部符合预期")
+    print("\n[OK] 9 种目录判据场景 + 5 项 --only 范围过滤 + 3 项新鲜度 全部符合预期")
     return 0
 
 

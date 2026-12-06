@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { parseCleanPlan, selectCleanPaths, cleanPathKey } from '../../src/shared/clean-plan-utils'
+import {
+  parseCleanPlan,
+  selectCleanPaths,
+  cleanPathKey,
+  normalizeProjectScope,
+} from '../../src/shared/clean-plan-utils'
 import type { CleanPlan } from '../../src/shared/types/clean-plan'
 
 function plan(targets: { path: string; size: number; level: "safe" | "caution" | "risky" }[]): CleanPlan {
@@ -98,5 +103,27 @@ describe('可执行路径筛选', () => {
   it('cleanPathKey 归一后稳定', () => {
     expect(cleanPathKey('D:/A/B/')).toBe('d:\\a\\b')
     expect(cleanPathKey('')).toBe('')
+  })
+})
+
+describe('项目范围规范化', () => {
+  it('空输入返回空数组（调用方据此退化为全量）', () => {
+    expect(normalizeProjectScope(undefined)).toEqual([])
+    expect(normalizeProjectScope(null)).toEqual([])
+    expect(normalizeProjectScope([])).toEqual([])
+  })
+
+  it('去掉空串与纯空白，保留原始写法', () => {
+    expect(normalizeProjectScope(['  D:\\demo  ', '', '   '])).toEqual(['D:\\demo'])
+  })
+
+  it('按路径口径去重（大小写 / 斜杠 / 尾斜杠视为同一个）', () => {
+    expect(
+      normalizeProjectScope(['D:\\demo', 'd:/demo/', 'D:\\demo\\', 'D:\\DEMO'])
+    ).toEqual(['D:\\demo'])
+  })
+
+  it('不同项目都保留，顺序不变', () => {
+    expect(normalizeProjectScope(['D:\\a', 'D:\\b'])).toEqual(['D:\\a', 'D:\\b'])
   })
 })

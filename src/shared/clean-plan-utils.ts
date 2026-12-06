@@ -64,6 +64,28 @@ export function parseCleanPlan(stdout: string): CleanPlan {
 }
 
 /**
+ * 规范化「项目范围」参数。
+ *
+ * 界面勾选给的是项目根路径数组，送给扫描器当 `--only`。这里只做三件事：
+ * 去掉空值、按路径键去重、保留用户给的原始写法（Python 侧再 realpath 比对）。
+ * 同一套口径给主进程和渲染层用，避免一边去重一边不去重。
+ */
+export function normalizeProjectScope(paths?: string[] | null): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of Array.isArray(paths) ? paths : []) {
+    if (typeof raw !== 'string') continue
+    const value = raw.trim()
+    if (!value) continue
+    const key = cleanPathKey(value)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push(value)
+  }
+  return out
+}
+
+/**
  * 按「本次计划」筛选渲染层请求删除的路径。
  *
  * 三道关：

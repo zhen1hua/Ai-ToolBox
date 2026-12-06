@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick, h } from 'vue'
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
-  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
+  NModal, NInput, NInputNumber, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
   NSelect,
   type DataTableColumns,
 } from 'naive-ui'
@@ -18,6 +18,8 @@ import { useStatusBarFeed } from '~/composables/useStatusBarFeed'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
 import type { CleanPlan } from '@shared/types/clean-plan'
+import { normalizeProjectScope } from '@shared/clean-plan-utils'
+import { DEFAULT_CLEAN_STALE_DAYS, cleanFreshHintText, isFreshCleanTarget } from '@shared/clean-freshness'
 import type { LocalFreshness, PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
 import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
@@ -28,6 +30,7 @@ const {
   isScanning,
   activeTool,
   sourceFilter,
+  projects,
   filteredProjects,
   toolCounts,
   sourceOptions,
@@ -72,6 +75,11 @@ interface AgentProjectsUiState {
   searchText: string
   /** 用户拖拽调整后的列宽（列 key → 像素），未拖过的列不在里面。 */
   colWidths: Record<string, number>
+  /**
+   * 清理临时文件：最近多少天内动过的项目默认不勾选。0 = 不按新鲜度过滤。
+   * 默认 180 天——半年没碰的项目，构建产物清掉基本不会影响手上的活。
+   */
+  cleanStaleDays: number
 }
 
 const DEFAULT_UI_STATE: AgentProjectsUiState = {
@@ -79,6 +87,7 @@ const DEFAULT_UI_STATE: AgentProjectsUiState = {
   activeTool: 'all',
   searchText: '',
   colWidths: {},
+  cleanStaleDays: DEFAULT_CLEAN_STALE_DAYS,
 }
 
 function loadAgentProjectsUiState(): AgentProjectsUiState {
@@ -97,6 +106,12 @@ function loadAgentProjectsUiState(): AgentProjectsUiState {
       activeTool: typeof parsed.activeTool === 'string' ? parsed.activeTool : 'all',
       searchText: typeof parsed.searchText === 'string' ? parsed.searchText : '',
       colWidths,
+      cleanStaleDays:
+        typeof parsed.cleanStaleDays === 'number' &&
+        parsed.cleanStaleDays >= 0 &&
+        parsed.cleanStaleDays <= 3650
+          ? Math.round(parsed.cleanStaleDays)
+          : DEFAULT_UI_STATE.cleanStaleDays,
     }
   } catch {
     return { ...DEFAULT_UI_STATE }
@@ -109,6 +124,8 @@ const navCollapsed = ref(savedUiState.navCollapsed)
 // 放到后面会触发 TDZ（Cannot access before initialization），整个页面白屏。
 const searchText = ref(savedUiState.searchText)
 const colWidths = ref<Record<string, number>>({ ...savedUiState.colWidths })
+/** 清理临时文件：最近 N 天内动过的项目默认不勾（0 = 关闭该规则）。默认 180 天。 */
+const cleanStaleDays = ref<number>(savedUiState.cleanStaleDays)
 
 const feed = useStatusBarFeed()
 
@@ -125,6 +142,7 @@ function flushUiState(): void {
       activeTool: String(activeTool.value),
       searchText: searchText.value,
       colWidths: { ...colWidths.value },
+      cleanStaleDays: cleanStaleDays.value,
     }
     localStorage.setItem(UI_STATE_KEY, JSON.stringify(state))
   } catch {
@@ -133,7 +151,7 @@ function flushUiState(): void {
 }
 
 watch(
-  [navCollapsed, activeTool, searchText, colWidths],
+  [navCollapsed, activeTool, searchText, colWidths, cleanStaleDays],
   () => {
     if (uiStateSaveTimer) clearTimeout(uiStateSaveTimer)
     uiStateSaveTimer = setTimeout(flushUiState, 300)
@@ -1274,6 +1292,41 @@ const cleanPlan = ref<CleanPlan | null>(null)
 const cleanSelected = ref<Set<string>>(new Set())
 const cleanRunning = ref(false)
 const cleanSkippedOpen = ref(false)
+/** 本次计划的项目范围：勾选了项目就是这些路径，没勾选是 undefined（全部） */
+const cleanScope = ref<string[] | undefined>(undefined)
+/** 范围的可读文案，弹窗里告诉他这次扫了哪几个项目 */
+const cleanScopeLabel = ref('')
+
+/** 把勾选的项目路径转成「A、B 等 3 个项目」，避免弹窗里塞一长串路径 */
+function describeCleanScope(scopePaths: string[]): string {
+  const names = scopePaths.map((p) => {
+    const hit = projects.value.find((item) => item.path === p)
+    return hit ? displayName(hit) : p.split(/[\\/]/).filter(Boolean).pop() || p
+  })
+  if (names.length <= 3) return names.join('、')
+  return `${names.slice(0, 2).join('、')} 等 ${names.length} 个项目`
+}
+
+/** 项目最近一次活动距今多少天（不足 1 天算 0）；时间未知返回 null */
+/** 按当前阀值重算默认勾选：safe + caution 里够旧的才勾，risky 永远不自动勾 */
+function recomputeCleanDefaults(): void {
+  const plan = cleanPlan.value
+  if (!plan) return
+  cleanSelected.value = new Set(
+    plan.targets
+      .filter((target) => target.level !== 'risky' && !isFreshCleanTarget(target.lastActive, cleanStaleDays.value))
+      .map((target) => target.path)
+  )
+}
+
+/** 弹窗里改「最近 N 天」：立刻按新口径重算默认勾选，用户手动的勾选会被重置 */
+function applyStaleDays(value: number | null): void {
+  const next = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0
+  if (next === cleanStaleDays.value) return
+  cleanStaleDays.value = next
+  recomputeCleanDefaults()
+  message.info(next > 0 ? `已按「最近 ${next} 天」重算默认勾选` : '已关闭新鲜度过滤，可清理项全部默认勾选')
+}
 
 const CLEAN_LEVEL_META: Record<string, { label: string; tone: 'ok' | 'warn' | 'danger'; hint: string }> = {
   safe: { label: '可安全清理', tone: 'ok', hint: '纯缓存，删了自动重建' },
@@ -1347,10 +1400,9 @@ function closeCleanModal(): void {
 
 function showCleanPlan(plan: CleanPlan): void {
   cleanPlan.value = plan
-  // 默认勾选 safe + caution；risky（node_modules 等）必须用户手动勾
-  cleanSelected.value = new Set(
-    plan.targets.filter((t) => t.level !== 'risky').map((t) => t.path)
-  )
+  // 默认勾选规则：safe + caution 里「够旧」的才勾；
+  // risky（node_modules 等依赖）必须用户手动勾；最近 N 天还在动的项目也默认不勾。
+  recomputeCleanDefaults()
   cleanSkippedOpen.value = false
   cleanModalVisible.value = true
 }
@@ -1368,7 +1420,13 @@ async function runClean(): Promise<void> {
 
   cleanRunning.value = true
   try {
-    const res = await api.cleanTemp({ yes: true, paths, includeRisky: hasRisky })
+    const res = await api.cleanTemp({
+      yes: true,
+      paths,
+      includeRisky: hasRisky,
+      // 与生成计划时同一范围：不传就会重新全量扫一遍，慢且可能多出范围外的失败项
+      projectPaths: cleanScope.value,
+    })
     cleanModalVisible.value = false
 
     if (res.failed.length > 0) {
@@ -1409,7 +1467,10 @@ async function handleCleanTemp() {
       return
     }
     // 只构建计划，不删任何东西。判据由扫描器算：生态清单 + git 证据 + 源码特征。
-    const res = await api.cleanTemp({ yes: false })
+    // 项目列表里勾了项目就只扫这些项目；没勾选才全量扫描（全量要遍历每个项目的构建产物，慢）。
+    const normalizedScope = normalizeProjectScope(checkedPaths.value)
+    const scope = normalizedScope.length > 0 ? normalizedScope : undefined
+    const res = await api.cleanTemp({ yes: false, projectPaths: scope })
     const plan = res.plan
     if (!plan) {
       message.error('没有拿到清理计划')
@@ -1421,13 +1482,18 @@ async function handleCleanTemp() {
     }
     if (plan.targets.length === 0) {
       const skipped = plan.skipped.length
+      // 限定范围时要把范围说出来：否则用户会以为「整个机子都没东西可清」
+      const scopeText = scope ? `本次只扫了勾选的 ${describeCleanScope(scope)}；` : ''
       message.info(
         skipped > 0
-          ? `没有可清理的目录（${skipped} 项因含源码/被 git 跟踪/无法确认而跳过）`
-          : '没有发现可清理的临时文件目录'
+          ? `${scopeText}没有可清理的目录（${skipped} 项因含源码/被 git 跟踪/无法确认而跳过）`
+          : `${scopeText}没有发现可清理的临时文件目录`
       )
       return
     }
+    // 范围要在打开弹窗前落地：弹窗里的「本次范围」提示和后续执行都读它
+    cleanScope.value = scope
+    cleanScopeLabel.value = scope ? describeCleanScope(scope) : ''
     showCleanPlan(plan)
   } catch (e) {
     message.error(e instanceof Error ? e.message : '扫描清理计划失败')
@@ -1860,6 +1926,22 @@ onBeforeUnmount(() => {
       </template>
 
       <div class="clean-modal">
+        <div class="clean-modal__stale">
+          <span>最近</span>
+          <NInputNumber
+            :value="cleanStaleDays"
+            :min="0"
+            :max="3650"
+            :step="30"
+            size="small"
+            style="width: 100px"
+            @update:value="applyStaleDays"
+          />
+          <span>天内动过的项目默认不勾选（0 = 关闭这条规则）</span>
+        </div>
+        <p v-if="cleanScopeLabel" class="clean-modal__lead clean-modal__lead--scope">
+          本次只扫描你勾选的 <strong>{{ cleanScopeLabel }}</strong>；未勾选的项目没有参与。
+        </p>
         <p class="clean-modal__lead">
           下面每一条都由「项目清单 + git 索引 + 源码特征」共同判定，不是只看目录名。
           清理后统一移入<strong>系统回收站</strong>，随时可以还原。
@@ -1892,6 +1974,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="clean-item__path" :title="item.path">{{ item.path }}</div>
                 <div class="clean-item__reason">{{ item.reason }}</div>
+                <div v-if="cleanFreshHintText(item.lastActive, cleanStaleDays)" class="clean-item__stale">{{ cleanFreshHintText(item.lastActive, cleanStaleDays) }}</div>
                 <div class="clean-item__rebuild">删了这样恢复：{{ item.rebuild }}</div>
               </div>
             </label>
@@ -2304,6 +2387,13 @@ onBeforeUnmount(() => {
 /* ── 清理临时文件弹窗 ───────────────────────────────────────────── */
 .clean-modal__total { font-size: 12px; color: var(--content-tertiary); }
 .clean-modal__lead { margin: 0 0 12px; font-size: 12px; line-height: 1.7; color: var(--content-tertiary); }
+.clean-modal__lead--scope {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--accent-primary);
+  background: var(--surface-secondary);
+  color: var(--content-secondary);
+}
 .clean-modal { max-height: min(560px, 62vh); overflow: auto; padding-right: 4px; }
 .clean-group + .clean-group { margin-top: 16px; }
 .clean-group__head { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
@@ -2322,6 +2412,20 @@ onBeforeUnmount(() => {
 .clean-item__name { font-size: 12px; color: var(--content-primary); opacity: 0.85; }
 .clean-item__path { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--content-tertiary); }
 .clean-item__reason { margin-top: 3px; font-size: 11px; line-height: 1.5; color: var(--content-tertiary); }
+.clean-item__stale {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--accent-warning);
+}
+.clean-modal__stale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--content-secondary);
+}
 .clean-item__rebuild { margin-top: 2px; font-size: 11px; line-height: 1.5; color: var(--content-tertiary); opacity: 0.85; }
 .clean-skipped { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--border-default); }
 .clean-skipped__toggle { padding: 0; border: 0; background: none; font-size: 12px; color: var(--content-tertiary); cursor: pointer; }

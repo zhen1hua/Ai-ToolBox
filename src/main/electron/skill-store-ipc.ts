@@ -32,7 +32,7 @@ import type {
   CleanTempOptions,
   CleanTempResult,
 } from '../../shared/types/clean-plan';
-import { parseCleanPlan, selectCleanPaths } from '../../shared/clean-plan-utils';
+import { normalizeProjectScope, parseCleanPlan, selectCleanPaths } from '../../shared/clean-plan-utils';
 
 const execFileAsync = promisify(execFile);
 
@@ -275,11 +275,19 @@ function parseSummary(stdout: string): { stdout: string; lines: string[] } {
 /**
  * 跑 `clean-temp --json`，把扫描器的结构化计划解析出来。
  *
+ * `projectPaths` 是项目范围：界面勾选了项目时只处理这几个，省略则处理全部已扫描项目。
+ * 注意它与执行阶段的「要删哪些目录」是两件事——后者由 selectCleanPaths 做白名单校验。
+ *
  * 扫描器在 json 模式下保证 stdout 只有一段 JSON；这里仍按首尾大括号截取，
  * 以防 Python 侧某个 warning 漏到 stdout（stderr 已被 runScanner 单独处理）。
  */
-async function runCleanPlan(): Promise<CleanPlan> {
-  const stdout = await runScanner(['clean-temp', '--json']);
+async function runCleanPlan(projectPaths?: string[]): Promise<CleanPlan> {
+  const scope = normalizeProjectScope(projectPaths);
+  const args = ['clean-temp', '--json'];
+  for (const projectPath of scope) {
+    args.push('--only', projectPath);
+  }
+  const stdout = await runScanner(args);
   return parseCleanPlan(stdout);
 }
 
@@ -462,7 +470,10 @@ export function registerSkillStoreIpcHandlers(): void {
   ipcMain.handle(
     'agent-projects:cleanTemp',
     async (_e, options?: CleanTempOptions): Promise<CleanTempResult> => {
-      const plan = await runCleanPlan();
+      // 计划与执行必须用同一个项目范围：执行时再全量扫一遍既慢，也可能把
+      // 范围外项目的新计划混进来（虽然会被 paths 白名单挡住，但用户看到
+      // 的「N 项未处理」会莫名其妙）。
+      const plan = await runCleanPlan(options?.projectPaths);
 
       if (!options?.yes) {
         return { plan, trashed: [], failed: [], freedBytes: 0 };
