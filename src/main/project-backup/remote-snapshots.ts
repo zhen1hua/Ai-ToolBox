@@ -41,6 +41,11 @@ function snapshotDir(backupRoot: string): string {
 /** 写快照时只需要这些字段（类型定义在 shared/types/database，与渲染进程共用）。 */
 export type RemoteSnapshotProjectInput = AgentProjectSnapshotInput;
 
+export interface RemoteProjectList {
+  projects: AgentRemoteProject[];
+  devices: { deviceId: string; deviceName: string; scannedAt: string; count: number }[];
+}
+
 /** 扫描结果 → 快照项目条目（只留展示需要的字段，不带 intro 等本机用户标注）。 */
 function toRemoteProject(
   p: Partial<RemoteSnapshotProjectInput> & { display_name?: string },
@@ -68,6 +73,55 @@ function toRemoteProject(
   };
 }
 
+/** 组装一份快照；共享盘与 MySQL 两条通道共用同一结构。 */
+export function buildSnapshot(input: {
+  deviceId: string;
+  deviceName: string;
+  projects: readonly RemoteSnapshotProjectInput[];
+  scannedAt?: string;
+}): AgentRemoteSnapshot {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    deviceId: input.deviceId,
+    deviceName: input.deviceName,
+    scannedAt: input.scannedAt || new Date().toISOString(),
+    projects: input.projects.map((p) => toRemoteProject(p, input.deviceId, input.deviceName)),
+  };
+}
+
+/**
+ * 把多份快照拍平成一个项目列表，排除本机与历史遗留 ID。
+ * 共享盘与 MySQL 两条通道读出来的都是同一结构，统一走这里，避免出现两套口径。
+ */
+export function flattenSnapshots(
+  snapshots: readonly unknown[],
+  excludeDeviceIds: readonly string[] = []
+): RemoteProjectList {
+  const excluded = new Set(excludeDeviceIds.filter((id): id is string => typeof id === 'string' && !!id));
+  const projects: AgentRemoteProject[] = [];
+  const devices: RemoteProjectList['devices'] = [];
+
+  for (const raw of snapshots) {
+    if (!isSnapshot(raw)) continue;
+    if (excluded.has(raw.deviceId)) continue;
+
+    const deviceName = String(raw.deviceName || raw.deviceId);
+    const scannedAt = String(raw.scannedAt || '');
+    let count = 0;
+    for (const p of raw.projects) {
+      if (!p || typeof p !== 'object') continue;
+      projects.push(toRemoteProject(p as AgentRemoteProject, raw.deviceId, deviceName));
+      count++;
+    }
+    // 0 个项目的快照不占一个来源筛选项：没有内容可看的机器不必出现在下拉里
+    if (count > 0) {
+      devices.push({ deviceId: raw.deviceId, deviceName, scannedAt, count });
+    }
+  }
+
+  return { projects, devices };
+}
+
 /**
  * 把本机扫描结果写成共享盘快照（覆盖自己那一份）。
  * 失败不抛错——扫描本身已成功，快照只是锦上添花，不能反过来把扫描判失败。
@@ -82,13 +136,7 @@ export async function writeRemoteSnapshot(input: {
   if (!backupRoot) return { written: false, error: '未配置备份根目录' };
   const dir = snapshotDir(backupRoot);
   const file = path.join(dir, `${deviceId}.json`);
-  const snapshot: AgentRemoteSnapshot = {
-    schemaVersion: SCHEMA_VERSION,
-    deviceId,
-    deviceName,
-    scannedAt: new Date().toISOString(),
-    projects: projects.map((p) => toRemoteProject(p, deviceId, deviceName)),
-  };
+  const snapshot = buildSnapshot({ deviceId, deviceName, projects });
   const tmp = `${file}.tmp-${process.pid}`;
   try {
     await fsp.mkdir(dir, { recursive: true });
@@ -114,13 +162,15 @@ function isSnapshot(value: unknown): value is AgentRemoteSnapshot {
 
 /**
  * 读取共享盘上所有别机快照并拍平成一个项目列表。
- * 跳过自己（deviceId 相同），坏文件静默忽略（另一台机可能正在写）。
+ * 跳过自己（deviceId 相同）与历史遗留 ID，坏文件静默忽略（另一台机可能正在写）。
  */
 export async function readRemoteProjects(input: {
   backupRoot: string;
   selfDeviceId: string;
-}): Promise<{ projects: AgentRemoteProject[]; devices: { deviceId: string; deviceName: string; scannedAt: string; count: number }[] }> {
-  const { backupRoot, selfDeviceId } = input;
+  /** 同一台机历史上用过的 ID，一并排除 */
+  excludeDeviceIds?: readonly string[];
+}): Promise<RemoteProjectList> {
+  const { backupRoot, selfDeviceId, excludeDeviceIds = [] } = input;
   if (!backupRoot) return { projects: [], devices: [] };
   const dir = snapshotDir(backupRoot);
 
@@ -131,8 +181,8 @@ export async function readRemoteProjects(input: {
     return { projects: [], devices: [] }; // 目录还不存在：还没任何机器写过
   }
 
-  const projects: AgentRemoteProject[] = [];
-  const devices: { deviceId: string; deviceName: string; scannedAt: string; count: number }[] = [];
+  const excluded = new Set([selfDeviceId, ...excludeDeviceIds].filter(Boolean));
+  const snapshots: unknown[] = [];
 
   for (const name of names) {
     if (!name.toLowerCase().endsWith('.json') || name.includes('.tmp-')) continue;
@@ -143,18 +193,10 @@ export async function readRemoteProjects(input: {
       continue; // 半截文件 / 损坏，跳过
     }
     if (!isSnapshot(snapshot)) continue;
-    if (snapshot.deviceId === selfDeviceId) continue; // 自己的数据由本机表提供
+    if (excluded.has(snapshot.deviceId)) continue; // 自己的数据由本机表提供
 
-    const deviceName = String(snapshot.deviceName || snapshot.deviceId);
-    const scannedAt = String(snapshot.scannedAt || '');
-    let count = 0;
-    for (const p of snapshot.projects) {
-      if (!p || typeof p !== 'object') continue;
-      projects.push(toRemoteProject(p as AgentRemoteProject, snapshot.deviceId, deviceName));
-      count++;
-    }
-    devices.push({ deviceId: snapshot.deviceId, deviceName, scannedAt, count });
+    snapshots.push(snapshot);
   }
 
-  return { projects, devices };
+  return flattenSnapshots(snapshots);
 }

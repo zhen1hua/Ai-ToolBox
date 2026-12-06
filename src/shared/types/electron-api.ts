@@ -307,6 +307,14 @@ export default interface ElectronApi {
     /** 批量推送；返回服务端游标 */
     push: (request: MysqlSyncPushRequest) => Promise<MysqlSyncPushResult>
     clearConfig: () => Promise<MysqlSyncResult>
+    /** 写入本机 Agent 项目快照（独立表，不进同步合并） */
+    publishAgentSnapshot: (
+      row: import('./mysql-sync').MysqlAgentSnapshotInput
+    ) => Promise<import('./mysql-sync').MysqlAgentSnapshotWriteResult>
+    /** 读取他机 Agent 项目快照，排除本机与历史遗留 ID */
+    listAgentSnapshots: (
+      excludeDeviceIds: string[]
+    ) => Promise<import('./mysql-sync').MysqlAgentSnapshotListResult>
   }
 
   /** 局域网剪贴板共享：只暴露状态与动作，端口与剪贴板读写都在主进程 */

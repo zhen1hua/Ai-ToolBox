@@ -7,6 +7,9 @@
 
 import { ipcMain } from 'electron';
 import type {
+  MysqlAgentSnapshotInput,
+  MysqlAgentSnapshotListResult,
+  MysqlAgentSnapshotWriteResult,
   MysqlEnsureSchemaResult,
   MysqlListDatabasesResult,
   MysqlSyncConfigForSync,
@@ -141,6 +144,75 @@ export interface RegisterMysqlSyncIpcOptions {
   repository?: MysqlSyncRepository
 }
 
+/**
+ * 写入本机项目快照。
+ *
+ * 表不存在时自动建一次再重试：老用户升级后不会主动去设置里重新初始化，
+ * 首次写快照顺手把表补上，省掉一次「功能不生效」的困惑。
+ * 没有建表权限时保留 missingTable 语义，让调用方提示「去设置里初始化」。
+ */
+async function doPublishAgentSnapshot(
+  store: MysqlSyncConfigStore,
+  client: MysqlSyncClient,
+  repository: MysqlSyncRepository,
+  input: MysqlAgentSnapshotInput
+): Promise<MysqlAgentSnapshotWriteResult> {
+  const resolved = await resolveSavedChannel(store);
+  if (!resolved.ok) {
+    return { success: false, error: resolved.result.error, errorCode: resolved.result.errorCode };
+  }
+
+  const { settings, tablePrefix, workspaceId } = resolved.value;
+  const attempt = await repository.upsertAgentProjectSnapshot(settings, tablePrefix, workspaceId, input);
+  if (attempt.success || !attempt.missingTable) return attempt;
+
+  const ensured = await client.ensureSchema(settings, tablePrefix);
+  if (!ensured.success) return attempt;
+  return await repository.upsertAgentProjectSnapshot(settings, tablePrefix, workspaceId, input);
+}
+
+async function doListAgentSnapshots(
+  store: MysqlSyncConfigStore,
+  repository: MysqlSyncRepository,
+  excludeDeviceIds: readonly string[]
+): Promise<MysqlAgentSnapshotListResult> {
+  const resolved = await resolveSavedChannel(store);
+  if (!resolved.ok) {
+    return { success: false, error: resolved.result.error, errorCode: resolved.result.errorCode };
+  }
+  return await repository.listAgentProjectSnapshots(
+    resolved.value.settings,
+    resolved.value.tablePrefix,
+    resolved.value.workspaceId,
+    excludeDeviceIds
+  );
+}
+
+/** 供其它主进程模块直接调用（如 agent-projects 的快照发布），不必绕 IPC。 */
+export function publishAgentProjectSnapshot(
+  input: MysqlAgentSnapshotInput,
+  options: RegisterMysqlSyncIpcOptions = {}
+): Promise<MysqlAgentSnapshotWriteResult> {
+  return doPublishAgentSnapshot(
+    options.store || mysqlSyncConfigStore,
+    options.client || mysqlSyncClient,
+    options.repository || mysqlSyncRepository,
+    input
+  );
+}
+
+/** 供其它主进程模块直接读取他机快照。 */
+export function listAgentProjectSnapshots(
+  excludeDeviceIds: readonly string[] = [],
+  options: RegisterMysqlSyncIpcOptions = {}
+): Promise<MysqlAgentSnapshotListResult> {
+  return doListAgentSnapshots(
+    options.store || mysqlSyncConfigStore,
+    options.repository || mysqlSyncRepository,
+    excludeDeviceIds
+  );
+}
+
 export function registerMysqlSyncIpcHandlers(options: RegisterMysqlSyncIpcOptions = {}): void {
   const store = options.store || mysqlSyncConfigStore;
   const client = options.client || mysqlSyncClient;
@@ -240,6 +312,30 @@ export function registerMysqlSyncIpcHandlers(options: RegisterMysqlSyncIpcOption
         resolved.value.workspaceId,
         request
       );
+    }
+  );
+
+  ipcMain.handle(
+    'mysql-sync:publish-agent-snapshot',
+    async (_event, raw: unknown): Promise<MysqlAgentSnapshotWriteResult> => {
+      if (!isRecord(raw)) return { success: false, error: '推送参数无效', errorCode: 'config' };
+      return await doPublishAgentSnapshot(store, client, repository, {
+        deviceId: typeof raw.deviceId === 'string' ? raw.deviceId : '',
+        deviceName: typeof raw.deviceName === 'string' ? raw.deviceName : null,
+        scannedAt: typeof raw.scannedAt === 'string' ? raw.scannedAt : null,
+        payload: typeof raw.payload === 'string' ? raw.payload : '',
+        contentHash: typeof raw.contentHash === 'string' ? raw.contentHash : '',
+      });
+    }
+  );
+
+  ipcMain.handle(
+    'mysql-sync:list-agent-snapshots',
+    async (_event, raw: unknown): Promise<MysqlAgentSnapshotListResult> => {
+      const exclude = isRecord(raw) && Array.isArray(raw.excludeDeviceIds)
+        ? raw.excludeDeviceIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      return await doListAgentSnapshots(store, repository, exclude);
     }
   );
 

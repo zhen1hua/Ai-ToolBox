@@ -306,3 +306,97 @@ describe('MysqlSyncRepository.pushRecords', () => {
     expect(sqls).not.toContain('bad-prefix')
   })
 })
+
+describe('MysqlSyncRepository 快照表', () => {
+  it('内容没变时跳过写入', async () => {
+    const { repository } = createRepository((sql) => {
+      if (sql.includes('SELECT content_hash')) {
+        return [[{ content_hash: 'fnv1a32:same' }]]
+      }
+      return [[]]
+    })
+
+    const result = await repository.upsertAgentProjectSnapshot(settings, 'xiaoma_', 'team-a', {
+      deviceId: 'pc-1',
+      deviceName: 'PC1',
+      scannedAt: '2026-12-06T02:00:00.000Z',
+      payload: '{"projects":[]}',
+      contentHash: 'fnv1a32:same'
+    })
+
+    expect(result.success).toBe(true)
+    expect(result.skipped).toBe(true)
+    expect(result.written).toBe(false)
+  })
+
+  it('内容变化时 upsert，并以设备为唯一键', async () => {
+    const { repository, created } = createRepository((sql) => {
+      if (sql.includes('SELECT content_hash')) return [[{ content_hash: 'fnv1a32:old' }]]
+      return [[]]
+    })
+
+    const result = await repository.upsertAgentProjectSnapshot(settings, 'xiaoma_', 'team-a', {
+      deviceId: 'pc-1',
+      deviceName: 'PC1',
+      scannedAt: '2026-12-06T02:00:00.000Z',
+      payload: '{"projects":[{"name":"a"}]}',
+      contentHash: 'fnv1a32:new'
+    })
+
+    expect(result.success).toBe(true)
+    expect(result.written).toBe(true)
+    const sqls = created[0].calls.map(call => call.sql).join('\n')
+    expect(sqls).toContain('xiaoma_agent_project_snapshots')
+    expect(sqls).toContain('ON DUPLICATE KEY UPDATE')
+  })
+
+  it('表不存在时返回 missingTable，而不是抛错', async () => {
+    const { repository } = createRepository(() => {
+      throw Object.assign(new Error('Table does not exist'), { errno: 1146 })
+    })
+
+    const result = await repository.upsertAgentProjectSnapshot(settings, 'xiaoma_', 'team-a', {
+      deviceId: 'pc-1',
+      payload: '{}',
+      contentHash: 'h'
+    })
+
+    expect(result.success).toBe(false)
+    expect(result.missingTable).toBe(true)
+    expect(result.errorCode).toBe('schema')
+  })
+
+  it('读取时排除本机与历史 ID，并映射字段', async () => {
+    const { repository, created } = createRepository(() => [
+      [
+        {
+          device_id: 'pc-2',
+          device_name: 'PC2',
+          scanned_at: '2026-12-06 02:00:00.000',
+          payload: '{"projects":[]}'
+        }
+      ]
+    ])
+
+    const result = await repository.listAgentProjectSnapshots(settings, 'xiaoma_', 'team-a', ['pc-1', 'pc-old'])
+
+    expect(result.success).toBe(true)
+    expect(result.snapshots).toHaveLength(1)
+    expect(result.snapshots?.[0]).toMatchObject({ deviceId: 'pc-2', deviceName: 'PC2' })
+    const call = created[0].calls[0]
+    expect(call.sql).toContain('device_id NOT IN (?, ?)')
+    expect(call.params).toEqual(['team-a', 'pc-1', 'pc-old'])
+  })
+
+  it('表不存在时读快照返回空列表', async () => {
+    const { repository } = createRepository(() => {
+      throw Object.assign(new Error('no table'), { errno: 1146 })
+    })
+
+    const result = await repository.listAgentProjectSnapshots(settings, 'xiaoma_', 'team-a', [])
+
+    expect(result.success).toBe(true)
+    expect(result.snapshots).toEqual([])
+    expect(result.missingTable).toBe(true)
+  })
+})

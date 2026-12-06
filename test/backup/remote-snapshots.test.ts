@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  flattenSnapshots,
   readRemoteProjects,
   writeRemoteSnapshot,
   type RemoteSnapshotProjectInput,
@@ -104,5 +105,45 @@ describe('Agent 项目跨机快照', () => {
     expect(byPath.get('D:/a')?.name).toBe('2026-11-14-12-12-28')
     expect(byPath.get('D:/a')?.display_name).toBe('小红书笔记采集')
     expect(byPath.get('D:/b')?.display_name).toBe('yolov5-7.0')
+  })
+})
+
+describe('flattenSnapshots（MySQL 与共享盘共用）', () => {
+  it('把多份快照拍平，并排除本机与历史遗留 ID', () => {
+    const snapshots = [
+      {
+        schemaVersion: 1,
+        deviceId: 'pc-old',
+        deviceName: '旧 ID',
+        scannedAt: '2026-12-01T00:00:00.000Z',
+        projects: [{ path: 'D:/old', name: 'old' }],
+      },
+      {
+        schemaVersion: 1,
+        deviceId: 'pc-2',
+        deviceName: 'PC2',
+        scannedAt: '2026-12-06T02:00:00.000Z',
+        projects: [{ path: 'D:/b', name: 'b', display_name: 'B 项目' }],
+      },
+    ]
+
+    const result = flattenSnapshots(snapshots, ['pc-self', 'pc-old'])
+
+    expect(result.projects).toHaveLength(1)
+    expect(result.projects[0]).toMatchObject({ deviceId: 'pc-2', path: 'D:/b', display_name: 'B 项目' })
+    expect(result.devices).toEqual([
+      { deviceId: 'pc-2', deviceName: 'PC2', scannedAt: '2026-12-06T02:00:00.000Z', count: 1 },
+    ])
+  })
+
+  it('坏快照（缺 deviceId / projects 不是数组）被忽略', () => {
+    const result = flattenSnapshots([
+      { deviceId: '', projects: [] },
+      { deviceId: 'pc-3', projects: 'not-array' },
+      { deviceId: 'pc-4', deviceName: 'PC4', projects: [] },
+    ])
+
+    expect(result.projects).toEqual([])
+    expect(result.devices).toEqual([])
   })
 })

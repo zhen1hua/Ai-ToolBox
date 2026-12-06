@@ -127,3 +127,42 @@ export interface MysqlSyncPushResult extends MysqlSyncResult {
   /** 写入后服务端的游标 */
   cursor?: number
 }
+
+// ─── 跨机 Agent 项目快照 ───────────────────────────────────────────────────
+// 快照单独一张表，不进 sync_records：它是「某台机磁盘上有什么」的只读视图，
+// 参与合并会被当成互相删除，也会把打不开的幽灵路径写回本机。
+
+/** 写入一行的入参 */
+export interface MysqlAgentSnapshotInput {
+  deviceId: string
+  deviceName?: string | null
+  /** 扫描时间（ISO）；只用于展示 */
+  scannedAt?: string | null
+  /** 整份快照的 JSON 文本 */
+  payload: string
+  /** payload 的稳定指纹：与库里一致时不重写 */
+  contentHash: string
+}
+
+/** 从库里读回的一行 */
+export interface MysqlAgentSnapshotRow {
+  deviceId: string
+  deviceName: string
+  scannedAt: string | null
+  payload: string
+}
+
+export interface MysqlAgentSnapshotWriteResult extends MysqlSyncResult {
+  /** 真的写入了一行 */
+  written?: boolean
+  /** 内容没变，跳过写入 */
+  skipped?: boolean
+  /** 表还没建（用户没在设置里重新初始化） */
+  missingTable?: boolean
+}
+
+export interface MysqlAgentSnapshotListResult extends MysqlSyncResult {
+  snapshots?: MysqlAgentSnapshotRow[]
+  /** 表还没建，按「没有他机数据」处理即可 */
+  missingTable?: boolean
+}

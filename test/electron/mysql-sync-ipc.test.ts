@@ -85,12 +85,14 @@ describe('MySQL 同步 IPC', () => {
     return handler({}, ...args)
   }
 
-  it('注册了 8 个 handler', () => {
+  it('注册了 10 个 handler', () => {
     expect([...hoisted.handlers.keys()].sort()).toEqual([
       'mysql-sync:clear-config',
       'mysql-sync:ensure-schema',
       'mysql-sync:get-config',
+      'mysql-sync:list-agent-snapshots',
       'mysql-sync:list-databases',
+      'mysql-sync:publish-agent-snapshot',
       'mysql-sync:pull',
       'mysql-sync:push',
       'mysql-sync:save-config',

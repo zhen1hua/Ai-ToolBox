@@ -253,6 +253,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     pull: (request: any) => ipcRenderer.invoke('mysql-sync:pull', request),
     push: (request: any) => ipcRenderer.invoke('mysql-sync:push', request),
     clearConfig: () => ipcRenderer.invoke('mysql-sync:clear-config'),
+    publishAgentSnapshot: (row: any) => ipcRenderer.invoke('mysql-sync:publish-agent-snapshot', row),
+    listAgentSnapshots: (excludeDeviceIds: string[]) =>
+      ipcRenderer.invoke('mysql-sync:list-agent-snapshots', { excludeDeviceIds }),
   },
   // 局域网剪贴板共享（端口、配对、写剪贴板都在主进程）
   lanClipboard: {

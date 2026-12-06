@@ -15,13 +15,17 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { appUserAgent } from './app-user-agent';
-import { machineId, machineName } from './machine-id';
+import { legacyMachineIds, machineId, machineName } from './machine-id';
 import { bundledRuntimeDirs, diagnosePython, requirePython } from './python-runtime';
+import { listAgentProjectSnapshots, publishAgentProjectSnapshot } from './mysql-sync-ipc';
 import {
+  buildSnapshot,
+  flattenSnapshots,
   readRemoteProjects,
   resolveBackupRoot,
   writeRemoteSnapshot,
 } from '../project-backup/remote-snapshots';
+import { createStableChecksum } from '../../shared/data-checksum';
 
 const execFileAsync = promisify(execFile);
 
@@ -189,28 +193,63 @@ function readProjectsResult(): unknown[] {
 }
 
 /**
- * 把本机项目列表写到共享盘 `.wb-sync/agent-projects/<deviceId>.json`。
+ * 把本机项目列表发布成快照。
+ *
+ * 两条通道各写一份，任一条成功就算发布成功：
+ * - MySQL：配了数据库同步就能跨机，不依赖共享盘（主通道）
+ * - 共享盘：保留给只配了备份目录、没配 MySQL 的用户（回落）
  *
  * 数据源是渲染进程的 IndexedDB 记录（不是扫描器输出的原始 JSON）：
  * 只有表里有用户/AI 起的 custom_name，扫描器输出里没有。
- * 未配置备份根目录时什么都不做，也不报错——跨机总览是可选的加分项。
  */
 async function publishSnapshot(
   projects: import('../project-backup/remote-snapshots').RemoteSnapshotProjectInput[]
 ): Promise<{ written: boolean; error?: string }> {
+  if (!Array.isArray(projects) || projects.length === 0) {
+    return { written: false, error: '没有可写的项目' };
+  }
+
+  const deviceId = machineId();
+  const deviceName = machineName();
+  const snapshot = buildSnapshot({ deviceId, deviceName, projects });
+  const errors: string[] = [];
+  let written = false;
+
+  // 1. MySQL（主通道）
+  try {
+    const res = await publishAgentProjectSnapshot({
+      deviceId,
+      deviceName,
+      scannedAt: snapshot.scannedAt,
+      payload: JSON.stringify(snapshot),
+      contentHash: createStableChecksum(snapshot),
+    });
+    if (res.success) {
+      written = true;
+    } else if (res.errorCode !== 'config') {
+      // 没配 MySQL 是正常状态，不算失败，交给共享盘
+      errors.push(`MySQL：${res.error || '写入失败'}`);
+    }
+  } catch (error) {
+    errors.push(`MySQL：${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  // 2. 共享盘（回落通道）
   try {
     const backupRoot = await resolveBackupRoot();
-    if (!backupRoot) return { written: false, error: '未配置备份根目录' };
-    if (!Array.isArray(projects) || projects.length === 0) return { written: false, error: '没有可写的项目' };
-    return await writeRemoteSnapshot({
-      backupRoot,
-      deviceId: machineId(),
-      deviceName: machineName(),
-      projects,
-    });
+    if (backupRoot) {
+      const res = await writeRemoteSnapshot({ backupRoot, deviceId, deviceName, projects });
+      if (res.written) {
+        written = true;
+      } else if (res.error) {
+        errors.push(`共享盘：${res.error}`);
+      }
+    }
   } catch (error) {
-    return { written: false, error: error instanceof Error ? error.message : String(error) };
+    errors.push(`共享盘：${error instanceof Error ? error.message : String(error)}`);
   }
+
+  return written ? { written } : { written: false, error: errors.join('；') || '没有可用的跨机通道' };
 }
 
 function parseSummary(stdout: string): { stdout: string; lines: string[] } {
@@ -332,10 +371,41 @@ export function registerSkillStoreIpcHandlers(): void {
       publishSnapshot(Array.isArray(projects) ? projects : [])
   );
 
-  // Agent 项目：读取其它机器的扫描快照（只读，不含本机；未配置共享目录时返回空）
+  // Agent 项目：读取其它机器的扫描快照（只读，不含本机）
+  // MySQL 优先（配了同步就能跨机），没有数据再回落共享盘（只配了备份目录的用户）
   ipcMain.handle('agent-projects:remoteList', async () => {
+    const selfDeviceId = machineId();
+    const legacyIds = legacyMachineIds();
+    const excluded = [selfDeviceId, ...legacyIds];
+
+    try {
+      const res = await listAgentProjectSnapshots(excluded);
+      if (res.success && res.snapshots && res.snapshots.length > 0) {
+        const parsed: unknown[] = [];
+        for (const row of res.snapshots) {
+          try {
+            const snapshot = JSON.parse(row.payload);
+            if (!snapshot || typeof snapshot !== 'object') continue;
+            // 以库里的设备标识为准，避免 payload 里写着旧 ID
+            parsed.push({
+              ...snapshot,
+              deviceId: row.deviceId,
+              deviceName: row.deviceName || (snapshot as { deviceName?: string }).deviceName,
+              scannedAt: row.scannedAt || (snapshot as { scannedAt?: string }).scannedAt,
+            });
+          } catch {
+            /* 坏 payload 跳过 */
+          }
+        }
+        const fromDb = flattenSnapshots(parsed, excluded);
+        if (fromDb.projects.length > 0) return fromDb;
+      }
+    } catch (error) {
+      console.warn('[remoteList] 读取 MySQL 快照失败，回落共享盘：', error);
+    }
+
     const backupRoot = await resolveBackupRoot();
-    return readRemoteProjects({ backupRoot, selfDeviceId: machineId() });
+    return readRemoteProjects({ backupRoot, selfDeviceId, excludeDeviceIds: legacyIds });
   });
 
   // Agent 项目：在资源管理器中打开
