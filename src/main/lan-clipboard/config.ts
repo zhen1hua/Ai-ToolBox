@@ -18,6 +18,7 @@ import {
   LAN_CLIPBOARD_DEFAULT_PORT,
   type LanClipboardDirectoryEntry
 } from '../../shared/lan-clipboard/protocol';
+import type { WebClientRecord } from './web-access';
 
 const CONFIG_DIR = '.xiaoma-guohe';
 const CONFIG_FILE = 'lan-clipboard-config.json';
@@ -43,6 +44,14 @@ export interface LanClipboardConfig {
   peers: LanClipboardPeerRecord[]
   /** 别的已配对设备告诉我的「局域网里还有谁」，不含密钥。 */
   directory: LanClipboardDirectoryEntry[]
+  /**
+   * 已授权的手机浏览器令牌。
+   *
+   * 以前只放在内存里，应用一重启手机上的令牌就作废，用户必须回电脑前重扫二维码，
+   * 而页面上只会闪一句「连接已失效，请重新扫码」，很容易被当成「功能坏了」。
+   * 落盘之后，重启、升级、崩溃恢复都不再需要重扫。
+   */
+  webClients: WebClientRecord[]
 }
 
 /** 给渲染进程看的配置：不含任何密钥。 */
@@ -130,6 +139,24 @@ function parseDirectory(value: unknown): LanClipboardDirectoryEntry[] {
   return entries;
 }
 
+function parseWebClients(value: unknown): WebClientRecord[] {
+  if (!Array.isArray(value)) return [];
+  const clients: WebClientRecord[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const token = typeof item.token === 'string' ? item.token : '';
+    if (!SECRET_PATTERN.test(token) || seen.has(token)) continue;
+    seen.add(token);
+    clients.push({
+      token,
+      label: (typeof item.label === 'string' ? item.label : '').trim().slice(0, 40) || '手机浏览器',
+      createdAt: Number.isFinite(Number(item.createdAt)) ? Number(item.createdAt) : 0
+    });
+  }
+  return clients.slice(-8);
+}
+
 function toSnapshot(config: LanClipboardConfig): LanClipboardConfigSnapshot {
   return {
     enabled: config.enabled,
@@ -205,7 +232,8 @@ export class LanClipboardConfigStore {
       port: readPort(raw.port),
       discoveryEnabled: raw.discoveryEnabled !== false,
       peers: parsePeers(raw.peers),
-      directory: parseDirectory(raw.directory)
+      directory: parseDirectory(raw.directory),
+      webClients: parseWebClients(raw.webClients)
     };
 
     if (!deviceId) {
@@ -228,7 +256,8 @@ export class LanClipboardConfigStore {
       peers: config.peers.filter(
         peer => DEVICE_ID_PATTERN.test(peer.deviceId) && SECRET_PATTERN.test(peer.secret)
       ),
-      directory: Array.isArray(config.directory) ? config.directory.slice(0, 64) : []
+      directory: Array.isArray(config.directory) ? config.directory.slice(0, 64) : [],
+      webClients: parseWebClients(config.webClients)
     };
     await this.write(normalized);
     return normalized;
@@ -246,7 +275,8 @@ export class LanClipboardConfigStore {
       port: LAN_CLIPBOARD_DEFAULT_PORT,
       discoveryEnabled: true,
       peers: [],
-      directory: []
+      directory: [],
+      webClients: []
     };
   }
 

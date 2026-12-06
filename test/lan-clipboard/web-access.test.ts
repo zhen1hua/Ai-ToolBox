@@ -110,6 +110,52 @@ describe('手机接入凭据', () => {
     expect(control.verify('f'.repeat(64))).toBe(true);
     expect(control.verify('not-a-token')).toBe(false);
   });
+
+  it('restoreClients 在网关已创建后也能补进令牌', () => {
+    const control = new WebAccessControl();
+    expect(control.verify('a'.repeat(64))).toBe(false);
+    control.restoreClients([{ token: 'a'.repeat(64), label: '手机', createdAt: 2 }]);
+    expect(control.verify('a'.repeat(64))).toBe(true);
+  });
+
+  it('restoreClients 传空数组不会清掉内存里已有的授权', () => {
+    const control = new WebAccessControl({
+      initialClients: [{ token: 'b'.repeat(64), label: '手机', createdAt: 1 }]
+    });
+    control.restoreClients([]);
+    expect(control.verify('b'.repeat(64))).toBe(true);
+  });
+
+  it('配对成功后把令牌清单回调出去（用于落盘）', () => {
+    const saved: { token: string; label: string }[][] = [];
+    const control = new WebAccessControl({
+      onChange: clients => saved.push(clients.map(c => ({ token: c.token, label: c.label })))
+    });
+    const ticket = control.currentTicket();
+    const result = control.redeem(ticket.token, '我的手机', '10.0.0.9');
+    expect(result.ok).toBe(true);
+    expect(saved.length).toBe(1);
+    expect(saved[0][0].label).toBe('我的手机');
+    expect(saved[0][0].token).toBe((result as { token: string }).token);
+  });
+
+  it('撤销手机授权也会回调，保证落盘与内存一致', () => {
+    let last: { token: string }[] = [{ token: 'x' }];
+    const control = new WebAccessControl({
+      initialClients: [{ token: 'c'.repeat(64), label: '手机', createdAt: 1 }],
+      onChange: clients => { last = clients.map(c => ({ token: c.token })) }
+    });
+    expect(control.remove('c'.repeat(64))).toBe(true);
+    expect(last).toEqual([]);
+  });
+
+  it('落盘回调抛错不影响配对结果', () => {
+    const control = new WebAccessControl({
+      onChange: () => { throw new Error('磁盘满了') }
+    });
+    const ticket = control.currentTicket();
+    expect(control.redeem(ticket.token, '手机', '10.0.0.8').ok).toBe(true);
+  });
 });
 
 describe('二维码', () => {

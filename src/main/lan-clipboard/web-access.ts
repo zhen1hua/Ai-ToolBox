@@ -45,6 +45,8 @@ export interface WebAccessOptions {
   ttlMs?: number
   initialClients?: WebClientRecord[]
   createToken?: () => string
+  /** 已授权手机列表变化时回调，用于落盘。应用重启后靠它把令牌读回来。 */
+  onChange?: (clients: WebClientRecord[]) => void
 }
 
 function defaultToken(): string {
@@ -62,6 +64,7 @@ export class WebAccessControl {
   private readonly now: () => number;
   private readonly ttlMs: number;
   private readonly createToken: () => string;
+  private readonly onChange?: (clients: WebClientRecord[]) => void;
   private readonly failures = new Map<string, { count: number; lockedUntil: number }>();
 
   private ticket = '';
@@ -72,6 +75,7 @@ export class WebAccessControl {
     this.now = options.now ?? (() => Date.now());
     this.ttlMs = options.ttlMs ?? WEB_PAIRING_TTL_MS;
     this.createToken = options.createToken ?? defaultToken;
+    this.onChange = options.onChange;
     this.clients = (options.initialClients ?? [])
       .filter(client => TOKEN_PATTERN.test(client.token));
   }
@@ -123,6 +127,7 @@ export class WebAccessControl {
     if (this.clients.length > 8) {
       this.clients = this.clients.slice(-8);
     }
+    this.emitChange();
     return { ok: true, token: client.token, client };
   }
 
@@ -138,11 +143,36 @@ export class WebAccessControl {
   remove(token: string): boolean {
     const before = this.clients.length;
     this.clients = this.clients.filter(client => client.token !== token);
-    return this.clients.length !== before;
+    if (this.clients.length !== before) {
+      this.emitChange();
+      return true;
+    }
+    return false;
   }
 
   clearClients(): void {
+    if (this.clients.length === 0) return;
     this.clients = [];
+    this.emitChange();
+  }
+
+  /**
+   * 用落盘的列表替换内存里的列表（应用启动时调用）。
+   * 传空数组相当于「什么都不恢复」，不会清掉当前内存里的授权。
+   */
+  restoreClients(clients: WebClientRecord[]): void {
+    const valid = clients.filter(client => TOKEN_PATTERN.test(client.token));
+    if (valid.length === 0) return;
+    this.clients = valid.slice(-8);
+  }
+
+  private emitChange(): void {
+    if (!this.onChange) return;
+    try {
+      this.onChange(this.clients.map(client => ({ ...client })));
+    } catch {
+      // 落盘失败不该影响配对本身，下一轮变更还会再试
+    }
   }
 
   private ensureTicket(now = this.now()): void {

@@ -246,6 +246,14 @@ export class WebGateway {
     return this.access.list();
   }
 
+  /**
+   * 注入落盘的手机令牌（应用启动时调用）。
+   * 不注入的话，每次重启手机端都会 401，用户必须回电脑前重扫二维码。
+   */
+  loadClients(clients: WebClientRecord[]): void {
+    this.access.restoreClients(clients);
+  }
+
   revokeClient(token: string): boolean {
     return this.access.remove(token);
   }
@@ -313,7 +321,7 @@ export class WebGateway {
 
     // 其余接口都要令牌
     if (!this.access.verify(url.searchParams.get('token'))) {
-      this.sendJson(res, 401, { ok: false, error: '未配对或令牌失效，请重新扫码' });
+      this.sendJson(res, 401, { ok: false, error: '连接已失效，请在电脑上重新扫码' });
       return;
     }
 
