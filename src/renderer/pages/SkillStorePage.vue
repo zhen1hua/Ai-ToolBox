@@ -1257,6 +1257,10 @@ onMounted(async () => {
                 @update:value="switchWbAccount"
               />
             </div>
+            <span class="wb-auth-alert__dep">
+              技能商店的下载与账号切换依赖本机安装并登录 WorkBuddy Shift（配套账号管理软件），
+              账号数据读取自 ~/.workbuddy-shift/accounts.json（旧版 ~/.wb-switch 也兼容）。
+            </span>
           </div>
         </NAlert>
         <NAlert
@@ -2079,6 +2083,14 @@ onMounted(async () => {
 .wb-auth-alert__hint {
   font-size: 12px;
   opacity: 0.8;
+}
+
+/* 依赖声明：说明技能商店为什么要 WorkBuddy Shift 的登录态 */
+.wb-auth-alert__dep {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.75;
 }
 
 .installall__actions .n-button {
