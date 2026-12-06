@@ -17,6 +17,7 @@ import { useSpecSync } from '~/composables/useSpecSync'
 import { useStatusBarFeed } from '~/composables/useStatusBarFeed'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
+import type { CleanPlan } from '@shared/types/clean-plan'
 import type { LocalFreshness, PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
 import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
@@ -1267,6 +1268,138 @@ async function handleClearEmpty() {
   }
 }
 
+// ─── 清理临时文件：计划预览（逐条列出，可勾选） ───────────────────────────
+const cleanModalVisible = ref(false)
+const cleanPlan = ref<CleanPlan | null>(null)
+const cleanSelected = ref<Set<string>>(new Set())
+const cleanRunning = ref(false)
+const cleanSkippedOpen = ref(false)
+
+const CLEAN_LEVEL_META: Record<string, { label: string; tone: 'ok' | 'warn' | 'danger'; hint: string }> = {
+  safe: { label: '可安全清理', tone: 'ok', hint: '纯缓存，删了自动重建' },
+  caution: { label: '建议清理', tone: 'warn', hint: '构建产物，删了需重新构建' },
+  risky: { label: '高风险', tone: 'danger', hint: '依赖目录，删了要重新安装' },
+}
+
+function formatCleanBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let v = n
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i += 1
+  }
+  return i === 0 ? `${Math.round(v)} B` : `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`
+}
+
+const cleanGroups = computed(() => {
+  const plan = cleanPlan.value
+  if (!plan) return []
+  const order: Array<'safe' | 'caution' | 'risky'> = ['safe', 'caution', 'risky']
+  return order
+    .map((level) => ({
+      level,
+      meta: CLEAN_LEVEL_META[level],
+      items: plan.targets.filter((t) => t.level === level),
+    }))
+    .filter((g) => g.items.length > 0)
+})
+
+const cleanSelectedBytes = computed(() => {
+  const plan = cleanPlan.value
+  if (!plan) return 0
+  return plan.targets
+    .filter((t) => cleanSelected.value.has(t.path))
+    .reduce((sum, t) => sum + t.size, 0)
+})
+
+function cleanGroupChecked(level: string): boolean {
+  const plan = cleanPlan.value
+  if (!plan) return false
+  const items = plan.targets.filter((t) => t.level === level)
+  return items.length > 0 && items.every((t) => cleanSelected.value.has(t.path))
+}
+
+function toggleCleanGroup(level: string, checked: boolean): void {
+  const plan = cleanPlan.value
+  if (!plan) return
+  const next = new Set(cleanSelected.value)
+  for (const t of plan.targets) {
+    if (t.level !== level) continue
+    if (checked) next.add(t.path)
+    else next.delete(t.path)
+  }
+  cleanSelected.value = next
+}
+
+function toggleCleanOne(path: string, checked: boolean): void {
+  const next = new Set(cleanSelected.value)
+  if (checked) next.add(path)
+  else next.delete(path)
+  cleanSelected.value = next
+}
+
+function closeCleanModal(): void {
+  if (cleanRunning.value) return
+  cleanModalVisible.value = false
+}
+
+function showCleanPlan(plan: CleanPlan): void {
+  cleanPlan.value = plan
+  // 默认勾选 safe + caution；risky（node_modules 等）必须用户手动勾
+  cleanSelected.value = new Set(
+    plan.targets.filter((t) => t.level !== 'risky').map((t) => t.path)
+  )
+  cleanSkippedOpen.value = false
+  cleanModalVisible.value = true
+}
+
+async function runClean(): Promise<void> {
+  const plan = cleanPlan.value
+  const api = window.electronAPI?.agentProjects
+  if (!plan || !api?.cleanTemp) return
+  const paths = Array.from(cleanSelected.value)
+  if (paths.length === 0) {
+    message.info('没有勾选任何目录')
+    return
+  }
+  const hasRisky = plan.targets.some((t) => t.level === 'risky' && cleanSelected.value.has(t.path))
+
+  cleanRunning.value = true
+  try {
+    const res = await api.cleanTemp({ yes: true, paths, includeRisky: hasRisky })
+    cleanModalVisible.value = false
+
+    if (res.failed.length > 0) {
+      const first = res.failed[0]
+      message.warning(
+        `已移入回收站 ${res.trashed.length} 项（${formatCleanBytes(res.freedBytes)}），` +
+        `${res.failed.length} 项未处理：${first.error}`
+      )
+    } else {
+      message.success(`已把 ${res.trashed.length} 项移入回收站，约 ${formatCleanBytes(res.freedBytes)}`)
+    }
+
+    if (res.trashed.length > 0) {
+      const loadingMsg = message.loading('正在重新统计项目占用...', { duration: 0 })
+      try {
+        const count = await recalcSizes()
+        loadingMsg.destroy()
+        if (count > 0) message.success(`已刷新 ${count} 个项目的占用统计`)
+      } catch (recalcErr) {
+        loadingMsg.destroy()
+        console.warn('[cleanTemp] 重算占用失败:', recalcErr)
+        message.warning('已清理，但刷新统计失败，可点「扫描」手动更新')
+      }
+    }
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '清理失败')
+  } finally {
+    cleanRunning.value = false
+  }
+}
+
 async function handleCleanTemp() {
   cleaningTemp.value = true
   try {
@@ -1275,49 +1408,29 @@ async function handleCleanTemp() {
       message.error('当前环境不支持该操作')
       return
     }
-    // dry-run 扫描出可安全清理的临时目录清单（纯依赖/缓存 + 已校验无手写源码的构建目录）
-    const preview = await api.cleanTemp({ yes: false })
-    const out = preview.lines
-    // 统计行 & 跳过的源文件目录提示
-    const summaryLine = out.find((l) => /个可安全清理的临时目录/.test(l)) || ''
-    const skipped = out.filter((l) => /跳过\(含源文件\)/.test(l))
-    const protectedLine = out.find((l) => /已保护 \d+ 个应用/.test(l)) || ''
-    const protectedNote = protectedLine
-      ? `\n🛡 ${protectedLine.replace(/^🛡\s*/, '')}\n   （依赖目录 node_modules/.venv 等已全局排除，永不清理）`
-      : `\n🛡 依赖目录 node_modules / .venv / venv 等已全局排除，永不清理。`
-    const skippedNote = skipped.length
-      ? `\n\n⚠ 另有 ${skipped.length} 个目录因含疑似手写源码已被自动跳过（不影响源文件）。`
-      : ''
-    const ok = window.confirm(
-      `扫描完成。${summaryLine}\n\n` +
-      `清理范围仅限可再生的构建产物与缓存：\n` +
-      `· 构建输出目录（dist/build/target/coverage）——已逐个校验不含手写源码\n` +
-      `· 各类缓存（__pycache__、.cache、.turbo 等）——可由编译器/工具再生\n` +
-      `不会触碰任何源码、配置、版本库(.git)及依赖目录。${protectedNote}${skippedNote}\n\n确认清理？`
-    )
-    if (!ok) {
-      message.info('已取消，未做任何清理')
+    // 只构建计划，不删任何东西。判据由扫描器算：生态清单 + git 证据 + 源码特征。
+    const res = await api.cleanTemp({ yes: false })
+    const plan = res.plan
+    if (!plan) {
+      message.error('没有拿到清理计划')
       return
     }
-    await api.cleanTemp({ yes: true })
-    // 清理后自动重算占用：让统计栏立即反映真实磁盘占用（不重新发现项目、不碰简介）
-    const loadingMsg = message.loading('清理完成，正在重新统计项目占用...', { duration: 0 })
-    try {
-      const count = await recalcSizes()
-      loadingMsg.destroy()
-      if (count > 0) {
-        message.success(`已清理临时文件，并刷新了 ${count} 个项目的占用统计`)
-      } else {
-        message.success('已清理临时文件')
-      }
-    } catch (recalcErr) {
-      loadingMsg.destroy()
-      // 重算失败不影响"清理成功"这一事实，仅提示用户手动点扫描刷新
-      console.warn('[cleanTemp] 重算占用失败:', recalcErr)
-      message.warning('已清理临时文件，但刷新统计失败，可点「扫描」手动更新')
+    if (plan.error) {
+      message.warning(plan.message || '暂无扫描结果，请先点「扫描」')
+      return
     }
+    if (plan.targets.length === 0) {
+      const skipped = plan.skipped.length
+      message.info(
+        skipped > 0
+          ? `没有可清理的目录（${skipped} 项因含源码/被 git 跟踪/无法确认而跳过）`
+          : '没有发现可清理的临时文件目录'
+      )
+      return
+    }
+    showCleanPlan(plan)
   } catch (e) {
-    message.error(e instanceof Error ? e.message : '清理失败')
+    message.error(e instanceof Error ? e.message : '扫描清理计划失败')
   } finally {
     cleaningTemp.value = false
   }
@@ -1484,7 +1597,7 @@ onBeforeUnmount(() => {
             </NButton>
             <NButton :loading="cleaningTemp" @click="handleCleanTemp">
               <template #icon><NIcon :component="Eraser" /></template>
-              扫描临时文件
+              清理临时文件
             </NButton>
             <NButton
               v-if="emptyProjects.length > 0"
@@ -1727,6 +1840,95 @@ onBeforeUnmount(() => {
         <div style="display: flex; gap: 8px; justify-content: flex-end">
           <NButton @click="showNameModal = false">取消</NButton>
           <NButton type="primary" @click="confirmNames">确定并备份</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 清理临时文件：逐条明细 + 勾选，执行走系统回收站 -->
+    <NModal
+      v-model:show="cleanModalVisible"
+      preset="card"
+      title="清理临时文件"
+      :style="{ width: 'min(780px, 94vw)' }"
+      :mask-closable="false"
+      @close="closeCleanModal"
+    >
+      <template #header-extra>
+        <span class="clean-modal__total">
+          已选 {{ cleanSelected.size }} 项 · {{ formatCleanBytes(cleanSelectedBytes) }}
+        </span>
+      </template>
+
+      <div class="clean-modal">
+        <p class="clean-modal__lead">
+          下面每一条都由「项目清单 + git 索引 + 源码特征」共同判定，不是只看目录名。
+          清理后统一移入<strong>系统回收站</strong>，随时可以还原。
+        </p>
+
+        <div v-for="group in cleanGroups" :key="group.level" class="clean-group">
+          <label class="clean-group__head">
+            <NCheckbox
+              :checked="cleanGroupChecked(group.level)"
+              @update:checked="toggleCleanGroup(group.level, $event)"
+            />
+            <span :class="['clean-badge', `clean-badge--${group.meta.tone}`]">{{ group.meta.label }}</span>
+            <span class="clean-group__hint">{{ group.meta.hint }}</span>
+            <span class="clean-group__count">
+              {{ group.items.length }} 项 ·
+              {{ formatCleanBytes(group.items.reduce((sum, item) => sum + item.size, 0)) }}
+            </span>
+          </label>
+
+          <div class="clean-list">
+            <label v-for="item in group.items" :key="item.path" class="clean-item">
+              <NCheckbox
+                :checked="cleanSelected.has(item.path)"
+                @update:checked="toggleCleanOne(item.path, $event)"
+              />
+              <div class="clean-item__body">
+                <div class="clean-item__line">
+                  <span class="clean-item__size">{{ formatCleanBytes(item.size) }}</span>
+                  <span class="clean-item__name">{{ item.project }} / {{ item.kind }}</span>
+                </div>
+                <div class="clean-item__path" :title="item.path">{{ item.path }}</div>
+                <div class="clean-item__reason">{{ item.reason }}</div>
+                <div class="clean-item__rebuild">删了这样恢复：{{ item.rebuild }}</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div v-if="cleanPlan && cleanPlan.skipped.length" class="clean-skipped">
+          <button type="button" class="clean-skipped__toggle" @click="cleanSkippedOpen = !cleanSkippedOpen">
+            🛡 已保护 {{ cleanPlan.skipped.length }} 项（含源码 / 被 git 跟踪 / 无法确认）
+            {{ cleanSkippedOpen ? '收起' : '展开查看' }}
+          </button>
+          <ul v-if="cleanSkippedOpen" class="clean-skipped__list">
+            <li v-for="item in cleanPlan.skipped.slice(0, 60)" :key="item.path">
+              <span class="clean-skipped__path" :title="item.path">{{ item.path }}</span>
+              <span class="clean-skipped__why">{{ item.reasonText }}</span>
+            </li>
+          </ul>
+          <p v-if="cleanSkippedOpen && cleanPlan.skipped.length > 60" class="clean-skipped__more">
+            另有 {{ cleanPlan.skipped.length - 60 }} 项未列出
+          </p>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="clean-modal__footer">
+          <span class="clean-modal__note">空间要等清空回收站才真正释放。</span>
+          <div class="clean-modal__actions">
+            <NButton :disabled="cleanRunning" @click="closeCleanModal">取消</NButton>
+            <NButton
+              type="primary"
+              :loading="cleanRunning"
+              :disabled="cleanSelected.size === 0"
+              @click="runClean"
+            >
+              移入回收站（{{ cleanSelected.size }} 项）
+            </NButton>
+          </div>
         </div>
       </template>
     </NModal>
@@ -2098,4 +2300,38 @@ onBeforeUnmount(() => {
 .precheck__repo-name { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--content-primary); }
 .precheck__repo-meta { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--content-tertiary); }
 .precheck__warn { color: var(--accent-warning); }
+
+/* ── 清理临时文件弹窗 ───────────────────────────────────────────── */
+.clean-modal__total { font-size: 12px; color: var(--content-tertiary); }
+.clean-modal__lead { margin: 0 0 12px; font-size: 12px; line-height: 1.7; color: var(--content-tertiary); }
+.clean-modal { max-height: min(560px, 62vh); overflow: auto; padding-right: 4px; }
+.clean-group + .clean-group { margin-top: 16px; }
+.clean-group__head { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.clean-group__hint { font-size: 12px; color: var(--content-tertiary); }
+.clean-group__count { margin-left: auto; font-size: 12px; color: var(--content-tertiary); }
+.clean-badge { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.clean-badge--ok { background: rgba(24, 160, 88, 0.14); color: #18a058; }
+.clean-badge--warn { background: rgba(240, 160, 32, 0.16); color: #c47a06; }
+.clean-badge--danger { background: rgba(208, 48, 80, 0.14); color: #d03050; }
+.clean-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.clean-item { display: flex; gap: 10px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-small); cursor: pointer; }
+.clean-item:hover { background: var(--surface-secondary); }
+.clean-item__body { min-width: 0; flex: 1; }
+.clean-item__line { display: flex; align-items: baseline; gap: 8px; }
+.clean-item__size { font-size: 13px; font-weight: 600; color: var(--content-primary); }
+.clean-item__name { font-size: 12px; color: var(--content-primary); opacity: 0.85; }
+.clean-item__path { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--content-tertiary); }
+.clean-item__reason { margin-top: 3px; font-size: 11px; line-height: 1.5; color: var(--content-tertiary); }
+.clean-item__rebuild { margin-top: 2px; font-size: 11px; line-height: 1.5; color: var(--content-tertiary); opacity: 0.85; }
+.clean-skipped { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--border-default); }
+.clean-skipped__toggle { padding: 0; border: 0; background: none; font-size: 12px; color: var(--content-tertiary); cursor: pointer; }
+.clean-skipped__toggle:hover { color: var(--content-primary); }
+.clean-skipped__list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.clean-skipped__list li { display: flex; flex-direction: column; gap: 1px; }
+.clean-skipped__path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--content-tertiary); }
+.clean-skipped__why { font-size: 11px; color: var(--accent-warning); }
+.clean-skipped__more { margin: 6px 0 0; font-size: 11px; color: var(--content-tertiary); }
+.clean-modal__footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.clean-modal__note { font-size: 11px; color: var(--content-tertiary); }
+.clean-modal__actions { display: flex; gap: 8px; }
 </style>

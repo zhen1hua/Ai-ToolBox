@@ -31,6 +31,7 @@ import json
 import csv
 import time
 import stat
+import glob
 import shutil
 import subprocess
 import argparse
@@ -292,6 +293,512 @@ def _has_suspicious_source(path, max_entries=5000):
     return False
 
 
+# ---------------------------------------------------------------------------
+# 清理计划：分级判据 / 生态识别 / git 证据
+#
+# 核心原则：不靠目录名猜，靠「证据链」判断。
+#   safe    纯缓存，删了自动重建（__pycache__ / .pytest_cache / .vite ...）
+#   caution 构建产物，删了要重新构建（dist / build / target，且生态能对上）
+#   risky   依赖目录，删了要重新安装（node_modules / .venv，默认不勾选）
+# 判据叠加：生态清单确认归属 + git 说明「不在版本控制里」+ 无手写源码特征。
+#     git 只跟踪源文件，产物天然不在索引里；反过来，目录里只要有被跟踪的文件，
+#     它就是源码目录，绝不列入清理。这是比后缀检查硬得多的证据。
+# ---------------------------------------------------------------------------
+LEVEL_SAFE = "safe"
+LEVEL_CAUTION = "caution"
+LEVEL_RISKY = "risky"
+
+# 目录名 -> (级别, 展示名)
+TEMP_KIND_LABELS = {
+    "__pycache__": (LEVEL_SAFE, "Python 字节码缓存"),
+    ".pytest_cache": (LEVEL_SAFE, "pytest 缓存"),
+    ".mypy_cache": (LEVEL_SAFE, "mypy 类型检查缓存"),
+    ".ruff_cache": (LEVEL_SAFE, "ruff 缓存"),
+    ".cache": (LEVEL_SAFE, "通用缓存目录"),
+    ".turbo": (LEVEL_SAFE, "Turborepo 缓存"),
+    ".vite": (LEVEL_SAFE, "Vite 依赖预构建缓存"),
+    ".parcel-cache": (LEVEL_SAFE, "Parcel 缓存"),
+    ".nuxt": (LEVEL_CAUTION, "Nuxt 构建产物"),
+    ".next": (LEVEL_CAUTION, "Next.js 构建产物"),
+    "coverage": (LEVEL_CAUTION, "测试覆盖率报告"),
+    "dist": (LEVEL_CAUTION, "构建输出目录"),
+    "build": (LEVEL_CAUTION, "构建输出目录"),
+    "target": (LEVEL_CAUTION, "编译输出目录"),
+    "out": (LEVEL_CAUTION, "构建输出目录"),
+    "bin": (LEVEL_CAUTION, "编译输出目录"),
+    "obj": (LEVEL_CAUTION, "编译中间产物"),
+    "node_modules": (LEVEL_RISKY, "Node 依赖目录"),
+    ".venv": (LEVEL_RISKY, "Python 虚拟环境"),
+    "venv": (LEVEL_RISKY, "Python 虚拟环境"),
+    ".tox": (LEVEL_RISKY, "tox 环境"),
+    ".nox": (LEVEL_RISKY, "nox 环境"),
+}
+
+# 清单文件 -> 生态。按顺序匹配，先命中先用。
+ECOSYSTEM_MARKERS = (
+    ("Cargo.toml", "rust"),
+    ("package.json", "node"),
+    ("pyproject.toml", "python"),
+    ("setup.py", "python"),
+    ("requirements.txt", "python"),
+    ("pom.xml", "maven"),
+    ("build.gradle.kts", "gradle"),
+    ("build.gradle", "gradle"),
+    ("CMakeLists.txt", "cmake"),
+    ("go.mod", "go"),
+    ("manifest.json", "browserext"),
+    ("*.csproj", "dotnet"),
+    ("*.sln", "dotnet"),
+)
+
+# 生态 -> 这个生态里「哪些目录名算产物」+ 重建命令
+ECOSYSTEM_BUILD_DIRS = {
+    "rust": {"target": "cargo build"},
+    "node": {"dist": "npm install && npm run build", "build": "npm install && npm run build",
+             "out": "npm install && npm run build",
+             ".next": "npm install && npm run build", ".nuxt": "npm install && npm run build"},
+    "python": {"dist": "python -m build", "build": "python -m build"},
+    "maven": {"target": "mvn package"},
+    "gradle": {"build": "./gradlew build"},
+    "cmake": {"build": "cmake -B build && cmake --build build"},
+    "dotnet": {"bin": "dotnet build", "obj": "dotnet build"},
+    "browserext": {"out": "重新打包扩展（zip/crx）", "dist": "重新打包扩展（zip/crx）"},
+    "go": {},
+}
+
+ECOSYSTEM_LABELS = {
+    "rust": "Rust (Cargo)", "node": "Node.js", "python": "Python",
+    "maven": "Java (Maven)", "gradle": "Java/Kotlin (Gradle)",
+    "cmake": "C/C++ (CMake)", "dotnet": ".NET", "go": "Go",
+    "browserext": "浏览器扩展",
+}
+
+REBUILD_SAFE = "删了自动重建，无需操作"
+
+
+def _is_reparse_point(path):
+    """目录本身是不是 symlink / junction / 其它重解析点。
+
+    删一个 junction 有可能牵连它指向的真实目录。node_modules 里用 mklink /J
+    很常见，宁可跳过也不冒这个险。
+    """
+    try:
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode):
+            return True
+        if getattr(st, "st_reparse_tag", 0):
+            return True
+        attrs = getattr(st, "st_file_attributes", 0)
+        # FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+        return bool(attrs & 0x400)
+    except OSError:
+        return False
+
+
+def _git_run(root, args, timeout=10):
+    """在 root 下执行 git，返回 (returncode, stdout)。git 缺失/超时一律当失败。"""
+    kwargs = {}
+    if hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        r = subprocess.run(["git", "-C", root] + args, capture_output=True,
+                           timeout=timeout, **kwargs)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except Exception:
+        return -1, ""
+
+
+def _git_top_level(project_root, cache):
+    key = os.path.normcase(project_root)
+    if key in cache:
+        return cache[key]
+    rc, out = _git_run(project_root, ["rev-parse", "--show-toplevel"])
+    top = out.strip() if rc == 0 else ""
+    # realpath 关键：Windows 上 TEMP/Program Files 常以 8.3 短名(ADMINI~1)出现，
+    # git 返回的却是长名，不统一会导致 relpath 算出「../../..」并误判成非仓库。
+    top = os.path.realpath(os.path.abspath(top)) if top else ""
+    cache[key] = top
+    return top
+
+
+def _git_tracked_under(top, target_abs):
+    """target_abs 目录内有没有被 git 跟踪的文件。返回 (has_tracked, file_count)。"""
+    if not top:
+        return False, 0
+    try:
+        rel = os.path.relpath(os.path.realpath(target_abs), top)
+    except ValueError:
+        return False, 0
+    if rel.startswith(".."):
+        return False, 0
+    rel = rel.replace("\\", "/")
+    rc, out = _git_run(top, ["ls-files", "-z", "--", rel])
+    if rc != 0:
+        return False, 0
+    paths = [p for p in out.split("\0") if p.strip()]
+    return len(paths) > 0, len(paths)
+
+
+def _git_ignore_rule(top, target_abs):
+    """target_abs 是否被 .gitignore 忽略；返回命中的规则文本（含来源文件与行号）。"""
+    if not top:
+        return ""
+    try:
+        rel = os.path.relpath(os.path.realpath(target_abs), top).replace("\\", "/")
+    except ValueError:
+        return ""
+    if rel.startswith(".."):
+        return ""
+    rc, out = _git_run(top, ["check-ignore", "-v", "--", rel + "/"])
+    if rc != 0 or not out.strip():
+        # 目录规则可能只对内部文件生效，再试一次不带斜杠
+        rc, out = _git_run(top, ["check-ignore", "-v", "--", rel])
+    line = out.strip().splitlines()[0] if out.strip() else ""
+    if not line:
+        return ""
+    # 格式：<source>:<linenum>:<pattern>\t<path>
+    rule = line.split("\t")[0]
+    return rule
+
+
+def _detect_ecosystems(project_root):
+    """看项目根有哪些清单文件，返回命中生态列表（按清单顺序）。"""
+    hits = []
+    try:
+        names = os.listdir(project_root)
+    except OSError:
+        return hits
+    lower = {n.lower(): n for n in names}
+    for marker, eco in ECOSYSTEM_MARKERS:
+        if eco in hits:
+            continue
+        if marker.startswith("*."):
+            suffix = marker[1:].lower()
+            if any(n.lower().endswith(suffix) for n in names):
+                hits.append(eco)
+        elif marker.lower() in lower:
+            hits.append(eco)
+    return hits
+
+
+def _expand_workspace_globs(project_root, patterns):
+    """把 workspaces 里的 glob 展开成实际目录（只支持 * 与 ** 的一层）。"""
+    out = []
+    for pat in patterns:
+        pat = pat.replace("\\", "/").strip().strip("'\"")
+        if not pat or pat.startswith("!"):
+            continue
+        try:
+            hits = glob.glob(os.path.join(project_root, pat))
+        except Exception:
+            continue
+        for h in hits:
+            if os.path.isdir(h):
+                out.append(os.path.abspath(h))
+    return out
+
+
+def _workspace_dirs(project_root):
+    """读 monorepo 配置，返回子包目录。
+
+    pnpm / yarn / lerna 的项目把产物放在 packages/*/dist、apps/*/node_modules，
+    按原来的「只看项目根和下一层」会整片漏掉。
+    """
+    patterns = []
+    # pnpm-workspace.yaml（不引入 yaml 依赖，按行解析 packages: 下的 - 列表）
+    pw = os.path.join(project_root, "pnpm-workspace.yaml")
+    if os.path.isfile(pw):
+        try:
+            in_packages = False
+            with open(pw, "r", encoding="utf-8", errors="replace") as f:
+                for raw in f:
+                    line = raw.rstrip()
+                    if re.match(r"^\s*packages\s*:", line):
+                        in_packages = True
+                        continue
+                    if in_packages:
+                        m = re.match(r"^\s*-\s*(.+?)\s*$", line)
+                        if m:
+                            patterns.append(m.group(1))
+                        elif line.strip() and not line.lstrip().startswith("#"):
+                            in_packages = False
+        except OSError:
+            pass
+    # package.json 的 workspaces
+    pj = os.path.join(project_root, "package.json")
+    if os.path.isfile(pj):
+        try:
+            with open(pj, "r", encoding="utf-8", errors="replace") as f:
+                data = json.load(f)
+            ws = data.get("workspaces")
+            if isinstance(ws, list):
+                patterns.extend([str(x) for x in ws])
+            elif isinstance(ws, dict) and isinstance(ws.get("packages"), list):
+                patterns.extend([str(x) for x in ws["packages"]])
+        except Exception:
+            pass
+    # lerna.json
+    lj = os.path.join(project_root, "lerna.json")
+    if os.path.isfile(lj):
+        try:
+            with open(lj, "r", encoding="utf-8", errors="replace") as f:
+                data = json.load(f)
+            if isinstance(data.get("packages"), list):
+                patterns.extend([str(x) for x in data["packages"]])
+        except Exception:
+            pass
+    return _expand_workspace_globs(project_root, patterns)
+
+
+def _ecosystems_near(target_abs, project_root):
+    """从目标目录的父目录向上探测清单文件，就近优先。
+
+    只看项目根是不够的：monorepo 里的 packages/a 是独立项目，清单在
+    packages/a/package.json 而不是根。按「离得近的先算」合并，才能认出
+    「cf-watch/out 是 Node 产物」这种嵌套结构。
+    """
+    hits = []
+    try:
+        root = os.path.normcase(os.path.abspath(project_root))
+    except Exception:
+        return hits
+    cur = os.path.dirname(os.path.abspath(target_abs))
+    guard = 0
+    while cur and guard < 8:
+        for eco in _detect_ecosystems(cur):
+            if eco not in hits:
+                hits.append(eco)
+        if os.path.normcase(cur) == root:
+            break
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+        guard += 1
+    return hits
+
+
+def _project_display_name(p):
+    for key in ("custom_name", "display_name", "name", "project_name"):
+        v = p.get(key)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return os.path.basename(p.get("path", "")) or "未知项目"
+
+
+def _classify_target(dirname, project_root, target_abs, ecosystems, git_cache):
+    """判断一个候选目录能不能清，返回 dict（含 level/reason/rebuild）或 None（跳过）。
+
+    返回 (target_dict_or_None, skip_dict_or_None)。
+    """
+    dl = dirname.lower()
+    level, label = TEMP_KIND_LABELS.get(dl, (None, None))
+    if level is None:
+        return None, None
+
+    # 依赖目录：不做 git 检查，直接归 risky（它们一定被 ignore，且删了要重装）
+    if level == LEVEL_RISKY:
+        rebuild = {
+            "node_modules": "npm install（或 pnpm i / yarn）",
+            ".venv": "python -m venv .venv && pip install -r requirements.txt",
+            "venv": "python -m venv venv && pip install -r requirements.txt",
+            ".tox": "tox --recreate", ".nox": "nox --recreate",
+        }.get(dl, "重新安装依赖")
+        return {
+            "level": LEVEL_RISKY, "kind": dl, "label": label,
+            "reason": "依赖目录，删后需要重新安装（耗时可能较久），默认不勾选",
+            "rebuild": rebuild,
+        }, None
+
+    # 纯缓存：不看 git，直接可清
+    if level == LEVEL_SAFE:
+        return {
+            "level": LEVEL_SAFE, "kind": dl, "label": label,
+            "reason": "纯缓存/中间产物，删后下次运行或构建时自动重建",
+            "rebuild": REBUILD_SAFE,
+        }, None
+
+    # ── 构建产物：名字有歧义，走证据链 ──────────────────────────────
+    top = _git_top_level(project_root, git_cache)
+    has_tracked, tracked_count = _git_tracked_under(top, target_abs)
+    if has_tracked:
+        return None, {
+            "reason": "tracked",
+            "reasonText": f"目录内有 {tracked_count} 个文件被 git 跟踪，是源码目录，已保护",
+        }
+
+    # 生态归属：这个目录名在当前项目里到底是不是产物
+    owner = ""
+    rebuild = "重新构建该项目"
+    for eco in _ecosystems_near(target_abs, project_root) or ecosystems:
+        dirs = ECOSYSTEM_BUILD_DIRS.get(eco, {})
+        if dl in dirs:
+            owner = eco
+            rebuild = dirs[dl]
+            break
+
+    if not owner:
+        # 生态对不上（例如纯 C++ 项目里没有 CMakeLists 的 build/），再用源码特征兜底
+        if _has_suspicious_source(target_abs):
+            return None, {
+                "reason": "source",
+                "reasonText": "目录内含疑似手写源码，无法确认是可再生产物，已保护",
+            }
+        return None, {
+            "reason": "unknown",
+            "reasonText": "无法确认该目录属于哪个构建系统，为安全起见不清理（可用 git 忽略规则确认）",
+        }
+
+    if _has_suspicious_source(target_abs):
+        return None, {
+            "reason": "source",
+            "reasonText": "目录内含疑似手写源码，已保护",
+        }
+
+    rule = _git_ignore_rule(top, target_abs)
+    eco_label = ECOSYSTEM_LABELS.get(owner, owner)
+    if rule:
+        reason = f"{eco_label} 的构建产物，已被 .gitignore 排除（{rule}）"
+    elif top:
+        reason = f"{eco_label} 的构建产物，不在版本控制中，删后重新构建即可"
+    else:
+        reason = f"{eco_label} 的构建产物（项目未使用 git），删后重新构建即可"
+
+    return {
+        "level": LEVEL_CAUTION, "kind": dl, "label": label,
+        "reason": reason, "rebuild": rebuild, "ecosystem": owner,
+    }, None
+
+
+def build_clean_plan(projects, max_targets=2000, workers=8):
+    """构建清理计划。纯计算，不删除任何东西。
+
+    返回结构（与宿主 IPC 约定，版本化便于以后扩展）：
+      { version, summary{count,bytes,byLevel,skipped}, targets[], skipped[] }
+    """
+    protected_roots = _protected_project_roots()
+    git_cache = {}
+    targets = []
+    skipped = []
+    seen = set()
+
+    for p in projects:
+        root = p.get("path") or ""
+        if not root or not os.path.isdir(root):
+            continue
+        display = _project_display_name(p)
+
+        if _is_under(root, protected_roots):
+            skipped.append({
+                "path": root, "size": 0, "reason": "protected",
+                "reasonText": "位于应用自身或宿主目录，整棵跳过",
+                "project": display,
+            })
+            continue
+
+        ecosystems = _detect_ecosystems(root)
+        scan_roots = [root]
+        try:
+            scan_roots.extend(_workspace_dirs(root))
+        except Exception:
+            pass
+
+        for sr in scan_roots:
+            if len(targets) >= max_targets:
+                break
+            base_depth = sr.rstrip("\\/").count(os.sep)
+            for dirpath, dirnames, _files in os.walk(sr):
+                if len(targets) >= max_targets:
+                    break
+                depth = dirpath.rstrip("\\/").count(os.sep) - base_depth
+                if depth > 1:
+                    dirnames[:] = []
+                    continue
+                for d in list(dirnames):
+                    dl = d.lower()
+                    if dl not in TEMP_KIND_LABELS:
+                        # 版本库与无关目录不深入
+                        if dl in (".git", ".svn", ".hg"):
+                            dirnames.remove(d)
+                        continue
+                    full = os.path.join(dirpath, d)
+                    key = os.path.normcase(os.path.abspath(full))
+                    if key in seen:
+                        dirnames.remove(d)
+                        continue
+                    seen.add(key)
+
+                    if _is_reparse_point(full):
+                        skipped.append({
+                            "path": full, "size": 0, "reason": "reparse",
+                            "reasonText": "该目录是符号链接/联接点，删除可能影响其它位置，已跳过",
+                            "project": display,
+                        })
+                        dirnames.remove(d)
+                        continue
+
+                    info, skip = _classify_target(dl, root, full, ecosystems, git_cache)
+                    if info is None:
+                        if skip:
+                            skipped.append({**skip, "path": full, "size": 0, "project": display})
+                        dirnames.remove(d)
+                        continue
+
+                    targets.append({
+                        "path": full,
+                        "size": 0,
+                        "level": info["level"],
+                        "kind": info["kind"],
+                        "label": info["label"],
+                        "reason": info["reason"],
+                        "rebuild": info["rebuild"],
+                        "ecosystem": info.get("ecosystem", ""),
+                        "project": display,
+                        "projectPath": root,
+                    })
+                    # 目标目录自身不再深入，避免把内部同名目录重复计入
+                    dirnames.remove(d)
+
+    # 并行统计大小（IO 密集，8 线程足够；每个目录独立，无共享状态）
+    if targets:
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            def _size(t):
+                try:
+                    return dir_size(t["path"])
+                except Exception:
+                    return 0
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                for t, s in zip(targets, pool.map(_size, targets)):
+                    t["size"] = int(s)
+        except Exception:
+            for t in targets:
+                try:
+                    t["size"] = int(dir_size(t["path"]))
+                except Exception:
+                    t["size"] = 0
+
+    targets.sort(key=lambda t: t["size"], reverse=True)
+
+    by_level = {LEVEL_SAFE: 0, LEVEL_CAUTION: 0, LEVEL_RISKY: 0}
+    for t in targets:
+        by_level[t["level"]] = by_level.get(t["level"], 0) + 1
+
+    safe_bytes = sum(t["size"] for t in targets)
+    return {
+        "version": 1,
+        "summary": {
+            "count": len(targets),
+            "bytes": safe_bytes,
+            "byLevel": by_level,
+            "skipped": len(skipped),
+            "maxTargetsReached": len(targets) >= max_targets,
+        },
+        "targets": targets,
+        "skipped": skipped,
+    }
+
+
 def human_size(nbytes):
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if nbytes < 1024.0:
@@ -318,10 +825,16 @@ def dir_size_ex(path, max_entries=SIZE_WALK_SAFETY_CAP):
 
     旧版数到 3 万个文件就 return，导致文件多、体积大的项目全部低报；
     现在默认走完整遍历，只有撞到 200 万文件的防跑飞上限才标 complete=False。
+
+    硬链接去重：pnpm / yarn 的 node_modules 里同一份包会被多条路径硬链接到同一个
+    inode，逐条累加会把 500MB 算成 2GB。用户按虚高的数字清理，清完发现没释放那么多，
+    一次之后就再也不信「可清理 X GB」这个数了。这里维护 (st_dev, st_ino) 集合，
+    nlink>1 的文件只计一次（gdu / disk-usage 都是这个口径）。
     """
     total = 0
     count = 0
     complete = True
+    seen_links = set()
     try:
         for root, dirs, files in os.walk(path):
             dirs[:] = [d for d in dirs if not d.lower().startswith("ntuser")]
@@ -331,6 +844,13 @@ def dir_size_ex(path, max_entries=SIZE_WALK_SAFETY_CAP):
                     st = os.lstat(fp)
                     if stat.S_ISLNK(st.st_mode):
                         continue
+                    # 硬链接去重：只有 nlink>1 才需要记账，普通文件不进集合（省内存）
+                    if getattr(st, "st_nlink", 1) > 1:
+                        key = (getattr(st, "st_dev", 0), getattr(st, "st_ino", 0))
+                        if key in seen_links:
+                            count += 1
+                            continue
+                        seen_links.add(key)
                     total += st.st_size
                     count += 1
                     if count >= max_entries:
@@ -1259,84 +1779,97 @@ def _is_under(path, roots):
 
 
 def cmd_clean_temp(args):
-    projects = load_result()
-    if not projects:
-        print("暂无扫描结果，请先运行: python agent_scanner.py scan")
-        return
-    print(f"扫描 {len(projects)} 个项目的临时/构建产物目录(dry-run)...",
-          flush=True)
-    total_dirs = 0
-    total_bytes = 0
-    targets = []
-    skipped_source = []   # 含疑似手写源文件、为保安全跳过的目录
-    skipped_protected = []  # 位于应用自身/宿主目录下的保护跳过
-    protected_roots = _protected_project_roots()
-    MAX_TARGETS = 200
-    for p in projects:
-        if len(targets) >= MAX_TARGETS:
-            break
-        path = p["path"]
-        if not os.path.isdir(path):
-            continue
-        # 整个项目若位于保护根之下(如应用自身)，整棵跳过，连遍历都不做
-        if _is_under(path, protected_roots):
-            skipped_protected.append(path)
-            continue
-        # 临时/构建目录几乎总在项目根或其下一层，做浅层受限扫描(深度<=1)，
-        # 避免遍历 50GB+ 的巨型项目树。
-        for dirpath, dirnames, _ in os.walk(path):
-            depth = dirpath[len(path):].count(os.sep)
-            if depth > 1:
-                dirnames[:] = []
-                continue
-            # 剪枝：不深入依赖/构建目录(本身即清理目标)与版本库
-            for d in list(dirnames):
-                dl = d.lower()
-                if dl in TEMP_DIR_NAMES:
-                    full = os.path.join(dirpath, d)
-                    if dl in ALWAYS_SAFE_TEMP_DIRS:
-                        # 纯缓存：100% 可再生，直接列为清理目标
-                        targets.append(full)
-                        total_dirs += 1
-                        total_bytes += dir_size(full)
-                    else:
-                        # 构建输出目录(dist/build/target/coverage/out)：先查是否被手写源码占用
-                        if _has_suspicious_source(full):
-                            skipped_source.append(full)
-                        else:
-                            targets.append(full)
-                            total_dirs += 1
-                            total_bytes += dir_size(full)
-                    dirnames.remove(d)
-                elif dl in PROTECTED_DEP_DIRS:
-                    # 依赖目录：永不清理，且不再深入(避免误伤嵌套目标)
-                    dirnames.remove(d)
-                elif dl in (".git", ".svn", ".hg"):
-                    dirnames.remove(d)
-    if skipped_protected:
-        print(f"🛡 已保护 {len(skipped_protected)} 个应用/宿主目录(未清理):")
-        for sp in skipped_protected[:20]:
-            print(f"  - 已保护: {sp}")
-    if skipped_source:
-        print(f"⚠ 为保护源文件完整性，跳过 {len(skipped_source)} 个含疑似手写源码的目录:")
-        for sp in skipped_source[:20]:
-            print(f"  - 跳过(含源文件): {sp}")
-    if not targets:
-        print("没有可清理的临时文件目录")
-        return
-    print(f"发现 {total_dirs} 个可安全清理的临时目录，约 {human_size(total_bytes)}")
-    if not args.yes:
-        print("\n[dry-run] 未实际清理。确认后请加 --yes 执行清理。")
-        return
-    print("\n正在清理...")
-    freed = 0
-    for t in targets:
+    as_json = bool(getattr(args, "json", False))
+    if as_json:
+        # Windows 上 stdout 走管道时默认是本地代码页(GBK)，宿主按 UTF-8 解析会乱码
         try:
-            shutil.rmtree(t, ignore_errors=True)
-            freed += 1
+            sys.stdout.reconfigure(encoding="utf-8")
         except Exception:
             pass
-    print(f"已清理 {freed}/{total_dirs} 个临时目录")
+
+    def log(msg):
+        if not as_json:
+            print(msg, flush=True)
+
+    projects = load_result()
+    if not projects:
+        if as_json:
+            print(json.dumps({"version": 1, "error": "no-scan-result",
+                              "message": "暂无扫描结果，请先运行 scan"}, ensure_ascii=False))
+        else:
+            print("暂无扫描结果，请先运行: python agent_scanner.py scan")
+        return
+
+    log(f"正在为 {len(projects)} 个项目构建清理计划（只看证据，不靠目录名猜）...")
+    plan = build_clean_plan(projects)
+
+    if as_json:
+        print(json.dumps(plan, ensure_ascii=False))
+        return
+
+    summary = plan["summary"]
+    targets = plan["targets"]
+
+    if plan["skipped"]:
+        tag_of = {"protected": "🛡 整体保护", "source": "⚠ 含源码",
+                  "tracked": "⚠ git 跟踪", "reparse": "⚠ 链接目录",
+                  "unknown": "· 无法确认"}
+        print(f"\n已保护/跳过 {len(plan['skipped'])} 项：")
+        for item in plan["skipped"][:30]:
+            print(f"  {tag_of.get(item['reason'], '· 跳过')}: {item['path']}")
+            print(f"      {item.get('reasonText', '')}")
+        if len(plan["skipped"]) > 30:
+            print(f"  ... 另有 {len(plan['skipped']) - 30} 项")
+
+    if not targets:
+        print("\n没有可清理的临时文件目录")
+        return
+
+    level_names = {
+        LEVEL_SAFE: "可安全清理（删了自动重建）",
+        LEVEL_CAUTION: "建议清理（删了需重新构建）",
+        LEVEL_RISKY: "高风险（删了需重装依赖，默认不选）",
+    }
+    for lv in (LEVEL_SAFE, LEVEL_CAUTION, LEVEL_RISKY):
+        group = [t for t in targets if t["level"] == lv]
+        if not group:
+            continue
+        group_bytes = sum(t["size"] for t in group)
+        print(f"\n[{level_names.get(lv, lv)}] {len(group)} 个，共 {human_size(group_bytes)}")
+        for t in group[:40]:
+            print(f"  - {t['path']}  {human_size(t['size'])}")
+            print(f"      理由: {t['reason']}")
+            print(f"      恢复: {t['rebuild']}")
+        if len(group) > 40:
+            print(f"  ... 另有 {len(group) - 40} 个")
+
+    print(f"\n合计 {summary['count']} 个目录，约 {human_size(summary['bytes'])}")
+
+    if not args.yes:
+        print("\n[dry-run] 未做任何清理。")
+        print("  图形界面：确认后走系统回收站，可还原。")
+        print("  命令行：--yes 只清「可安全清理 + 建议清理」；"
+              "要连依赖目录一起清再加 --include-risky。")
+        return
+
+    allow = {LEVEL_SAFE, LEVEL_CAUTION}
+    if getattr(args, "include_risky", False):
+        allow.add(LEVEL_RISKY)
+    selected = [t for t in targets if t["level"] in allow]
+
+    print(f"\n[警告] 命令行 --yes 是永久删除，不进回收站。开始清理 {len(selected)} 个目录...")
+    freed = 0
+    freed_bytes = 0
+    for t in selected:
+        try:
+            shutil.rmtree(t["path"], ignore_errors=True)
+            freed += 1
+            freed_bytes += t["size"]
+        except Exception:
+            pass
+    print(f"已清理 {freed}/{len(selected)} 个目录，约 {human_size(freed_bytes)}")
+
+
 
 
 def _read_readme(path):
@@ -1696,8 +2229,13 @@ def main():
     cp.add_argument("--yes", action="store_true", help="实际删除")
     cp.set_defaults(func=cmd_clear_empty)
 
-    tp = sub.add_parser("clean-temp", help="清理项目临时文件(dry-run 默认)")
-    tp.add_argument("--yes", action="store_true", help="实际清理")
+    tp = sub.add_parser("clean-temp", help="构建清理计划（默认 dry-run，不删除）")
+    tp.add_argument("--json", action="store_true",
+                    help="输出结构化清理计划(JSON)，供宿主界面渲染")
+    tp.add_argument("--yes", action="store_true",
+                    help="命令行直接永久删除(不进回收站)；只清 safe+caution")
+    tp.add_argument("--include-risky", action="store_true",
+                    help="配合 --yes：连依赖目录(node_modules/.venv)一起永久删除")
     tp.set_defaults(func=cmd_clean_temp)
 
     rlp = sub.add_parser("recalc-sizes", help="只重算现有项目占用大小(清理后刷新统计)")

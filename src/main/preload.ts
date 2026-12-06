@@ -490,7 +490,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     open: (dirPath: string) => ipcRenderer.invoke('agent-projects:open', dirPath),
     openFolder: (dirPath: string) => ipcRenderer.invoke('agent-projects:openFolder', dirPath),
     clearEmpty: (options?: { yes?: boolean }) => ipcRenderer.invoke('agent-projects:clearEmpty', options),
-    cleanTemp: (options?: { yes?: boolean }) => ipcRenderer.invoke('agent-projects:cleanTemp', options),
+    cleanTemp: (options?: import('../shared/types/clean-plan').CleanTempOptions) =>
+      ipcRenderer.invoke('agent-projects:cleanTemp', options),
     recalcSizes: () => ipcRenderer.invoke('agent-projects:recalcSizes'),
     intro: (projectPath: string, aiConfig?: { apiUrl?: string; apiKey?: string; model?: string }) =>
       ipcRenderer.invoke('agent-projects:intro', { projectPath, aiConfig }),

@@ -27,6 +27,12 @@ import {
   writeRemoteSnapshot,
 } from '../project-backup/remote-snapshots';
 import { createStableChecksum } from '../../shared/data-checksum';
+import type {
+  CleanPlan,
+  CleanTempOptions,
+  CleanTempResult,
+} from '../../shared/types/clean-plan';
+import { parseCleanPlan, selectCleanPaths } from '../../shared/clean-plan-utils';
 
 const execFileAsync = promisify(execFile);
 
@@ -266,6 +272,17 @@ function parseSummary(stdout: string): { stdout: string; lines: string[] } {
 
 // ─── 注册 ───────────────────────────────────────────────────────────────────
 
+/**
+ * 跑 `clean-temp --json`，把扫描器的结构化计划解析出来。
+ *
+ * 扫描器在 json 模式下保证 stdout 只有一段 JSON；这里仍按首尾大括号截取，
+ * 以防 Python 侧某个 warning 漏到 stdout（stderr 已被 runScanner 单独处理）。
+ */
+async function runCleanPlan(): Promise<CleanPlan> {
+  const stdout = await runScanner(['clean-temp', '--json']);
+  return parseCleanPlan(stdout);
+}
+
 
 // ─── 新建技能：手动创建 / Git 安装 ──────────────────────────────────────────
 function skillsRoot(): string {
@@ -441,13 +458,46 @@ export function registerSkillStoreIpcHandlers(): void {
     }
   );
 
-  // Agent 项目：清理临时文件
+  // Agent 项目：构建清理计划 / 执行清理（执行走系统回收站，可还原）
   ipcMain.handle(
     'agent-projects:cleanTemp',
-    async (_e, options?: { yes?: boolean }) => {
-      const args = ['clean-temp'];
-      if (options?.yes) args.push('--yes');
-      return parseSummary(await runScanner(args));
+    async (_e, options?: CleanTempOptions): Promise<CleanTempResult> => {
+      const plan = await runCleanPlan();
+
+      if (!options?.yes) {
+        return { plan, trashed: [], failed: [], freedBytes: 0 };
+      }
+      if (plan.error) {
+        throw new Error(plan.message || '无法构建清理计划');
+      }
+
+      // 以本次重扫的计划为准：渲染层传来的路径必须仍在计划里。
+      // 一是防注入（渲染进程被攻破也不能删任意路径），二是防 TOCTOU
+      // （计划生成到执行之间目录被替换成别的）。
+      const selection = selectCleanPaths(plan, options.paths ?? [], !!options.includeRisky);
+
+      const trashed: string[] = [];
+      const failed: { path: string; error: string }[] = selection.rejected.map((item) => ({
+        path: item.path,
+        error: item.error,
+      }));
+      let freedBytes = 0;
+
+      for (const item of selection.allowed) {
+        try {
+          // 进系统回收站，用户随时可以还原
+          await shell.trashItem(item.path);
+          trashed.push(item.path);
+          freedBytes += item.size;
+        } catch (error) {
+          failed.push({
+            path: item.path,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
+      return { plan: null, trashed, failed, freedBytes };
     }
   );
 
