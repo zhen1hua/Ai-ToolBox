@@ -145,6 +145,18 @@
                         <span class="ui-help">以下记录两边都改过，已按修改时间保留较新的那份：</span>
                         <span v-for="item in conflicts" :key="item" class="ui-tag ui-mono">{{ item }}</span>
                     </div>
+
+                    <div class="mysql-sync__sync-option">
+                        <NPopconfirm positive-text="重置并重新同步" negative-text="取消" @positive-click="handleResetState">
+                            <template #trigger>
+                                <NButton size="small" :loading="busy === 'reset'" :disabled="!saved || isBusy">
+                                    重置同步状态
+                                </NButton>
+                            </template>
+                            只清空本机记录的「已同步到哪一条」和差量基线，不会删除数据库里的数据。重置后下一轮会把远端全部记录重新拉一遍。
+                        </NPopconfirm>
+                        <span class="ui-help">某台机器明明有数据却没同步过来、或换过工作区之后，点这里让两边重新对齐。</span>
+                    </div>
                 </div>
             </UiPanel>
         </template>
@@ -164,7 +176,7 @@ import { mysqlSyncService, type MysqlSyncLocalStatus, type MysqlSyncRunResult } 
 const message = useMessage();
 
 /** 各动作互斥：同一时间只允许一个在跑，避免重复点出多条连接 */
-const busy = ref<'' | 'test' | 'save' | 'ensure' | 'toggle' | 'clear' | 'list'>('');
+const busy = ref<'' | 'test' | 'save' | 'ensure' | 'toggle' | 'clear' | 'list' | 'reset'>('');
 const isBusy = computed(() => busy.value !== '');
 
 const unsupported = ref(!window.electronAPI?.mysqlSync);
@@ -554,6 +566,15 @@ function applyRunResult(result: MysqlSyncRunResult): void {
     if (result.success) {
         const parts = [`拉取 ${result.pulled} 条`, `推送 ${result.pushed} 条`];
         parts.push(result.appliedLocal ? '本机数据已更新' : '本机无变化');
+        // 两头都是 0 时最容易误判成「同步成功」：多半是两台机器的工作区标识 / 表前缀不是同一个，
+        // 或者本机游标已经停在远端最新位置。这里明确说清楚，别让人以为数据「已经同步过了」。
+        if (result.pulled === 0 && result.pushed === 0) {
+            syncFeedback.value = {
+                tone: 'warning',
+                text: '本轮没有拉到也没有推送任何记录。如果另一台机器明明有改动，先确认两台机器的「工作区标识」和「表前缀」完全一致，再点下面的「重置同步状态」后重新同步一次。'
+            };
+            return;
+        }
         syncFeedback.value = { tone: 'success', text: `本轮完成：${parts.join('，')}` };
         return;
     }
@@ -594,6 +615,23 @@ async function handleSyncNow(): Promise<void> {
         syncFeedback.value = { tone: 'error', text: error instanceof Error ? error.message : '同步失败' };
     } finally {
         syncing.value = false;
+    }
+}
+
+/** 清空本机的同步进度与差量基线：让下一轮把远端全部记录重新拉一遍，并把本机数据重新推一遍 */
+async function handleResetState(): Promise<void> {
+    busy.value = 'reset';
+    try {
+        await mysqlSyncService.resetLocalState();
+        await loadLocalStatus();
+        syncFeedback.value = {
+            tone: 'warning',
+            text: '同步进度已清空。点「立即同步」，这一轮会把远端全部记录重新拉一遍，也会把本机数据重新推一遍（数值只会在两轮都完成后才归位）。'
+        };
+    } catch (error) {
+        message.error(error instanceof Error ? error.message : '重置同步状态失败');
+    } finally {
+        busy.value = '';
     }
 }
 

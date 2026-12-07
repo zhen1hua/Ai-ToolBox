@@ -22,6 +22,7 @@ import { emitDataChange } from './data-change-events';
 import { unwrapBackupData } from '@shared/backup-integrity';
 import { filterDataByScope, getFieldsForScope, type BackupScope } from '@shared/backup-scope';
 import { reconcileCloudSyncDataContract } from '@shared/cloud-sync-contract';
+import { dedupeRecordsByBusinessKey } from '@shared/sync-record-merge';
 import { dataOperationLock } from './data-operation-lock';
 
 /**
@@ -1466,7 +1467,17 @@ export class DatabaseServiceManager {
     const prompts = this.sortRestoreRecords(data.prompts || [], 'prompts');
     const promptVariables = this.sortRestoreRecords(data.promptVariables || [], 'promptVariables');
     const promptHistories = this.sortRestoreRecords(data.promptHistories || [], 'promptHistories');
-    const aiConfigs = this.sortRestoreRecords(data.aiConfigs || [], 'aiConfigs');
+    // ai_configs 的业务唯一键 configId 在不同设备上可能挂着不同 uuid（两台机器各导入过同一份备份时会这样）。
+    // 先按 configId 归并成一条，否则下面 assertUniqueRestoreValues 会抛错，整轮同步回滚，
+    // 连带把提示词等无关数据也挡在外面。
+    const aiConfigSource = this.sortRestoreRecords(data.aiConfigs || [], 'aiConfigs');
+    const aiConfigDedupe = dedupeRecordsByBusinessKey(aiConfigSource, 'configId');
+    const aiConfigs = aiConfigDedupe.records;
+    if (aiConfigDedupe.dropped.length > 0) {
+      this.debugWarn(
+        `同步数据里有 ${aiConfigDedupe.dropped.length} 条 AI 配置与其他副本共用 configId，按更新时间保留较新的一份`
+      );
+    }
     const quickOptimizationConfigs = this.sortRestoreRecords(
       data.quickOptimizationConfigs || [],
       'quickOptimizationConfigs'
