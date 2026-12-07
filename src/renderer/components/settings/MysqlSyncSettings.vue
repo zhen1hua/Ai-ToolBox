@@ -8,13 +8,14 @@
             <!-- 连接信息：主机、账号、库名与同步空间，保存后由主进程加密落盘 -->
             <UiPanel title="连接信息" description="多台电脑填同一个数据库和同一个工作区标识，即视为同一份数据；业务数据和用户配置都会随这条通道同步。">
                 <!-- 没有现成数据库的用户先来这里拿一个：申请完把主机、账号、库名填到下面
-                     对应的输入框里，表前缀和端口保持默认即可 -->
-                <div class="mysql-sync__dbhint mysql-sync__freedb">
-                    <span class="ui-help">还没有数据库？可以在 SQLPub 免费申请一个 MySQL 库，申请后把主机、用户名和库名填到下面对应位置。</span>
-                    <NButton text size="tiny" @click="handleOpenFreeDb">
-                        申请免费 MySQL（sqlpub.com）
+                     对应的输入框里，表前缀和端口保持默认即可。
+                     这条必须显眼——之前做成一行小灰字，用户直接当成面板说明文字跳过了 -->
+                <UiAlert tone="info" class="mysql-sync__freedb">
+                    <span class="mysql-sync__freedb-text">还没有数据库？可以在 SQLPub 免费申请一个 MySQL 库。</span>
+                    <NButton size="tiny" type="primary" secondary @click="handleOpenFreeDb">
+                        去 SQLPub 免费申请（www.sqlpub.com）
                     </NButton>
-                </div>
+                </UiAlert>
                 <NForm ref="formRef" :model="form" :rules="rules" label-placement="top" class="mysql-sync__form">
                     <NFormItem label="主机地址" path="host">
                         <NInput v-model:value="form.host" placeholder="127.0.0.1 或 db.example.com"
@@ -38,6 +39,10 @@
                                 <NButton text size="tiny" :loading="busy === 'list'" :disabled="isBusy"
                                     @click="handleListDatabases">
                                     不确定库名？读取该账号可访问的库
+                                </NButton>
+                                <!-- 填库名这一步才是真正需要库的地方，这里再给一次入口 -->
+                                <NButton text size="tiny" :disabled="isBusy" @click="handleOpenFreeDb">
+                                    还没有库？去 SQLPub 免费申请一个
                                 </NButton>
                                 <div v-if="discoveredDatabases.length" class="mysql-sync__dblist">
                                     <button v-for="db in discoveredDatabases" :key="db" type="button"
@@ -747,15 +752,21 @@ onUnmounted(() => {
 .mysql-sync__dbhint {
     display: flex;
     flex-direction: column;
+    /* 两个小链接左对齐，不要挤在字段中间 */
+    align-items: flex-start;
     gap: 6px;
     margin-top: 4px;
 }
 
-/* 免费库申请入口在表单上方：左对齐、与下面表单的标签列对齐，按钮按内容宽度不撑满整行 */
+/* 免费库申请入口在表单上方：整条提示条 + 明确的按钮，不能做成一行灰字。
+   UiAlert 的插槽内容包在一层 span 里，所以按钮按行内安排，靠右边距分隔 */
 .mysql-sync__freedb {
-    margin: 0 0 12px;
-    align-items: flex-start;
+    margin: 0 0 14px;
     text-align: left;
+}
+
+.mysql-sync__freedb-text {
+    margin-right: 8px;
 }
 
 .mysql-sync__dblist {
