@@ -25,6 +25,9 @@ const { m } = vi.hoisted(() => {
       listBackups: vi.fn(),
       selectFile: vi.fn(),
       selectDirectory: vi.fn(),
+      probePath: vi.fn(),
+      /** 按路径覆盖 probePath 结果；未覆盖时按 .md 后缀推断文件/目录 */
+      pathState: new Map<string, any>(),
       resetIds: () => { nextLinkId = 100 },
       nextId: () => nextLinkId++,
     },
@@ -77,6 +80,7 @@ beforeEach(() => {
   m.resetIds()
   m.origins.length = 0
   m.links.length = 0
+  m.pathState.clear()
   m.listOrigins.mockImplementation(async () => m.origins.slice())
   m.listLinks.mockImplementation(async () => m.links.slice())
   m.createLink.mockImplementation(async (data: any) => ({ ...data, id: m.nextId(), uuid: 'u', createdAt: new Date(), updatedAt: new Date() }))
@@ -88,6 +92,13 @@ beforeEach(() => {
   m.backup.mockResolvedValue(null)
   m.atomicWrite.mockResolvedValue(undefined)
   m.merge.mockResolvedValue({ hasConflict: false, merged: 'v1', conflicts: [] })
+  // 默认：.md 结尾视为存在的文件，其余视为存在的目录
+  m.probePath.mockImplementation(async (p: string) => {
+    const override = m.pathState.get(p)
+    if (override) return override
+    const isFile = /\.md$/i.test(p)
+    return { exists: true, isDirectory: !isFile, isFile, size: isFile ? 2 : 0 }
+  })
   ;(globalThis as any).window.electronAPI = {
     specSync: {
       selectFile: m.selectFile,
@@ -99,6 +110,7 @@ beforeEach(() => {
       resolveConflicts: m.resolveConflicts,
       restore: m.restore,
       listBackups: m.listBackups,
+      probePath: m.probePath,
     },
     fs: { readFile: m.readFile },
   }
@@ -154,5 +166,58 @@ describe('useSpecSync.syncOriginsToProjects 批量同步', () => {
     expect(report.items.some((i: any) => i.status === 'error')).toBe(true)
     expect(m.deleteLink).toHaveBeenCalled()
     expect(sync.links.value).toHaveLength(0)
+  })
+})
+
+describe('目标文件不存在 / 项目目录缺失（跨机场景）', () => {
+  it('目标文件不存在时整篇写入原稿，不走三方合并、不写出空文件', async () => {
+    m.pathState.set('C:\\projA\\AGENTS.md', { exists: false, isDirectory: false, isFile: false, size: 0 })
+    const sync = await setup([makeOrigin()], [makeLink(7, 'C:\\projA')])
+
+    const report = await sync.syncOrigin(1)
+
+    expect(m.merge).not.toHaveBeenCalled()
+    expect(m.atomicWrite).toHaveBeenCalledWith('C:\\projA\\AGENTS.md', 'v1')
+    expect(report.items).toHaveLength(1)
+    expect(report.items[0].status).toBe('synced')
+    expect(report.items[0].message).toContain('目标文件不存在')
+    // 首次落地后基准版本要推进，否则下次同步还会被当成「项目删光了内容」
+    expect(sync.links.value[0].baseVersion).toBe(1)
+    expect(sync.links.value[0].syncCount).toBe(1)
+  })
+
+  it('项目目录不存在时报错跳过，不写文件也不凭空创建目录', async () => {
+    m.pathState.set('C:\\projA', { exists: false, isDirectory: false, isFile: false, size: 0 })
+    const sync = await setup([makeOrigin()], [makeLink(7, 'C:\\projA')])
+
+    const report = await sync.syncOrigin(1)
+
+    expect(m.atomicWrite).not.toHaveBeenCalled()
+    expect(m.merge).not.toHaveBeenCalled()
+    expect(report.items[0].status).toBe('error')
+    expect(report.items[0].message).toContain('项目目录不存在')
+  })
+
+  it('目标文件存在但内容为空时仍走三方合并（与「不存在」区分开）', async () => {
+    m.pathState.set('C:\\projA\\AGENTS.md', { exists: true, isDirectory: false, isFile: true, size: 0 })
+    m.readFile.mockResolvedValue('')
+    const sync = await setup([makeOrigin()], [makeLink(7, 'C:\\projA')])
+
+    await sync.syncOrigin(1)
+
+    expect(m.merge).toHaveBeenCalledWith('v1', 'v1', '')
+  })
+
+  it('原稿路径失效时沿用内部最新版本，并提示重新绑定', async () => {
+    m.readWithHash.mockRejectedValue(new Error('ENOENT: no such file'))
+    const sync = await setup([makeOrigin()], [makeLink(7, 'C:\\projA')])
+
+    const report = await sync.syncOrigin(1)
+
+    const originError = report.items.find((i: any) => i.linkId === 0)
+    expect(originError?.status).toBe('error')
+    expect(originError?.message).toContain('重新绑定原稿')
+    // 仍要用内部版本把内容推到项目
+    expect(m.atomicWrite).toHaveBeenCalledWith('C:\\projA\\AGENTS.md', 'v1')
   })
 })

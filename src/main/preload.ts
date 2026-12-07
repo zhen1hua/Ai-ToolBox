@@ -207,6 +207,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     listBackups: (linkId: string) => ipcRenderer.invoke('spec:listBackups', { linkId }),
     restore: (backupPath: string, targetPath: string) =>
       ipcRenderer.invoke('spec:restore', { backupPath, targetPath }),
+    probePath: (filePath: string) => ipcRenderer.invoke('spec:probePath', { filePath }),
     selectFile: () => ipcRenderer.invoke('spec:selectFile'),
     selectDirectory: () => ipcRenderer.invoke('spec:selectDirectory'),
   },

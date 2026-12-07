@@ -12,6 +12,7 @@ import {
   backupProjectFile,
   listBackups,
   restoreFromBackup,
+  probePath,
   selectMarkdownFile,
   selectProjectDirectory,
 } from './file-store';
@@ -91,6 +92,11 @@ export function registerSpecSyncIpcHandlers(): void {
       return { success: true };
     }
   );
+
+  // 探测路径状态（存在 / 是否目录 / 大小），不抛错
+  ipcMain.handle('spec:probePath', async (_e, args: { filePath: string }) => {
+    return probePath(args.filePath ?? '');
+  });
 
   // 选择文件 / 目录
   ipcMain.handle('spec:selectFile', async () => selectMarkdownFile());

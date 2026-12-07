@@ -84,6 +84,31 @@ export async function restoreFromBackup(backupPath: string, targetPath: string):
   await atomicWriteFile(targetPath, content);
 }
 
+/** 路径探测结果：不抛错，供渲染层判断「不存在 / 是目录 / 是文件」 */
+export interface PathProbe {
+  exists: boolean;
+  isDirectory: boolean;
+  isFile: boolean;
+  size: number;
+}
+
+/**
+ * 探测路径状态，永不抛错。
+ *
+ * 同步逻辑必须区分「文件不存在」和「文件是空的」：
+ * 前者应整篇写入原稿（首次落地），后者才是「项目侧把内容删了」。
+ * 同时用来在跨机场景下发现「项目目录来自另一台电脑、本机没有」，
+ * 避免 atomicWrite 的 mkdir -p 凭空造出一整条别人的目录树。
+ */
+export async function probePath(targetPath: string): Promise<PathProbe> {
+  try {
+    const stat = await fs.stat(targetPath);
+    return { exists: true, isDirectory: stat.isDirectory(), isFile: stat.isFile(), size: stat.size };
+  } catch {
+    return { exists: false, isDirectory: false, isFile: false, size: 0 };
+  }
+}
+
 /** 选择原稿文件（仅 .md），返回绝对路径或 null（取消） */
 export async function selectMarkdownFile(): Promise<string | null> {
   const result = await dialog.showOpenDialog({

@@ -55,7 +55,11 @@
           <div class="origin-detail__head">
             <div class="origin-detail__meta">
               <h3 class="origin-detail__name">{{ selectedOrigin.name }}</h3>
-              <div class="origin-detail__path" :title="selectedOrigin.diskPath">原稿：{{ selectedOrigin.diskPath }}</div>
+              <div class="origin-detail__path-row">
+                <span class="origin-detail__path" :title="selectedOrigin.diskPath">原稿：{{ selectedOrigin.diskPath }}</span>
+                <NTag v-if="originPathMissing" size="tiny" type="error" :bordered="false">路径失效</NTag>
+                <NButton size="tiny" quaternary type="primary" @click="handleRebindOrigin(selectedOrigin)">重新绑定</NButton>
+              </div>
             </div>
             <div class="origin-detail__actions">
               <NSpace :size="8" :wrap="false">
@@ -111,6 +115,7 @@
                     <NSpace size="small" :wrap="false">
                       <NButton v-if="link.conflictState" size="tiny" type="warning" @click="openConflict(link)">裁决冲突</NButton>
                       <NButton size="tiny" quaternary @click="openBackups(link)">备份/回滚</NButton>
+                      <NButton size="tiny" quaternary @click="handleRebindLink(link)">重新绑定</NButton>
                       <NPopconfirm @positive-click="handleRemoveLink(link)">
                         <template #trigger><NButton size="tiny" quaternary type="error">删除</NButton></template>
                         仅移除挂载关系，不删除项目文件。确定吗？
@@ -246,6 +251,7 @@ const message = useMessage()
 const {
   origins, links, isLoading, isSyncing, linksByOrigin,
   loadAll, addOrigin, recordVersion, addLink, syncOrigin,
+  rebindOriginPath, rebindLinkPath,
   resolveLinkConflicts, rollback, removeLink, removeOrigin,
 } = useSpecSync()
 
@@ -340,6 +346,33 @@ async function handleRemoveOrigin(origin: SpecOrigin) {
   message.success('已删除原稿及其挂载')
 }
 
+/**
+ * 原稿路径是否已失效。
+ *
+ * 挂载与原稿记录会随云同步搬到另一台电脑，diskPath 却是原来那台机器的绝对路径；
+ * 选中时探一次，失效就在路径旁亮红标并给出「重新绑定」入口。
+ */
+const originPathMissing = ref(false)
+async function checkOriginPath(origin: SpecOrigin | null) {
+  originPathMissing.value = false
+  const a = api()
+  if (!origin || !a) return
+  const probe = await a.probePath(origin.diskPath)
+  // 探测是异步的，回来时用户可能已经切到别的原稿
+  if (selectedOrigin.value?.id === origin.id) originPathMissing.value = !probe.exists || !probe.isFile
+}
+watch(
+  [() => selectedOrigin.value?.id, () => selectedOrigin.value?.diskPath],
+  () => { void checkOriginPath(selectedOrigin.value) },
+  { immediate: true }
+)
+async function handleRebindOrigin(origin: SpecOrigin) {
+  const r = await rebindOriginPath(origin.id!)
+  if (!r.message) return // 用户取消
+  message[r.ok ? 'success' : 'warning'](r.message)
+  if (r.ok) void checkOriginPath(origin)
+}
+
 // ── 编辑原稿（md-editor-v3，按需加载，不进主包）──────────────────────────
 const { isDark } = useTheme()
 
@@ -390,7 +423,7 @@ async function openEditor(origin: SpecOrigin) {
       editReady.value = true
     }
   } catch (e) {
-    message.error(`读取原稿失败：${(e as Error).message}`)
+    message.error(`读取原稿失败：${(e as Error).message}。路径可能已失效，请点「重新绑定」选择本机文件`)
   }
 }
 
@@ -438,6 +471,11 @@ async function openAddLink(origin: SpecOrigin) {
 async function handleRemoveLink(link: SpecLink) {
   await removeLink(link.id!)
   message.success('已移除挂载')
+}
+async function handleRebindLink(link: SpecLink) {
+  const r = await rebindLinkPath(link.id!)
+  if (!r.message) return // 用户取消
+  message[r.ok ? 'success' : 'warning'](r.message)
 }
 
 // ── 冲突裁决 ──────────────────────────────────────────────────────────────
@@ -522,7 +560,8 @@ const lastReport = ref<SyncReport | null>(null)
 .editor-modal__path { display: block; max-width: 440px; font-size: 12px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .origin-detail__meta { min-width: 0; }
 .origin-detail__name { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--content-primary); }
-.origin-detail__path { font-size: 12px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.origin-detail__path { font-size: 12px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+.origin-detail__path-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .origin-detail__table-wrap { flex: 1; min-height: 0; overflow: auto; }
 .origin-detail__empty { margin: 48px auto; }
 

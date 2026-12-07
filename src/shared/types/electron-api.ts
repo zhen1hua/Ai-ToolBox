@@ -227,6 +227,13 @@ export default interface ElectronApi {
     backup: (linkId: string, filePath: string) => Promise<string | null>
     listBackups: (linkId: string) => Promise<{ path: string; mtime: Date }[]>
     restore: (backupPath: string, targetPath: string) => Promise<{ success: boolean }>
+    /** 探测路径状态，不抛错；用于区分「文件不存在」与「空文件」 */
+    probePath: (filePath: string) => Promise<{
+      exists: boolean
+      isDirectory: boolean
+      isFile: boolean
+      size: number
+    }>
     selectFile: () => Promise<string | null>
     selectDirectory: () => Promise<string | null>
   }
