@@ -178,6 +178,7 @@
     <NModal
       v-model:show="showEditor"
       preset="card"
+      display-directive="show"
       :title="editorTitle"
       :mask-closable="false"
       :close-on-esc="!editorDirty"
@@ -187,14 +188,17 @@
         <span class="editor-modal__path" :title="selectedOrigin?.diskPath">{{ selectedOrigin?.diskPath }}</span>
       </template>
       <div class="editor-modal__body">
-        <component
-          :is="OriginMarkdownEditor"
-          v-if="OriginMarkdownEditor"
-          v-model="editContent"
-          :dark="isDark"
-          @save="handleSaveOrigin"
-        />
-        <div v-else class="editor-modal__loading"><NSpin size="small" /></div>
+        <!-- KeepAlive：关掉弹窗只卸载 DOM，组件实例（含 CodeMirror）留着，下次打开不用重建 -->
+        <KeepAlive>
+          <component
+            :is="OriginMarkdownEditor"
+            v-if="showEditor && editReady"
+            v-model="editContent"
+            :dark="isDark"
+            @save="handleSaveOrigin"
+          />
+        </KeepAlive>
+        <div v-if="!(showEditor && editReady)" class="editor-modal__loading"><NSpin size="small" /></div>
       </div>
       <template #footer>
         <div class="editor-modal__footer">
@@ -226,7 +230,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, defineAsyncComponent } from 'vue'
+import { ref, computed, onMounted, watch, nextTick, defineAsyncComponent } from 'vue'
 import {
   NButton, NIcon, NTag, NEmpty, NSpace, NModal, NPopconfirm, NSpin,
   NAlert, NRadioGroup, NRadioButton, useMessage,
@@ -268,7 +272,26 @@ watch(origins, (list) => {
   }
 }, { immediate: true })
 
-onMounted(() => { void loadAll() })
+onMounted(() => {
+  void loadAll()
+  scheduleEditorPreload()
+})
+
+/**
+ * 页面空闲时预取编辑器模块。
+ *
+ * 只加载代码、不挂载组件，所以不产生额外的编辑器实例；
+ * 好处是用户点「编辑原稿」时不用再等一个 800KB 的 chunk 下载与解析。
+ * 用 requestIdleCallback 让出首屏渲染，超时 3 秒兜底；不支持时退化为定时器。
+ */
+function scheduleEditorPreload(): void {
+  const run = () => { void loadOriginMarkdownEditor() }
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+  }
+  if (typeof w.requestIdleCallback === 'function') w.requestIdleCallback(run, { timeout: 3000 })
+  else setTimeout(run, 1500)
+}
 
 function originLinks(originId: number): SpecLink[] { return linksByOrigin.value(originId) }
 function originConflictCount(originId: number): number {
@@ -319,9 +342,24 @@ async function handleRemoveOrigin(origin: SpecOrigin) {
 
 // ── 编辑原稿（md-editor-v3，按需加载，不进主包）──────────────────────────
 const { isDark } = useTheme()
-const OriginMarkdownEditor = defineAsyncComponent(
-  () => import('~/components/spec-sync/OriginMarkdownEditor.vue')
-)
+
+/**
+ * 编辑器模块的加载入口。
+ *
+ * 单独抽成函数，是为了「预加载」和「异步组件」共用同一个模块 id——
+ * 提前 import 一次后，点「编辑原稿」时模块已在内存里，不再等下载与编译。
+ */
+function loadOriginMarkdownEditor() {
+  return import('~/components/spec-sync/OriginMarkdownEditor.vue')
+}
+
+const OriginMarkdownEditor = defineAsyncComponent(loadOriginMarkdownEditor)
+
+/**
+ * 内容读到位才挂载编辑器，避免先以空内容渲染、随后被覆盖。
+ * 挂载后由 KeepAlive 缓存实例，关闭弹窗不再销毁 CodeMirror。
+ */
+const editReady = ref(false)
 
 const showEditor = ref(false)
 const editContent = ref('')
@@ -346,6 +384,11 @@ async function openEditor(origin: SpecOrigin) {
     editBaseline.value = content
     discardArmed.value = false
     showEditor.value = true
+    if (!editReady.value) {
+      // 首次：等弹窗容器真正可见再挂载编辑器，否则 CodeMirror 会量到 0 宽
+      await nextTick()
+      editReady.value = true
+    }
   } catch (e) {
     message.error(`读取原稿失败：${(e as Error).message}`)
   }

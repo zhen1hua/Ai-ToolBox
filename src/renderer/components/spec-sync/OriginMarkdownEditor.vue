@@ -9,6 +9,11 @@
       :toolbars="toolbars"
       :footers="[]"
       :show-code-row-number="false"
+      :no-mermaid="true"
+      :no-katex="true"
+      :no-echarts="true"
+      :no-prettier="true"
+      :no-upload-img="true"
       placeholder="在这里编辑原稿内容（Markdown）"
       style="height: 100%"
       @on-save="emit('save')"
@@ -25,8 +30,33 @@
  * 组件本身被 SpecSyncPage 异步加载，不进主包。
  */
 import { computed } from 'vue'
-import { MdEditor, type ToolbarNames } from 'md-editor-v3'
+import { MdEditor, config, type ToolbarNames } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
+
+/**
+ * 代码高亮本地化。
+ *
+ * md-editor-v3 默认在运行时从 unpkg.com 拉 highlight.js 与主题 CSS，
+ * 断网或国内网络下代码块会一直没颜色。这里改用随包静态资源
+ * （src/renderer/public/highlight/，构建时原样复制到 renderer 根目录）。
+ * 用相对路径，开发（http://127.0.0.1:8080/）与打包后（file://…/renderer/index.html）都成立。
+ *
+ * 注意：不要改成注入 `instance` —— 源码里 `instance` 存在时会跳过主题 CSS 的加载，
+ * 结果代码块有 token 但没颜色。
+ */
+config({
+  editorExtensions: {
+    highlight: {
+      js: './highlight/highlight.min.js',
+      css: {
+        atom: {
+          light: './highlight/atom-one-light.min.css',
+          dark: './highlight/atom-one-dark.min.css',
+        },
+      },
+    },
+  },
+})
 
 const props = defineProps<{ modelValue: string; dark?: boolean }>()
 const emit = defineEmits<{
