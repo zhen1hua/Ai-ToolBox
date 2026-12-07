@@ -36,6 +36,9 @@
     "test:coverage": "vitest run --coverage --config config/vitest.config.ts",
     "version:sync": "node scripts/sync-version.js",
     "version:check": "node scripts/sync-version.js --check",
+    "demo:import": "node scripts/demo/import-demo.mjs",
+    "demo:remove": "node scripts/demo/remove-demo.mjs",
+    "demo:dry": "node scripts/demo/import-demo.mjs --dry-run",
     "version": "node scripts/sync-version.js && git add -A",
     "postversion": "git push && git push --tags"
   },

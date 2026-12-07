@@ -62,3 +62,6 @@ node_modules.stale-bak/
 
 # 构建目录清理采用「改名后再删」，异常退出时可能残留
 build.old-*/
+
+# 演示脚本用的隔离配置目录
+.demo-profile/
