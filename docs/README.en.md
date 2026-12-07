@@ -161,11 +161,21 @@ This project is primarily developed by one person, and all code is open source. 
 
 For questions or suggestions, feel free to open an Issue or Pull Request on GitHub.
 
-You are also welcome to join the QQ group to exchange ideas with the developer and other users, report problems, and get the latest updates.
+**Upstream / attribution**
 
-<p align="center">
-  <img src="images/QQ-QRCode.png?v=202507031628" alt="QQ group" width="200" />
-</p>
+This project is a modified fork of [yarin-zhang/AI-Gist](https://github.com/yarin-zhang/AI-Gist). The original UI, prompt management, and AI integration were built by [@yarin-zhang](https://github.com/yarin-zhang), and the original project is also licensed under AGPL-3.0.
+
+Changes in this fork:
+
+- Renamed to 小马过河Ai-ToolBox
+- Added project management: scan local projects, clean temp files (to recycle bin, skipping recently active ones), Git backup and rollback
+- Added spec sync: one origin document mounted to multiple projects, three-way merge, conflict resolution, version rollback, path rebinding
+- Markdown editor for the origin document with bundled syntax highlighting (works offline)
+- MySQL sync channel, plus a fix for duplicate tombstones that aborted a whole sync round
+
+**Platform status**
+
+Only the Windows desktop build is maintained. The macOS / Linux / Android / iOS build configs and scripts are still in the repository, but they are not verified, not released, and not guaranteed to work. For those platforms, use the upstream project.
 
 ## Screenshots
 

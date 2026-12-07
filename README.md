@@ -4,109 +4,109 @@
 
 # 小马过河Ai-ToolBox
 
-![100% 本地数据](https://img.shields.io/badge/数据存储-100%25本地-success?style=flat&logo=database&logoColor=white) ![AI 支持](https://img.shields.io/badge/AI-支持多模型-blue?style=flat&logo=openai&logoColor=white)  [![GitHub all releases](https://img.shields.io/github/downloads/yarin-zhang/小马过河Ai-ToolBox/total?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases)
+![100% 本地数据](https://img.shields.io/badge/数据存储-100%25本地-success?style=flat&logo=database&logoColor=white) ![AI 支持](https://img.shields.io/badge/AI-支持多模型-blue?style=flat&logo=openai&logoColor=white) ![桌面端](https://img.shields.io/badge/桌面端-Windows-purple?style=flat&logo=electron&logoColor=white)
 
-![桌面端](https://img.shields.io/badge/桌面端-Windows%20%7C%20macOS%20%7C%20Linux-purple?style=flat&logo=electron&logoColor=white) ![移动端](https://img.shields.io/badge/移动端-Android%20%7C%20iOS-00A98F?style=flat&logo=capacitor&logoColor=white) 
+一个本地优先的 AI 提示词管理工具：收藏的提示词能带变量反复用，本机的 AI 项目也能顺手管起来。
 
+所有数据存在本机，默认不需要联网；AI 既可以接本地模型，也可以接在线 API。
 
-✨ 小马过河Ai-ToolBox 是一款隐私优先的 AI 提示词管理工具，致力于让个人收藏的 AI 提示词能够发挥最大价值。
+![主界面](docs/images/image-main.png)
 
-支持变量替换、Jinja 模板、AI 生成与调优、历史版本记录、云端备份等核心功能。
-
-![主要截图](docs/images/image-main.png?v=202610290914)
-
-[🏠 访问官网](https://github.com/yarin-zhang/xiaoma-guohe) | [🔗 GitHub 下载](https://github.com/yarin-zhang/xiaoma-guohe/releases) | [🇬🇧 English README](docs/README.en.md)
+[🔗 仓库](https://github.com/zhen1hua/Ai-ToolBox) | [⬇️ 下载](https://github.com/zhen1hua/Ai-ToolBox/releases)
 
 </div>
 
-## 📌 特点
+> **关于这个仓库**：本项目基于 [yarin-zhang/AI-Gist](https://github.com/yarin-zhang/AI-Gist) 修改而来，是一个个人维护的分支，遵循原项目的 AGPL-3.0 许可证。
+> 当前**只维护 Windows 桌面版**，其它平台已经停止更新，详见[平台支持现状](#-平台支持现状)。
 
-小马过河Ai-ToolBox 提供基础的 AI 提示词管理功能，旨在帮助用户高效地创建、组织和使用 AI 提示词。支持 Jinja 模板。
+## ✨ 能做什么
 
-* **变量填充**：调用模板时动态填入变量，结构清晰灵活，支持 Jinja 模板。
-* **多视图管理**：集中管理提示词模板，支持卡片视图、表格视图、分类视图。
-* **筛选分类**：快速筛选、查找、组织提示词，支持标签、分类、评分、收藏等功能。
-* **多种历史记录**：便于重复调用与持续优化，事后可回溯。
+### 提示词
 
-![特点01](docs/images/image-main-dark.png?v=202610290914)
+- **变量填充**：正文里用 `{{变量名}}` 挖空，调用时填值，变量支持文本、数字、选项、列表、开关等类型。
+- **Jinja 模板**：需要条件、循环时切换到 Jinja 模式，同一套变量照常填。
+- **多种视图**：工作台（列表 + 正文 + 填写区）、卡片、表格，外加按分类分组的文件夹视图。
+- **组织方式**：分类、标签、收藏、搜索，筛选条件可叠加。
+- **使用记录与版本历史**：每次复制都留一条记录，正文改动留历史版本，事后能翻、能回。
 
-小马过河Ai-ToolBox 还集成了 AI 模型，支持自动生成和调整提示词，提升管理效率。用之前，改一改。
+![变量填充](docs/images/image-variable-fill.png)
 
-* **接入多种 AI 模型**：支持接入多种 AI 模型（包括本地模型 Ollama、LM Studio，以及 OpenAI 等多种常见在线模型）。
-* **AI 生成**：使用 AI 快捷生成提示词，支持自定义系统提示词。
-* **AI 调优**：使用 AI 改写提示词，快速让提示词更具体、更丰富，同样支持自定义。
-* **AI 提取变量**：无需手动挖空，使用 AI 自动提取可能的变量。
+### AI 辅助
 
-![特点02](docs/images/image-ai-generator.png?v=202610290914)
+- **多模型接入**：本地 Ollama、LM Studio，在线 OpenAI、DeepSeek、硅基流动等，可设全局首选。
+- **AI 生成**：从一句话描述生成提示词，系统提示词可自定义。
+- **快速调整**：在编辑页一键「更简短 / 更丰富 / 更通用 / 更口语 / 提取变量 / 生成标题和描述」，改动以对比形式呈现，你决定是否采纳。
 
-小马过河Ai-ToolBox 关注隐私和数据安全，所有数据都存储在本地，并支持云备份功能，方便在不同设备间同步。
+![AI 快速调整](docs/images/image-ai-quick-adjust.png)
 
-* **本地优先**：所有数据存储在本地，默认情况无需联网，确保隐私和安全。
-* **掌控数据**：拥有完整的数据控制，支持完整导出和导入，通用格式 CSV 导出。
-* **云端备份**：支持 WebDAV、iCloud 备份与恢复，方便在多设备间共享数据。
+### 项目与规范
 
-![特点03](docs/images/image-data-cloud-backup.png?v=202610290914)
+- **项目扫描**：扫描本机的 AI 项目，按占用空间、文件数、最后修改时间排序，看得出哪些该收拾。
+- **清理临时文件**：清理构建产物、缓存、日志等，删进回收站而不是直接抹掉；默认跳过 180 天内活跃过的项目，勾选项目时只处理勾选的。
+- **Git 备份**：把项目备份成本机裸仓库，可推送远端；支持查看差异、按版本回滚。
+- **规范同步**：一份原稿挂到多个项目，同步时做三方合并，冲突留标记等你裁决；原稿或项目路径换机器后可以重新绑定，不会凭空造目录。
 
-* **多平台支持**：支持 Windows / macOS / Linux 桌面端，Android（APK）和 iOS（App Store）移动端。
-* **多语言支持**：支持简体中文、繁体中文、英文、日语。
+### 数据与同步
+
+- **本地优先**：数据存在本机 IndexedDB，默认不联网也能用。
+- **完整备份**：导出完整备份（含 API 密钥，请自行保管）、导入恢复；也可以导出 CSV / JSON 做可读存档。
+- **多设备同步**：WebDAV 或 iCloud 自动同步业务数据与设置，另有 MySQL 同步通道。
+- **局域网**：局域网剪贴板，手机浏览器打开 `http://电脑IP:43120`，扫电脑屏幕上的二维码即可与电脑互传（票据 10 分钟一换，扫一次长期有效）。
+
+### 其它
+
+- **多语言**：简体中文、繁体中文、英文、日语、意大利语。
+- **技能商店**：浏览、安装技能，下载与账号切换依赖本机安装的 WorkBuddy Shift 登录态（只读取账号文件，不启动也不修改它）。
 
 ## ⬇️ 下载
 
-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/yarin-zhang/小马过河Ai-ToolBox?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) [![GitHub all releases](https://img.shields.io/github/downloads/yarin-zhang/小马过河Ai-ToolBox/total?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases)
+| 平台 | 安装包 | 说明 |
+|------|--------|------|
+| ![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white) | [Windows 安装版（Setup）](https://github.com/zhen1hua/Ai-ToolBox/releases/latest) | 常规安装，写入开始菜单，支持卸载 |
+| ![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white) | [Windows 便携版（Portable）](https://github.com/zhen1hua/Ai-ToolBox/releases/latest) | 单文件，免安装，放在 U 盘里也能跑 |
 
-| 平台 | 安装包 | 应用市场 | 说明 |
-|------|----------|----------|------|
-| ![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white) | [Windows Setup](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [Microsoft Store](https://apps.microsoft.com/detail/9n6vb23vsk8k?hl=zh-CN&gl=US) | Windows 安装程序 |
-| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Apple Silicon)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [App Store](https://apps.apple.com/us/app/xiaoma-guohe/id6762559220) | 适用于 Apple 芯片 Mac |
-| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Intel)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [App Store](https://apps.apple.com/us/app/xiaoma-guohe/id6762559220) | 适用于 Intel 芯片 Mac |
-| ![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat&logo=linux&logoColor=black) | [Linux AppImage](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [Snap Store](https://snapcraft.io/xiaoma-guohe) | 通用 Linux 应用 |
-| ![Android](https://img.shields.io/badge/Android-APK-3DDC84?style=flat&logo=android&logoColor=white) | [Android APK](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) |  | APK 安装包 |
-| ![iOS](https://img.shields.io/badge/iOS-App%20Store-000000?style=flat&logo=apple&logoColor=white) | | [App Store](https://apps.apple.com/cn/app/xiaoma-guohe/id6762559220) | App Store |
+只提供 Windows 安装包，其它平台不再发布，原因见下一节。
 
-如果 Github 下载较慢，可以尝试通过百度网盘、SourceForge 进行下载。
+## 🖥 平台支持现状
 
-| 镜像源 | 下载链接 | 说明 |
-|------|----------|------|
-| [<img src="https://img.shields.io/badge/百度网盘-下载-blue?logo=baidu&style=flat-square" alt="Baidu Download">](https://pan.baidu.com/s/10apxOpgNciADcKfhuli5sA?pwd=4321) | [百度网盘](https://pan.baidu.com/s/10apxOpgNciADcKfhuli5sA?pwd=4321) | 中国用户推荐 提取码：4321 |
-| [![Download 小马过河Ai-ToolBox](https://img.shields.io/badge/SourceForge-下载-green?logo=sourceforge&style=flat)](https://sourceforge.net/projects/xiaoma-guohe/files/latest/download) | [SourceForge](https://sourceforge.net/projects/xiaoma-guohe/files/latest/download) | 国际用户推荐 |
+| 平台 | 状态 | 说明 |
+|------|------|------|
+| Windows 桌面 | ✅ 维护中 | 安装版 + 便携版，功能更新只在这里发布 |
+| macOS 桌面 | ⏸ 停止更新 | 上游项目曾发布，本分支没有跟进，不提供安装包 |
+| Linux 桌面 | ⏸ 停止更新 | 同上 |
+| Android | ⏸ 停止更新 | 同上 |
+| iOS | ⏸ 停止更新 | 同上 |
+
+代码里的多平台构建配置（macOS / Linux / Android / iOS）和脚本都还留着，但**本分支不验证、不发布、也不保证可用**。需要这些平台请回到上游项目 [yarin-zhang/AI-Gist](https://github.com/yarin-zhang/AI-Gist)。
 
 ## 🚀 安装说明
 
-- **Windows：** 下载 `.exe` 文件后双击运行安装
-- **macOS：** 下载 `.dmg` 文件后打开，将应用拖拽到应用程序文件夹。已签名并通过 Apple 公证的版本可直接启动；旧的未签名版本仍需在终端执行 `xattr -cr /Applications/AI\ Gist.app` 后启动。
-- **Linux：** 下载 `.AppImage` 文件后添加执行权限：`chmod +x xiaoma-guohe-linux.AppImage`
-- **Android：** 下载 `.apk` 文件后，根据系统提示允许安装来自浏览器或文件管理器的应用。
-- **iOS：** 在 [App Store](https://apps.apple.com/cn/app/xiaoma-guohe/id6762559220) 中搜索或打开链接安装。
+- **安装版**：下载 `.exe` 双击运行，按提示安装。
+- **便携版**：下载后直接运行，不写注册表；数据仍保存在用户目录，换机器时记得用「完整备份」搬数据。
+- 首次启动会创建本地数据库，不需要联网；要接在线 AI 时再到「设置 → 模型管理」里填 API 地址与密钥。
 
-## 📒 使用场景
+## 📸 界面截图
 
-### 管理提示词
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/image-main.png" alt="卡片视图" width="420"><br>卡片视图</td>
+    <td align="center"><img src="docs/images/image-table-view.png" alt="表格视图" width="420"><br>表格视图</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/image-folder-view.png" alt="文件夹视图" width="420"><br>文件夹视图与分类</td>
+    <td align="center"><img src="docs/images/image-filter.png" alt="筛选" width="420"><br>按分类与标签筛选</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/image-variable-fill.png" alt="变量填充" width="420"><br>变量填充</td>
+    <td align="center"><img src="docs/images/image-edit-prompt.png" alt="编辑提示词" width="420"><br>编辑提示词与变量面板</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/image-ai-quick-adjust.png" alt="AI 快速调整" width="420"><br>AI 快速调整</td>
+    <td align="center"><img src="docs/images/image-ai-config.png" alt="模型管理" width="420"><br>模型管理</td>
+  </tr>
+</table>
 
-- 点击“新建提示词”
-- 输入提示词模板，用 `{{变量名}}` 来插入变量，小马过河Ai-ToolBox 会自动读取其中的变量。
-- 使用时直接选择模板，输入变量值。
-- 点击“复制内容”，即可自动记录使用历史。
-
-### AI 生成提示词
-
-- 先在应用中添加 AI 模型（支持纯本地 Ollama、LM Studio 模型，以及常见的 OpenAI、DeepSeek 等在线模型）。
-- 在首页点击“AI 生成”按钮，可以通过 AI 模型生成提示词。
-
-### AI 润色提示词
-
-- 先添加 AI 模型
-- 在编辑提示词页面对现有提示词进行快速润色，例如“提取变量”、“更具体”等。也可以自定义润色提示词。
-
-### 技能商店（可选）
-
-「技能商店」页的 **技能下载** 和 **账号切换** 依赖本机安装的 **WorkBuddy Shift**（旧版名为 wb-switch）提供的登录态：
-
-- 程序位置：`%LOCALAPPDATA%\WorkBuddy Shift\workbuddy-shift-desktop.exe`
-- 账号数据：`~/.workbuddy-shift/accounts.json`（旧版 `~/.wb-switch/accounts.json` 仍然兼容，两处都会读取，同一账号取较新的一份）
-- 小马过河Ai-ToolBox **只读取**上述账号文件，不启动、不修改 WorkBuddy Shift
-- 未安装或未登录时，技能商店会提示「未检测到 WorkBuddy 登录态」，其余功能不受影响
-
-## 开发说明
+## 🛠 开发说明
 
 ### 安装依赖
 
@@ -117,117 +117,43 @@ yarn install
 ### 启动开发环境
 
 ```bash
-yarn dev
+yarn dev          # 启动桌面端并开启热重载
+yarn dev:web      # 只在浏览器里预览渲染层
 ```
 
-如果项目位于 WSL 中，但希望直接预览 Windows 客户端，可运行：
+渲染层改动由 Vite 热更新；主进程与 preload 改动会自动重新编译并重启客户端。
+
+### 打包
 
 ```bash
-yarn dev:win
+yarn build        # 构建主进程与渲染层，输出到 build/
+yarn build:win    # 构建 Windows 安装包与便携版，输出到 dist/
 ```
 
-渲染页面修改会由 Vite 即时热更新；Electron 主进程和 preload 修改后会自动重新编译并重启客户端。首次运行会缓存一份 Windows Electron 开发运行时，之后不需要重新打包。
-
-如果只需要在浏览器中预览 Web 端，可运行：
-
-```bash
-yarn dev:web
-```
-
-如果需要开发 iOS / Android 移动端，先构建并同步到 Capacitor，再用 Xcode / Android Studio 打开原生项目：
-
-```bash
-yarn build:mobile   # 构建渲染层并同步到 Capacitor
-yarn cap:ios        # 用 Xcode 打开 iOS 项目（需 macOS + Xcode）
-yarn cap:android    # 用 Android Studio 打开 Android 项目（需 Android Studio）
-```
-
-### 其他常用命令
-
-```bash
-# 开发相关
-yarn dev            # 启动应用并开启热重载
-yarn dev:win        # 从 WSL 启动 Windows 客户端并开启热重载
-yarn build          # 打包应用，输出目录为 "dist"
-
-# 跨平台构建
-yarn build:win      # 构建 Windows 安装包
-yarn build:mac      # 构建 macOS 安装包
-yarn build:linux    # 构建 Linux 安装包
-```
-
-### 开发指南
-
-详细的开发指南请参阅 [docs](./docs) 目录：
+### 文档
 
 - [项目架构指南](./docs/project-architecture.md)
 - [Web 本地部署与多端差异说明](./docs/web-deployment-and-platform-differences.md)
-- [移动端开发指南](./docs/mobile-development.md)
-- [GitHub Actions 自动构建与发布](./docs/github-actions.md)
+- [工程踩坑记录](./docs/engineering-pitfalls.md)
 
-## 贡献
+## 🤝 贡献
 
-本项目主要由个人开发，所有代码完全开源。如果你喜欢这个项目，请点击右上角的 Star ⭐️ 来支持我！这将激励我继续改进和维护这个项目。
+**来源与署名**
 
-如果有问题或建议，欢迎在 GitHub 上提交 Issue 或 Pull Request。
+本项目是 [yarin-zhang/AI-Gist](https://github.com/yarin-zhang/AI-Gist) 的修改版（fork），界面设计、提示词管理、AI 接入等基础能力来自原作者 [@yarin-zhang](https://github.com/yarin-zhang)，在此致谢。原项目同样采用 AGPL-3.0 许可证。
 
-欢迎加入 QQ 群，与开发者和其他用户交流使用心得、反馈问题和获取最新动态。
+本分支的主要改动：
 
-<p align="center">
-  <img src="docs/images/QQ-QRCode.png?v=202507031628" alt="QQ 群" width="200" />
-</p>
+- 全局改名为「小马过河Ai-ToolBox」
+- 新增「项目管理」：扫描本机项目、清理临时文件（进回收站、按活跃度跳过）、Git 备份与回滚
+- 新增「规范同步」：一份原稿挂载到多个项目、三方合并、冲突裁决、版本回滚、路径重新绑定
+- 原稿 Markdown 编辑器，代码高亮改用随包静态资源，断网可用
+- 数据同步补上 MySQL 通道，并修复删除标记重复导致同步整轮失败的问题
 
-## 应用截图
+**反馈**
 
-### 桌面端
+有问题或建议请在本仓库提交 Issue 或 Pull Request。改动请保持现有代码风格，提交信息用 Conventional Commits。
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/images/image-variable-fill.png?v=202610290914" alt="变量填充" width="390"><br>变量填充</td>
-    <td align="center"><img src="docs/images/image-edit-prompt.png?v=202610290914" alt="编辑提示词" width="390"><br>编辑提示词</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/image-jinja-template.png?v=202610290914" alt="Jinja 模板" width="390"><br>Jinja 模板</td>
-    <td align="center"><img src="docs/images/image-ai-config.png?v=202610290914" alt="AI 模型管理" width="390"><br>AI 模型管理</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/image-ai-add-config.png?v=202610290914" alt="添加 AI 配置" width="390"><br>添加 AI 配置</td>
-    <td align="center"><img src="docs/images/image-ai-quick-adjust.png?v=202610290914" alt="AI 快速调整" width="390"><br>AI 快速调整</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/image-filter.png?v=202610290914" alt="高级筛选" width="390"><br>高级筛选</td>
-    <td align="center"><img src="docs/images/image-table-view.png?v=202610290914" alt="表格视图" width="390"><br>表格视图</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/image-folder-view.png?v=202610290914" alt="文件夹视图" width="390"><br>文件夹视图</td>
-    <td align="center"><img src="docs/images/image-category.png?v=202610290914" alt="分类管理" width="390"><br>分类管理</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/image-data-local-backup.png?v=202610290914" alt="数据备份" width="390"><br>数据备份</td>
-    <td align="center"><img src="docs/images/image-main-light.png?v=202610290914" alt="明亮模式" width="390"><br>明亮模式</td>
-  </tr>
-</table>
+## 📄 许可证
 
-### 移动端
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/images/mobile-01-library.png?v=202610290914" alt="提示词库" width="240"><br>提示词库</td>
-    <td align="center"><img src="docs/images/mobile-02-fill.png?v=202610290914" alt="逐个填写变量" width="240"><br>逐个填写变量</td>
-    <td align="center"><img src="docs/images/mobile-03-image-prompt.png?v=202610290914" alt="图片提示词" width="240"><br>图片提示词</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/mobile-04-filter.png?v=202610290914" alt="筛选与排序" width="240"><br>筛选与排序</td>
-    <td align="center"><img src="docs/images/mobile-05-edit.png?v=202610290914" alt="编辑与快速优化" width="240"><br>编辑与快速优化</td>
-    <td align="center"><img src="docs/images/mobile-06-variable.png?v=202610290914" alt="变量设置" width="240"><br>变量设置</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/mobile-07-ai-generator.png?v=202610290914" alt="AI 生成与多轮调整" width="240"><br>AI 生成与多轮调整</td>
-    <td align="center"><img src="docs/images/mobile-08-sync.png?v=202610290914" alt="数据同步" width="240"><br>数据同步</td>
-    <td align="center"><img src="docs/images/mobile-09-appearance.png?v=202610290914" alt="外观与语言" width="240"><br>外观与语言</td>
-  </tr>
-</table>
-
-## 许可证
-
-本项目采用 [AGPL 许可证](./LICENSE)，请在使用时遵守相关条款。
+本项目采用 [AGPL-3.0](./LICENSE)。使用、修改、分发请遵守该许可证条款：衍生作品需要同样以 AGPL-3.0 开源，并通过网络提供服务时也要提供源码。
