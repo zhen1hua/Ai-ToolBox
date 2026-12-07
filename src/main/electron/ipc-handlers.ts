@@ -10,6 +10,7 @@ import { themeManager } from './theme-manager';
 import { ShortcutManager } from './shortcut-manager';
 import { aiServiceManager } from '../ai/ai-service-manager';
 import { updateManager } from './update-manager';
+import { checkForUpdate, dismissVersion, getDismissedVersion } from './update-checker';
 import { dataManagementService, fsService, backupPasswordService } from '../data';
 import { NetworkProxyManager } from './network-proxy';
 import { openShellPath } from './shell-operation-result';
@@ -284,6 +285,18 @@ class IpcHandlers {
           error: error.message || '打开下载页面失败' 
         };
       }
+    });
+
+    // 检查 GitHub 是否有新版本（只查不比，下载交给系统浏览器）
+    ipcMain.handle('app:check-update', async () => {
+      return await checkForUpdate(updateManager.getCurrentVersion());
+    });
+
+    // 用户点过「稍后再说」的版本，下次启动不再自动提示同一版
+    ipcMain.handle('app:get-dismissed-version', () => getDismissedVersion());
+    ipcMain.handle('app:dismiss-update', (_, version: string) => {
+      if (typeof version === 'string' && version) dismissVersion(version);
+      return { success: true };
     });
   }
 
@@ -580,6 +593,9 @@ class IpcHandlers {
     ipcMain.removeHandler('app:get-device-name');
     ipcMain.removeHandler('app:get-path');
     ipcMain.removeHandler('app:open-download-page');
+    ipcMain.removeHandler('app:check-update');
+    ipcMain.removeHandler('app:get-dismissed-version');
+    ipcMain.removeHandler('app:dismiss-update');
     
     // 清理 Shell 处理器
     ipcMain.removeHandler('shell:open-path');

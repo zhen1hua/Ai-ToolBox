@@ -7,8 +7,8 @@
     },
     "publish": {
         "provider": "github",
-        "owner": "yarin-zhang",
-        "repo": "xiaoma-guohe",
+        "owner": "zhen1hua",
+        "repo": "Ai-ToolBox",
         "releaseType": "draft"
     },
     "files": [

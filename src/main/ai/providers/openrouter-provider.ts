@@ -20,7 +20,7 @@ export class OpenRouterProvider extends BaseAIProvider {
   private getDefaultHeaders(): Record<string, string> {
     // 头值只能是 ByteString，中文会让整个请求抛错，对外一律用 ASCII 名称
     return {
-      'HTTP-Referer': 'https://github.com/yarin-zhang/xiaoma-guohe',
+      'HTTP-Referer': 'https://github.com/zhen1hua/Ai-ToolBox',
       'X-OpenRouter-Title': APP_NAME_ASCII,
       'X-Title': APP_NAME_ASCII
     };

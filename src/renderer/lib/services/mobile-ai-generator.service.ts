@@ -22,7 +22,7 @@ function buildOpenAICompatibleHeaders(config: AIConfig): Record<string, string> 
   }
 
   if (config.type === 'openrouter') {
-    headers['HTTP-Referer'] = 'https://github.com/yarin-zhang/xiaoma-guohe'
+    headers['HTTP-Referer'] = 'https://github.com/zhen1hua/Ai-ToolBox'
     headers['X-OpenRouter-Title'] = '小马过河Ai-ToolBox'
     headers['X-Title'] = '小马过河Ai-ToolBox'
   }

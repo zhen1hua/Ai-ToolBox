@@ -353,6 +353,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getDeviceName: () => ipcRenderer.invoke('app:get-device-name'),
     getPath: (name: string) => ipcRenderer.invoke('app:get-path', name),
     openDownloadPage: (url: string) => ipcRenderer.invoke('app:open-download-page', url),
+    checkUpdate: () => ipcRenderer.invoke('app:check-update'),
+    getDismissedVersion: () => ipcRenderer.invoke('app:get-dismissed-version'),
+    dismissUpdate: (version: string) => ipcRenderer.invoke('app:dismiss-update', version),
     logImportError: (payload: { phase: string; message: string; stack?: string; file?: string }) =>
       ipcRenderer.invoke('app:log-import-error', payload),
   },

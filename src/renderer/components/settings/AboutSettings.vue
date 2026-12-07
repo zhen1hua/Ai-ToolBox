@@ -10,7 +10,30 @@
 
         <UiPanel :title="t('about.versionInfo')" body="rows">
             <UiSettingRow :title="t('about.currentVersion')">
-                <span class="ui-mono about__version">{{ currentVersion }}</span>
+                <div class="about__inline">
+                    <span class="ui-mono about__version">{{ currentVersion }}</span>
+                    <NButton size="small" :loading="checking" :disabled="checking" @click="handleCheckForUpdates">
+                        {{ t('about.checkForUpdates') }}
+                    </NButton>
+                </div>
+            </UiSettingRow>
+
+            <UiSettingRow v-if="hasUpdate" :title="t('about.latestVersion')">
+                <div class="about__inline">
+                    <span class="ui-mono about__version">v{{ lastResult?.latestVersion }}</span>
+                    <span v-if="publishedText" class="about__secondary">{{ publishedText }}</span>
+                </div>
+            </UiSettingRow>
+
+            <UiSettingRow v-if="hasUpdate" :title="t('about.newVersionAvailable')">
+                <div class="about__inline">
+                    <NButton type="primary" size="small" @click="openDownload">
+                        {{ t('about.downloadNewVersion') }}
+                    </NButton>
+                    <NButton v-if="lastResult?.releaseUrl" text size="small" @click="openReleaseNotes">
+                        {{ t('about.viewReleaseNotes') }}
+                    </NButton>
+                </div>
             </UiSettingRow>
         </UiPanel>
 
@@ -36,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { NButton, NIcon, useMessage } from 'naive-ui';
 import { Bug, Bulb } from '@vicons/tabler';
@@ -46,17 +69,58 @@ import appIcon from '~/assets/images/logo.png';
 import { useUpdate } from '~/composables/useUpdate';
 import { openExternalUrl } from '~/lib/platform/shell';
 
+const REPO_URL = 'https://github.com/zhen1hua/Ai-ToolBox';
+
 const { t } = useI18n();
 
-// 版本信息（更新检查已移除，见 useUpdate.ts 顶部说明）
-const { currentVersion, initVersion } = useUpdate();
+// 版本信息与更新检查
+const { currentVersion, checking, lastResult, hasUpdate, initVersion, checkForUpdate } = useUpdate();
 
 // 状态管理
 const message = useMessage();
 
+// 发布日期按本地习惯显示，取不到就不显示这一行
+const publishedText = computed(() => {
+    const raw = lastResult.value?.publishedAt;
+    if (!raw) return '';
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleDateString();
+});
+
+// 手动检查：结果只有三种，失败和已是最新都用轻提示反馈，有新版本才展开面板
+const handleCheckForUpdates = async () => {
+    const result = await checkForUpdate();
+    if (result.status === 'up-to-date') {
+        message.success(t('about.alreadyLatest'));
+        return;
+    }
+    if (result.status === 'error') {
+        message.error(t('about.checkFailed'));
+    }
+};
+
+// 优先装安装版直链，没有则回落到 Release 页面
+const openDownload = async () => {
+    const url = lastResult.value?.downloadUrl || lastResult.value?.releaseUrl || REPO_URL + '/releases';
+    const result = await openExternalUrl(url);
+    if (!result.success) {
+        message.error(t('about.openDownloadFailed'));
+    }
+};
+
+const openReleaseNotes = async () => {
+    const url = lastResult.value?.releaseUrl;
+    if (!url) return;
+    const result = await openExternalUrl(url);
+    if (!result.success) {
+        message.error(t('about.openPageFailed'));
+    }
+};
+
 // 打开 GitHub 仓库
 const openGitHub = async () => {
-    const result = await openExternalUrl('https://github.com/yarin-zhang/xiaoma-guohe');
+    const result = await openExternalUrl(REPO_URL);
     if (!result.success) {
         message.error(t('about.openPageFailed'));
     }
@@ -64,7 +128,7 @@ const openGitHub = async () => {
 
 // 打开问题报告页面
 const openIssues = async () => {
-    const result = await openExternalUrl('https://github.com/yarin-zhang/xiaoma-guohe/issues');
+    const result = await openExternalUrl(`${REPO_URL}/issues`);
     if (!result.success) {
         message.error(t('about.openPageFailed'));
     }
@@ -72,7 +136,7 @@ const openIssues = async () => {
 
 // 打开功能建议页面
 const openFeatureRequest = async () => {
-    const result = await openExternalUrl('https://github.com/yarin-zhang/xiaoma-guohe/issues/new?template=feature_request.md');
+    const result = await openExternalUrl(`${REPO_URL}/issues/new?template=feature_request.md`);
     if (!result.success) {
         message.error(t('about.openPageFailed'));
     }

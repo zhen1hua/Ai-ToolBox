@@ -54,13 +54,13 @@ import MobileRow from '~/components/mobile/ui/MobileRow.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useUpdate } from '~/composables/useUpdate'
 
-const REPO_URL = 'https://github.com/yarin-zhang/xiaoma-guohe'
+const REPO_URL = 'https://github.com/zhen1hua/Ai-ToolBox'
 
 const { t } = useI18n()
 
 const appIcon = new URL('../../assets/images/logo.png', import.meta.url).href
 
-// 版本信息（更新检查已移除，见 useUpdate.ts 顶部说明）
+// 移动端只显示版本号：Android/iOS 已停止更新，检查更新只在桌面端提供
 const { currentVersion, initVersion } = useUpdate()
 
 const openURL = (url: string) => {

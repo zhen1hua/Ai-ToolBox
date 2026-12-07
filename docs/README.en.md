@@ -4,7 +4,7 @@
 
 # 小马过河Ai-ToolBox
 
-![100% local data](https://img.shields.io/badge/Data%20storage-100%25%20local-success?style=flat&logo=database&logoColor=white) ![AI support](https://img.shields.io/badge/AI-Multi--model%20support-blue?style=flat&logo=openai&logoColor=white)  [![GitHub all releases](https://img.shields.io/github/downloads/yarin-zhang/小马过河Ai-ToolBox/total?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases)
+![100% local data](https://img.shields.io/badge/Data%20storage-100%25%20local-success?style=flat&logo=database&logoColor=white) ![AI support](https://img.shields.io/badge/AI-Multi--model%20support-blue?style=flat&logo=openai&logoColor=white)  [![GitHub all releases](https://img.shields.io/github/downloads/zhen1hua/Ai-ToolBox/total?style=flat)](https://github.com/zhen1hua/Ai-ToolBox/releases)
 
 ![Desktop](https://img.shields.io/badge/Desktop-Windows%20%7C%20macOS%20%7C%20Linux-purple?style=flat&logo=electron&logoColor=white) ![Mobile](https://img.shields.io/badge/Mobile-Android%20%7C%20iOS-00A98F?style=flat&logo=capacitor&logoColor=white)
 
@@ -14,7 +14,7 @@ It supports variable substitution, Jinja templates, AI-powered generation and re
 
 ![Main screenshot](images/image-main.png?v=202610290914)
 
-[🏠 Official website](https://github.com/yarin-zhang/xiaoma-guohe) | [🔗 Download from GitHub](https://github.com/yarin-zhang/xiaoma-guohe/releases) | [🇨🇳 中文 README](../README.md)
+[🏠 Official website](https://github.com/zhen1hua/Ai-ToolBox) | [🔗 Download from GitHub](https://github.com/zhen1hua/Ai-ToolBox/releases) | [🇨🇳 中文 README](../README.md)
 
 </div>
 
@@ -51,15 +51,17 @@ It supports variable substitution, Jinja templates, AI-powered generation and re
 
 ## ⬇️ Download
 
-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/yarin-zhang/小马过河Ai-ToolBox?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) [![GitHub all releases](https://img.shields.io/github/downloads/yarin-zhang/小马过河Ai-ToolBox/total?style=flat)](https://github.com/yarin-zhang/xiaoma-guohe/releases)
+> Only **Windows** builds are actively maintained in this fork. macOS, Linux, Android and iOS builds have stopped updating — the entries below are kept for reference only.
+
+[![GitHub release (latest by date)](https://img.shields.io/github/v/release/zhen1hua/Ai-ToolBox?style=flat)](https://github.com/zhen1hua/Ai-ToolBox/releases/latest) [![GitHub all releases](https://img.shields.io/github/downloads/zhen1hua/Ai-ToolBox/total?style=flat)](https://github.com/zhen1hua/Ai-ToolBox/releases)
 
 | Platform | Installer | App store | Notes |
 |------|----------|----------|------|
-| ![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white) | [Windows Setup](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [Microsoft Store](https://apps.microsoft.com/detail/9n6vb23vsk8k?hl=zh-CN&gl=US) | Windows installer |
-| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Apple Silicon)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [App Store](https://apps.apple.com/us/app/xiaoma-guohe/id6762559220) | For Apple Silicon Macs |
-| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Intel)](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [App Store](https://apps.apple.com/us/app/xiaoma-guohe/id6762559220) | For Intel Macs |
-| ![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat&logo=linux&logoColor=black) | [Linux AppImage](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) | [Snap Store](https://snapcraft.io/xiaoma-guohe) | Universal Linux application |
-| ![Android](https://img.shields.io/badge/Android-APK-3DDC84?style=flat&logo=android&logoColor=white) | [Android APK](https://github.com/yarin-zhang/xiaoma-guohe/releases/latest) |  | APK installer |
+| ![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white) | [Windows Setup](https://github.com/zhen1hua/Ai-ToolBox/releases/latest) | [Microsoft Store](https://apps.microsoft.com/detail/9n6vb23vsk8k?hl=zh-CN&gl=US) | Windows installer |
+| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Apple Silicon)](https://github.com/zhen1hua/Ai-ToolBox/releases/latest) | [App Store](https://apps.apple.com/us/app/xiaoma-guohe/id6762559220) | For Apple Silicon Macs |
+| ![macOS](https://img.shields.io/badge/macOS-000000?style=flat&logo=apple&logoColor=white) | [macOS (Intel)](https://github.com/zhen1hua/Ai-ToolBox/releases/latest) | [App Store](https://apps.apple.com/us/app/xiaoma-guohe/id6762559220) | For Intel Macs |
+| ![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat&logo=linux&logoColor=black) | [Linux AppImage](https://github.com/zhen1hua/Ai-ToolBox/releases/latest) | [Snap Store](https://snapcraft.io/xiaoma-guohe) | Universal Linux application |
+| ![Android](https://img.shields.io/badge/Android-APK-3DDC84?style=flat&logo=android&logoColor=white) | [Android APK](https://github.com/zhen1hua/Ai-ToolBox/releases/latest) |  | APK installer |
 | ![iOS](https://img.shields.io/badge/iOS-App%20Store-000000?style=flat&logo=apple&logoColor=white) | | [App Store](https://apps.apple.com/cn/app/xiaoma-guohe/id6762559220) | App Store |
 
 If GitHub downloads are slow, you can try Baidu Netdisk or SourceForge instead.

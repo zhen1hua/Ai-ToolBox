@@ -100,7 +100,7 @@ const openAIHeaders = (config: AIConfig): Record<string, string> => {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (config.apiKey?.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`
   if (config.type === 'openrouter') {
-    headers['HTTP-Referer'] = 'https://github.com/yarin-zhang/xiaoma-guohe'
+    headers['HTTP-Referer'] = 'https://github.com/zhen1hua/Ai-ToolBox'
     headers['X-OpenRouter-Title'] = '小马过河Ai-ToolBox'
     headers['X-Title'] = '小马过河Ai-ToolBox'
   }

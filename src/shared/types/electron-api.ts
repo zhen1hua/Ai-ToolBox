@@ -110,6 +110,28 @@ import type {
 } from './cli-bridge';
 
 /**
+ * 更新检查结果：由主进程拉 GitHub Releases 最新发布后与当前版本比较得出。
+ * 只描述「有没有新版、装哪个包」，不涉及下载与安装。
+ */
+export interface UpdateCheckResult {
+  status: 'up-to-date' | 'update-available' | 'error'
+  /** 本机当前版本 */
+  currentVersion: string
+  /** 远端最新版本（已去掉 v 前缀） */
+  latestVersion?: string
+  releaseName?: string
+  /** Release 页面地址，用于「查看更新说明」 */
+  releaseUrl?: string
+  /** 安装包直链：优先 Windows 安装版，其次便携版；都没有时退化为 Release 页面 */
+  downloadUrl?: string
+  downloadName?: string
+  downloadSize?: number
+  publishedAt?: string
+  /** 失败原因，仅 status === 'error' 时有值 */
+  error?: string
+}
+
+/**
  * Electron API 接口定义
  */
 export default interface ElectronApi {
@@ -400,6 +422,12 @@ export default interface ElectronApi {
     getDeviceName: () => Promise<string>
     getPath: (name: string) => Promise<string>
     openDownloadPage: (url: string) => Promise<{ success: boolean; error?: string }>
+    /** 拉 GitHub Releases 最新版并与当前版本比较；只查不下载，失败时 status 为 error */
+    checkUpdate: () => Promise<UpdateCheckResult>
+    /** 被用户忽略的版本号，空字符串表示没有忽略过 */
+    getDismissedVersion: () => Promise<string>
+    /** 记录「稍后再说」的版本，之后不再自动提示同一版 */
+    dismissUpdate: (version: string) => Promise<{ success: boolean }>
     /** 把导入失败的底层原因追加到 userData/logs/import-error.log，便于离线排查 */
     logImportError: (payload: {
       phase: string

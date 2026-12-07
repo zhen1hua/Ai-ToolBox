@@ -51,6 +51,16 @@
       {{ t('mainPage.statusBar.cliEnabled') }}
     </button>
 
+    <button
+      v-if="hasUpdate"
+      type="button"
+      class="app-status-bar__item app-status-bar__update"
+      :title="t('about.newVersionDesc', { version: lastResult?.latestVersion || '' })"
+      @click="handleOpenUpdate"
+    >
+      {{ t('about.updateFound', { version: lastResult?.latestVersion || '' }) }}
+    </button>
+
     <span v-if="currentVersion" class="app-status-bar__version">v{{ currentVersion }}</span>
   </footer>
 </template>
@@ -71,9 +81,13 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const launcher = useLauncherShortcut()
-const { currentVersion, initVersion } = useUpdate()
+const { currentVersion, lastResult, hasUpdate, initVersion, checkOnStartup, dismissUpdate } = useUpdate()
 const cliRunning = ref(false)
 const feed = useStatusBarFeed()
+
+/** 启动后延迟检查更新：等首屏渲染完再发请求，别和启动时的其他网络请求抢带宽 */
+const STARTUP_CHECK_DELAY_MS = 6000
+let startupCheckTimer: ReturnType<typeof setTimeout> | null = null
 
 const launcherTooltip = computed(() => {
   const shortcut = launcher.label.value
@@ -116,14 +130,42 @@ function handleFocus(): void {
   void launcher.refresh()
 }
 
+/**
+ * 点状态栏的新版本提示：打开下载页，并记下这个版本，
+ * 下次启动不再为同一个版本打扰用户。
+ */
+async function handleOpenUpdate(): Promise<void> {
+  const info = lastResult.value
+  const url = info?.downloadUrl || info?.releaseUrl
+  if (!url) return
+
+  try {
+    await window.electronAPI?.app.openDownloadPage(url)
+  } catch {
+    // 打开浏览器失败不额外提示：用户还能从「关于」页重试
+  }
+  if (info?.latestVersion) {
+    await dismissUpdate(info.latestVersion)
+  }
+}
+
 onMounted(async () => {
   window.addEventListener('focus', handleFocus)
   void refreshCliStatus()
   await initVersion()
+
+  startupCheckTimer = setTimeout(() => {
+    startupCheckTimer = null
+    void checkOnStartup()
+  }, STARTUP_CHECK_DELAY_MS)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('focus', handleFocus)
+  if (startupCheckTimer !== null) {
+    clearTimeout(startupCheckTimer)
+    startupCheckTimer = null
+  }
 })
 </script>
 
@@ -170,6 +212,12 @@ onBeforeUnmount(() => {
 .app-status-bar__version {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* 有新版本：跟备份进行中同色，让它在状态栏里能被一眼看到 */
+.app-status-bar__update {
+  color: var(--accent-primary);
+  font-weight: 500;
 }
 
 /* 项目统计：普通文字样式，hover 才像按钮（点了跳项目管理） */
