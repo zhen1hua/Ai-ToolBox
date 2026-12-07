@@ -203,7 +203,7 @@ describe('DatabaseServiceManager 按组部分导入', () => {
     expect(indexedDb.snapshot('prompts')[0].uuid).toBe('local-prompt')
   })
 
-  it('全量导入会恢复新增业务表并保留路径字段', async () => {
+  it('全量导入会恢复新增业务表，但 agentProjects 保持本机不动（不跨机搬运）', async () => {
     indexedDb.seed('agentProjects', [
       { id: 1, uuid: 'old-agent', path: 'D:/old', name: 'Old' }
     ])
@@ -229,7 +229,11 @@ describe('DatabaseServiceManager 按组部分导入', () => {
 
     const result = await manager.replaceAllData(backup)
     expect(result.success).toBe(true)
-    expect(indexedDb.snapshot('agentProjects')[0].path).toBe('D:/new')
+    // agentProjects 是本机磁盘快照：备份里的记录不该覆盖本机，本机原记录原样保留
+    const agents = indexedDb.snapshot('agentProjects')
+    expect(agents).toHaveLength(1)
+    expect(agents[0].path).toBe('D:/old')
+    expect(agents[0].uuid).toBe('old-agent')
     expect(indexedDb.snapshot('specOrigins')).toHaveLength(1)
     expect(indexedDb.snapshot('specLinks')).toHaveLength(1)
     expect(indexedDb.snapshot('installedSkills')).toHaveLength(1)

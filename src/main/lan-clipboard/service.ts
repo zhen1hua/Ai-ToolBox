@@ -60,6 +60,7 @@ import {
   type ClipboardSnapshot
 } from './clipboard-bridge';
 import type { LanClipboardConfig, LanClipboardPeerRecord } from './config';
+import type { WebClientRecord } from './web-access';
 import type {
   LanClipboardDirectoryView,
   LanClipboardHistoryEntry,
@@ -121,6 +122,8 @@ export interface LanClipboardGatewayHost {
   start(): Promise<number>
   stop(): Promise<void>
   pushSnapshot(snapshot: ClipboardSnapshot): void
+  /** 把落盘的手机令牌塞回网关，避免重启后手机端全部 401。 */
+  loadClients?(clients: WebClientRecord[]): void
 }
 
 export type LanClipboardNetworkFactory = (
@@ -278,6 +281,9 @@ export class LanClipboardService {
     const gateway = this.webGateway;
     if (!gateway) return;
     try {
+      // 先恢复已授权的手机令牌：放在 start 之前，页面一连上来就带的是有效令牌
+      const savedClients = this.config?.webClients ?? [];
+      if (savedClients.length > 0) gateway.loadClients?.(savedClients);
       await gateway.start();
       this.unsubscribeGateway = this.subscribeActivity(snapshot => gateway.pushSnapshot(snapshot));
       // 先把当前剪贴板内容塞进「来」列表，页面一打开就不是空的

@@ -1528,9 +1528,46 @@ export class BaseDatabaseService {
     try {
       const tombstoneStore = transaction.objectStore(SYNC_TOMBSTONE_STORE);
       const tombstone = this.createSyncTombstone(storeName, existingRecord);
-      const request = tombstoneStore.add(tombstone);
-      request.onsuccess = () => onSuccess();
-      request.onerror = () => onError(new Error(`Failed to write sync tombstone: ${request.error?.message}`));
+      const addTombstone = () => {
+        const request = tombstoneStore.add(tombstone);
+        request.onsuccess = () => onSuccess();
+        request.onerror = () => onError(new Error(`Failed to write sync tombstone: ${request.error?.message}`));
+      };
+
+      // 同一记录被删过两次（删了又被恢复、再删）时表里会留两条标记：表主键是自增 id，
+      // recordKey 只是非唯一索引，add 不会挡住。重复标记会让同步合并判成「数据包含重复记录」，
+      // 整轮同步失败。所以先按 recordKey 找已有标记，有就复用那条（刷新 deletedAt）并清掉多余的。
+      if (!tombstoneStore.indexNames.contains('recordKey')) {
+        addTombstone();
+        return;
+      }
+
+      const lookup = tombstoneStore.index('recordKey').getAll(tombstone.recordKey);
+      lookup.onsuccess = () => {
+        try {
+          const duplicates = (lookup.result || [])
+            .filter(item => item && item.collectionName === tombstone.collectionName);
+          if (duplicates.length === 0) {
+            addTombstone();
+            return;
+          }
+
+          const [kept, ...redundant] = duplicates;
+          const request = tombstoneStore.put({ ...tombstone, id: kept.id });
+          request.onsuccess = () => {
+            redundant.forEach(item => {
+              if (item && item.id !== undefined) {
+                tombstoneStore.delete(item.id);
+              }
+            });
+            onSuccess();
+          };
+          request.onerror = () => onError(new Error(`Failed to update sync tombstone: ${request.error?.message}`));
+        } catch (error) {
+          onError(error);
+        }
+      };
+      lookup.onerror = () => onError(new Error(`Failed to read sync tombstone: ${lookup.error?.message}`));
     } catch (error) {
       onError(error);
     }

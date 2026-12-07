@@ -251,13 +251,15 @@ const wbPage = ref(1)
 const wbPageSize = 20 // 官方接口单页上限 20 条
 const wbLoading = ref(false)
 const wbKeyword = ref('')
+const wbKeywordTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 const wbAuthed = ref<boolean | null>(null)
 const wbAuthMessage = ref('')
 /** 有账号被自动跳过时的提示（例如登录态失效的那个） */
 const wbAuthWarning = ref('')
 
 /**
- * 商城账号：复用本机 wb-switch（~/.wb-switch/accounts.json）里的登录态。
+ * 商城账号：复用本机 WorkBuddy Shift（~/.workbuddy-shift/accounts.json，
+ * 旧版 wb-switch 的 ~/.wb-switch/accounts.json 也兼容）里的登录态。
  * 主进程会跳过 needs_relogin / 已过期的账号，这里把结果列出来，可直接在本页切换。
  */
 interface WbAccountRow {
@@ -381,6 +383,23 @@ const pageCount = computed(() => Math.max(1, Math.ceil(wbTotal.value / wbPageSiz
 
 /** 商城分类筛选（服务端支持 categories 参数） */
 const wbCategory = ref<string | null>(null)
+/** 远端排序字段（服务端 sort_by）：默认综合序。改动即触发服务端重新拉取。 */
+const wbSortBy = ref<string | null>(null)
+/** 排序选项：value 对应接口 sort_by 参数（undefined/null = 服务端默认综合序） */
+const wbSortOptions = [
+  { label: '综合排序', value: 'score' },
+  { label: '使用量', value: 'use_count' },
+  { label: '安装量', value: 'install_count' },
+  { label: '最新', value: 'updated_at' },
+]
+/** 使用人数/安装量格式化：无数据显示 —；过万显示 X.X万，过亿显示 X.X亿 */
+function formatUseCount(n?: number): string {
+  const v = Number(n)
+  if (!Number.isFinite(v) || v < 0) return '—'
+  if (v >= 100_000_000) return `${(v / 100_000_000).toFixed(1)}亿`
+  if (v >= 10_000) return `${(v / 10_000).toFixed(1)}万`
+  return String(v)
+}
 /** 分类数量（当日缓存，主进程提供；空对象表示尚未拿到） */
 const wbCategoryCounts = ref<Record<string, number>>({})
 /**
@@ -493,16 +512,8 @@ function selectCurrentPage() {
   selectedSkillIds.value = next
 }
 
-/** 关键词在当前页内过滤 */
-const visibleWbSkills = computed(() => {
-  const kw = wbKeyword.value.trim().toLowerCase()
-  if (!kw) return wbSkills.value
-  return wbSkills.value.filter((s) => {
-    const name = `${s.display_name_zh ?? ''} ${s.name ?? ''}`.toLowerCase()
-    const desc = `${s.description_zh ?? s.description ?? ''}`.toLowerCase()
-    return name.includes(kw) || desc.includes(kw)
-  })
-})
+/** 远端列表：keyword/分类/排序均由服务端过滤，前端不再二次过滤（服务端全库生效）。 */
+const visibleWbSkills = computed(() => wbSkills.value)
 
 async function checkWbAuth() {
   try {
@@ -529,7 +540,9 @@ async function loadWbPage(page = wbPage.value) {
     const result = await api.listSkills(
       page,
       wbPageSize,
-      wbCategory.value ? [wbCategory.value] : undefined
+      wbCategory.value ? [wbCategory.value] : undefined,
+      wbSortBy.value || undefined,
+      wbKeyword.value.trim() || undefined
     )
     wbSkills.value = result.skills
     wbTotal.value = result.total
@@ -543,6 +556,12 @@ async function loadWbPage(page = wbPage.value) {
   } finally {
     wbLoading.value = false
   }
+}
+
+/** 远端搜索：keyword 由服务端全库匹配，防抖后回到第 1 页重新拉取 */
+function onWbKeywordInput() {
+  if (wbKeywordTimer.value) clearTimeout(wbKeywordTimer.value)
+  wbKeywordTimer.value = setTimeout(() => loadWbPage(1), 350)
 }
 
 /** 把商城技能写入 小马过河Ai-ToolBox 自己的技能表（保留分类与正文） */
@@ -871,7 +890,7 @@ async function handleInstallAll(category?: string) {
     syncStats.value = res.sync ?? null
     throttleHits.value = res.throttled ?? 0
     const saturatedNote = res.saturated?.length
-      ? `；${res.saturated.length} 个分类已超接口上限（单分类单次最多 1 万条），可换天再跑补齐`
+      ? `；${res.saturated.length} 个分类仍有缺口（接口单查上限 1 万条，深度枚举后仍未能穷尽），可换天再跑补齐`
       : ''
     const busyNote = res.busy ? `，${res.busy} 个正被其它电脑下载已跳过` : ''
     // 服务端限流过就提示一次：说明速率档位可以再降一档
@@ -1238,6 +1257,10 @@ onMounted(async () => {
                 @update:value="switchWbAccount"
               />
             </div>
+            <span class="wb-auth-alert__dep">
+              技能商店的下载与账号切换依赖本机安装并登录 WorkBuddy Shift（配套账号管理软件），
+              账号数据读取自 ~/.workbuddy-shift/accounts.json（旧版 ~/.wb-switch 也兼容）。
+            </span>
           </div>
         </NAlert>
         <NAlert
@@ -1253,9 +1276,11 @@ onMounted(async () => {
         <div class="skillstore-page__toolbar">
           <NInput
             v-model:value="wbKeyword"
-            placeholder="在当前页筛选技能..."
+            placeholder="搜索技能名称 / 描述..."
             clearable
             style="width: 200px"
+            @input="onWbKeywordInput"
+            @clear="() => loadWbPage(1)"
           >
             <template #prefix><NIcon :component="Search" /></template>
           </NInput>
@@ -1265,6 +1290,13 @@ onMounted(async () => {
             placeholder="全部分类"
             clearable
             style="width: 158px"
+            @update:value="() => loadWbPage(1)"
+          />
+          <NSelect
+            v-model:value="wbSortBy"
+            :options="wbSortOptions"
+            placeholder="综合排序"
+            style="width: 132px"
             @update:value="() => loadWbPage(1)"
           />
           <NButton :loading="wbLoading" @click="loadWbPage(wbPage)">
@@ -1345,8 +1377,11 @@ onMounted(async () => {
           >
             <template v-if="wbTotalIsLowerBound">至少</template> {{ wbDisplayTotal.toLocaleString() }} 个技能 · 第 {{ wbPage }}/{{ pageCount }} 页
             <template v-if="!installingAll && syncStats && syncStats.done > 0">
-              <span class="skillstore-page__sync">
-                · Z 盘已下载 {{ syncStats.done.toLocaleString() }} 个
+              <span
+                class="skillstore-page__sync"
+                title="done.jsonl 流水累计：跨机器、跨时间去重后的历史下载总数，包含已删除的技能，不会因删除而减少。与「已下载本地库」的当前有效数口径不同。"
+              >
+                · Z 盘历史累计下载 {{ syncStats.done.toLocaleString() }} 个
                 <template v-if="syncStats.claimed">，{{ syncStats.claimed }} 个正在被其它电脑下载</template>
               </span>
             </template>
@@ -1483,6 +1518,16 @@ onMounted(async () => {
               <p class="skill-card__description">
                 {{ skill.description_zh || skill.description || '（无描述）' }}
               </p>
+              <div class="skill-card__stats">
+                <span class="skill-card__stat" title="使用人数">
+                  <NIcon :component="Eye" class="skill-card__stat-icon" />
+                  {{ formatUseCount(skill.use_stat?.use_count) }}
+                </span>
+                <span class="skill-card__stat" title="安装量">
+                  <NIcon :component="Download" class="skill-card__stat-icon" />
+                  {{ formatUseCount(skill.use_stat?.install_count) }}
+                </span>
+              </div>
               <div class="skill-card__footer">
                 <span class="skill-card__author">{{ skill.name }}</span>
                 <NButton
@@ -1534,7 +1579,10 @@ onMounted(async () => {
           >
             <template #prefix><NIcon :component="Search" /></template>
           </NInput>
-          <span class="skillstore-page__stats">
+          <span
+            class="skillstore-page__stats"
+            title="本次索引扫描到的当前有效技能目录数，已删除的技能不计入。与远端「Z盘历史累计下载」口径不同。"
+          >
             共 {{ localTotal }} 个 · 第 {{ localPage }}/{{ localPageCount }} 页
           </span>
           <NSpace :size="8" style="margin-left: auto">
@@ -2037,6 +2085,14 @@ onMounted(async () => {
   opacity: 0.8;
 }
 
+/* 依赖声明：说明技能商店为什么要 WorkBuddy Shift 的登录态 */
+.wb-auth-alert__dep {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.75;
+}
+
 .installall__actions .n-button {
   flex-shrink: 0;
 }
@@ -2120,6 +2176,27 @@ onMounted(async () => {
     overflow: hidden;
     flex: 1;
     min-height: 38px;
+  }
+
+  &__stats {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 0 0 var(--spacing-sm);
+    font-size: 12px;
+    color: var(--n-text-color-3);
+  }
+
+  &__stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  &__stat-icon {
+    font-size: 14px;
+    opacity: 0.75;
   }
 
   &__footer {

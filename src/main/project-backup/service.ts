@@ -81,6 +81,8 @@ export interface ProjectOverviewItem {
   customRulesText: string | null
   /** 旧版固定远端地址（保留展示，配置了就不再走自动建仓）。 */
   remoteUrl: string | null
+  /** 本地备份仓库（裸仓库）所在目录；还没建过仓库为 null。 */
+  localRepoDir: string | null
   /** 上次自动（定时）备份尝试时间。 */
   lastAutoBackupAt: number | null
 }
@@ -707,11 +709,22 @@ export class ProjectBackupService {
         lastMessage: null,
         customRulesText: target.customRulesText ?? null,
         remoteUrl: target.remoteUrl ?? null,
+        localRepoDir: null,
         lastAutoBackupAt: target.lastAutoBackupAt ?? null
       }
-      if (target.enabled) {
+      let gitdir: string | null = null
+      try {
+        // 备份目录按「同名项目加路径哈希」消歧，规则只在主进程里，界面不重复实现，
+        // 这里直接把算好的裸仓库目录带出去，供「打开本地备份目录」用。
+        gitdir = await this.gitdirFor(target.path, config)
+        if (fs.existsSync(path.join(gitdir, 'HEAD'))) {
+          item.localRepoDir = gitdir
+        }
+      } catch {
+        // 未加入备份或路径算不出来时保持 null，界面按「没有本地备份」处理。
+      }
+      if (target.enabled && gitdir) {
         try {
-          const gitdir = await this.gitdirFor(target.path, config)
           const versions = await listVersions({ fs, gitdir, depth: 500 })
           item.versionCount = versions.length
           if (versions.length > 0) {

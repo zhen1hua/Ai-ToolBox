@@ -55,20 +55,31 @@
           <div class="origin-detail__head">
             <div class="origin-detail__meta">
               <h3 class="origin-detail__name">{{ selectedOrigin.name }}</h3>
-              <div class="origin-detail__path" :title="selectedOrigin.diskPath">原稿：{{ selectedOrigin.diskPath }}</div>
+              <div class="origin-detail__path-row">
+                <span class="origin-detail__path" :title="selectedOrigin.diskPath">原稿：{{ selectedOrigin.diskPath }}</span>
+                <NTag v-if="originPathMissing" size="tiny" type="error" :bordered="false">路径失效</NTag>
+                <NButton size="tiny" quaternary type="primary" @click="handleRebindOrigin(selectedOrigin)">重新绑定</NButton>
+              </div>
             </div>
-            <NSpace>
-              <NButton size="small" @click="handleRecordVersion(selectedOrigin)">记录新版本</NButton>
-              <NButton size="small" type="primary" :loading="isSyncing" @click="handleSync(selectedOrigin)">同步全部项目</NButton>
+            <div class="origin-detail__actions">
+              <NSpace :size="8" :wrap="false">
+                <NButton size="small" @click="openEditor(selectedOrigin)">
+                  <template #icon><NIcon><Pencil /></NIcon></template>
+                  编辑原稿
+                </NButton>
+                <NButton size="small" @click="handleRecordVersion(selectedOrigin)">记录新版本</NButton>
+                <NButton size="small" type="primary" :loading="isSyncing" @click="handleSync(selectedOrigin)">同步全部项目</NButton>
+                <NButton size="small" type="primary" @click="openAddLink(selectedOrigin)">
+                  <template #icon><NIcon><FolderPlus /></NIcon></template>
+                  挂载项目
+                </NButton>
+              </NSpace>
+              <span class="origin-detail__divider" />
               <NPopconfirm @positive-click="handleRemoveOrigin(selectedOrigin)">
                 <template #trigger><NButton size="small" quaternary type="error">删除原稿</NButton></template>
                 删除原稿会一并移除其所有项目挂载（不会删除项目文件），确定吗？
               </NPopconfirm>
-              <NButton size="small" type="primary" @click="openAddLink(selectedOrigin)">
-                <template #icon><NIcon><FolderPlus /></NIcon></template>
-                挂载项目
-              </NButton>
-            </NSpace>
+            </div>
           </div>
 
           <div class="origin-detail__table-wrap">
@@ -104,6 +115,7 @@
                     <NSpace size="small" :wrap="false">
                       <NButton v-if="link.conflictState" size="tiny" type="warning" @click="openConflict(link)">裁决冲突</NButton>
                       <NButton size="tiny" quaternary @click="openBackups(link)">备份/回滚</NButton>
+                      <NButton size="tiny" quaternary @click="handleRebindLink(link)">重新绑定</NButton>
                       <NPopconfirm @positive-click="handleRemoveLink(link)">
                         <template #trigger><NButton size="tiny" quaternary type="error">删除</NButton></template>
                         仅移除挂载关系，不删除项目文件。确定吗？
@@ -167,6 +179,45 @@
       </template>
     </NModal>
 
+    <!-- 编辑原稿（Markdown） -->
+    <NModal
+      v-model:show="showEditor"
+      preset="card"
+      display-directive="show"
+      :title="editorTitle"
+      :mask-closable="false"
+      :close-on-esc="!editorDirty"
+      style="width: 1040px; max-width: 94vw"
+    >
+      <template #header-extra>
+        <span class="editor-modal__path" :title="selectedOrigin?.diskPath">{{ selectedOrigin?.diskPath }}</span>
+      </template>
+      <div class="editor-modal__body">
+        <!-- KeepAlive：关掉弹窗只卸载 DOM，组件实例（含 CodeMirror）留着，下次打开不用重建 -->
+        <KeepAlive>
+          <component
+            :is="OriginMarkdownEditor"
+            v-if="showEditor && editReady"
+            v-model="editContent"
+            :dark="isDark"
+            @save="handleSaveOrigin"
+          />
+        </KeepAlive>
+        <div v-if="!(showEditor && editReady)" class="editor-modal__loading"><NSpin size="small" /></div>
+      </div>
+      <template #footer>
+        <div class="editor-modal__footer">
+          <span class="editor-modal__hint">保存只写磁盘；点「同步全部项目」后各项目才会收到更新。</span>
+          <NSpace :size="8">
+            <NButton @click="closeEditor">{{ discardArmed ? '确认放弃' : '取消' }}</NButton>
+            <NButton type="primary" :loading="isSavingOrigin" :disabled="!editorDirty" @click="handleSaveOrigin">
+              保存
+            </NButton>
+          </NSpace>
+        </div>
+      </template>
+    </NModal>
+
     <!-- 备份 / 回滚 -->
     <NModal v-model:show="showBackups" preset="card" title="备份与回滚" style="width: 560px; max-width: 90vw">
       <template v-if="activeLink">
@@ -184,14 +235,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, nextTick, defineAsyncComponent } from 'vue'
 import {
-  NButton, NIcon, NTag, NEmpty, NSpace, NModal, NPopconfirm,
+  NButton, NIcon, NTag, NEmpty, NSpace, NModal, NPopconfirm, NSpin,
   NAlert, NRadioGroup, NRadioButton, useMessage,
 } from 'naive-ui'
-import { FileText, FilePlus, Folder, FolderPlus, Refresh, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand } from '@vicons/tabler'
+import { FileText, FilePlus, Folder, FolderPlus, Refresh, Pencil, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand } from '@vicons/tabler'
 import type { SpecOrigin, SpecLink } from '@shared/types/database'
 import { useSpecSync, type SyncReport, type SyncReportItem } from '~/composables/useSpecSync'
+import { useTheme } from '~/composables/useTheme'
 
 type Choice = 'origin' | 'target' | 'both'
 
@@ -199,6 +251,7 @@ const message = useMessage()
 const {
   origins, links, isLoading, isSyncing, linksByOrigin,
   loadAll, addOrigin, recordVersion, addLink, syncOrigin,
+  rebindOriginPath, rebindLinkPath,
   resolveLinkConflicts, rollback, removeLink, removeOrigin,
 } = useSpecSync()
 
@@ -225,7 +278,26 @@ watch(origins, (list) => {
   }
 }, { immediate: true })
 
-onMounted(() => { void loadAll() })
+onMounted(() => {
+  void loadAll()
+  scheduleEditorPreload()
+})
+
+/**
+ * 页面空闲时预取编辑器模块。
+ *
+ * 只加载代码、不挂载组件，所以不产生额外的编辑器实例；
+ * 好处是用户点「编辑原稿」时不用再等一个 800KB 的 chunk 下载与解析。
+ * 用 requestIdleCallback 让出首屏渲染，超时 3 秒兜底；不支持时退化为定时器。
+ */
+function scheduleEditorPreload(): void {
+  const run = () => { void loadOriginMarkdownEditor() }
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+  }
+  if (typeof w.requestIdleCallback === 'function') w.requestIdleCallback(run, { timeout: 3000 })
+  else setTimeout(run, 1500)
+}
 
 function originLinks(originId: number): SpecLink[] { return linksByOrigin.value(originId) }
 function originConflictCount(originId: number): number {
@@ -274,6 +346,118 @@ async function handleRemoveOrigin(origin: SpecOrigin) {
   message.success('已删除原稿及其挂载')
 }
 
+/**
+ * 原稿路径是否已失效。
+ *
+ * 挂载与原稿记录会随云同步搬到另一台电脑，diskPath 却是原来那台机器的绝对路径；
+ * 选中时探一次，失效就在路径旁亮红标并给出「重新绑定」入口。
+ */
+const originPathMissing = ref(false)
+async function checkOriginPath(origin: SpecOrigin | null) {
+  originPathMissing.value = false
+  const a = api()
+  if (!origin || !a) return
+  const probe = await a.probePath(origin.diskPath)
+  // 探测是异步的，回来时用户可能已经切到别的原稿
+  if (selectedOrigin.value?.id === origin.id) originPathMissing.value = !probe.exists || !probe.isFile
+}
+watch(
+  [() => selectedOrigin.value?.id, () => selectedOrigin.value?.diskPath],
+  () => { void checkOriginPath(selectedOrigin.value) },
+  { immediate: true }
+)
+async function handleRebindOrigin(origin: SpecOrigin) {
+  const r = await rebindOriginPath(origin.id!)
+  if (!r.message) return // 用户取消
+  message[r.ok ? 'success' : 'warning'](r.message)
+  if (r.ok) void checkOriginPath(origin)
+}
+
+// ── 编辑原稿（md-editor-v3，按需加载，不进主包）──────────────────────────
+const { isDark } = useTheme()
+
+/**
+ * 编辑器模块的加载入口。
+ *
+ * 单独抽成函数，是为了「预加载」和「异步组件」共用同一个模块 id——
+ * 提前 import 一次后，点「编辑原稿」时模块已在内存里，不再等下载与编译。
+ */
+function loadOriginMarkdownEditor() {
+  return import('~/components/spec-sync/OriginMarkdownEditor.vue')
+}
+
+const OriginMarkdownEditor = defineAsyncComponent(loadOriginMarkdownEditor)
+
+/**
+ * 内容读到位才挂载编辑器，避免先以空内容渲染、随后被覆盖。
+ * 挂载后由 KeepAlive 缓存实例，关闭弹窗不再销毁 CodeMirror。
+ */
+const editReady = ref(false)
+
+const showEditor = ref(false)
+const editContent = ref('')
+/** 打开时的内容快照，用来判断有没有改动 */
+const editBaseline = ref('')
+const isSavingOrigin = ref(false)
+/** 有未保存修改时，取消要点两次：先变成「确认放弃」，避免手滑丢改动 */
+const discardArmed = ref(false)
+
+const editorDirty = computed(() => editContent.value !== editBaseline.value)
+const editorTitle = computed(() =>
+  selectedOrigin.value ? `编辑原稿 · ${selectedOrigin.value.name}` : '编辑原稿'
+)
+
+async function openEditor(origin: SpecOrigin) {
+  const a = api()
+  if (!a) { message.error('当前环境不支持文件操作'); return }
+  try {
+    // 先读到位再开弹窗，避免编辑器先以空内容挂载、随后被覆盖
+    const { content } = await a.readWithHash(origin.diskPath)
+    editContent.value = content
+    editBaseline.value = content
+    discardArmed.value = false
+    showEditor.value = true
+    if (!editReady.value) {
+      // 首次：等弹窗容器真正可见再挂载编辑器，否则 CodeMirror 会量到 0 宽
+      await nextTick()
+      editReady.value = true
+    }
+  } catch (e) {
+    message.error(`读取原稿失败：${(e as Error).message}。路径可能已失效，请点「重新绑定」选择本机文件`)
+  }
+}
+
+function closeEditor() {
+  if (editorDirty.value && !discardArmed.value) {
+    discardArmed.value = true
+    message.warning('还有未保存的修改，再点一次「确认放弃」才会关闭')
+    return
+  }
+  showEditor.value = false
+  discardArmed.value = false
+}
+
+async function handleSaveOrigin() {
+  const origin = selectedOrigin.value
+  const a = api()
+  if (!origin || origin.id === undefined || !a) return
+  if (!editorDirty.value) { showEditor.value = false; return }
+  isSavingOrigin.value = true
+  try {
+    await a.atomicWrite(origin.diskPath, editContent.value)
+    editBaseline.value = editContent.value
+    // 顺手记一版：否则会出现「磁盘改了、版本历史里没有」的空档
+    const r = await recordVersion(origin.id)
+    message.success(r.ok ? `已保存，${r.message}` : '已保存到磁盘（内容与最新版相同，未新增版本）')
+    showEditor.value = false
+    discardArmed.value = false
+  } catch (e) {
+    message.error(`保存失败：${(e as Error).message}`)
+  } finally {
+    isSavingOrigin.value = false
+  }
+}
+
 // ── 挂载 ──────────────────────────────────────────────────────────────────
 async function openAddLink(origin: SpecOrigin) {
   const dir = await api()?.selectDirectory()
@@ -287,6 +471,11 @@ async function openAddLink(origin: SpecOrigin) {
 async function handleRemoveLink(link: SpecLink) {
   await removeLink(link.id!)
   message.success('已移除挂载')
+}
+async function handleRebindLink(link: SpecLink) {
+  const r = await rebindLinkPath(link.id!)
+  if (!r.message) return // 用户取消
+  message[r.ok ? 'success' : 'warning'](r.message)
 }
 
 // ── 冲突裁决 ──────────────────────────────────────────────────────────────
@@ -362,9 +551,17 @@ const lastReport = ref<SyncReport | null>(null)
 /* 右侧详情 */
 .origin-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--border-default); border-radius: var(--radius-panel); background: var(--surface-secondary); overflow: hidden; }
 .origin-detail__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--border-default); flex: none; }
+.origin-detail__actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
+.origin-detail__divider { width: 1px; height: 18px; background: var(--border-default); }
+.editor-modal__body { height: min(64vh, 600px); }
+.editor-modal__loading { display: flex; align-items: center; justify-content: center; height: 100%; }
+.editor-modal__footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.editor-modal__hint { font-size: 12px; color: var(--content-tertiary); }
+.editor-modal__path { display: block; max-width: 440px; font-size: 12px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .origin-detail__meta { min-width: 0; }
 .origin-detail__name { margin: 0 0 4px; font-size: 16px; font-weight: 600; color: var(--content-primary); }
-.origin-detail__path { font-size: 12px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.origin-detail__path { font-size: 12px; color: var(--content-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+.origin-detail__path-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .origin-detail__table-wrap { flex: 1; min-height: 0; overflow: auto; }
 .origin-detail__empty { margin: 48px auto; }
 

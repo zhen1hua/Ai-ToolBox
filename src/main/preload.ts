@@ -207,6 +207,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     listBackups: (linkId: string) => ipcRenderer.invoke('spec:listBackups', { linkId }),
     restore: (backupPath: string, targetPath: string) =>
       ipcRenderer.invoke('spec:restore', { backupPath, targetPath }),
+    probePath: (filePath: string) => ipcRenderer.invoke('spec:probePath', { filePath }),
     selectFile: () => ipcRenderer.invoke('spec:selectFile'),
     selectDirectory: () => ipcRenderer.invoke('spec:selectDirectory'),
   },
@@ -253,6 +254,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     pull: (request: any) => ipcRenderer.invoke('mysql-sync:pull', request),
     push: (request: any) => ipcRenderer.invoke('mysql-sync:push', request),
     clearConfig: () => ipcRenderer.invoke('mysql-sync:clear-config'),
+    publishAgentSnapshot: (row: any) => ipcRenderer.invoke('mysql-sync:publish-agent-snapshot', row),
+    listAgentSnapshots: (excludeDeviceIds: string[]) =>
+      ipcRenderer.invoke('mysql-sync:list-agent-snapshots', { excludeDeviceIds }),
   },
   // 局域网剪贴板共享（端口、配对、写剪贴板都在主进程）
   lanClipboard: {
@@ -368,8 +372,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     readLegacyData: () => ipcRenderer.invoke('github:readLegacyData'),
   },
   workbuddy: {
-    listSkills: (pageNum?: number, pageSize?: number, categories?: string[]) =>
-      ipcRenderer.invoke('workbuddy:listSkills', { pageNum, pageSize, categories }),
+    listSkills: (pageNum?: number, pageSize?: number, categories?: string[], sortBy?: string, keyword?: string) =>
+      ipcRenderer.invoke('workbuddy:listSkills', { pageNum, pageSize, categories, sortBy, keyword }),
     categoryCounts: (keys: string[]) =>
       ipcRenderer.invoke('workbuddy:categoryCounts', { keys }),
     downloadUrl: (skillId: string) => ipcRenderer.invoke('workbuddy:downloadUrl', skillId),
@@ -482,10 +486,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   agentProjects: {
     scan: (options?: { fingerprint?: boolean }) => ipcRenderer.invoke('agent-projects:scan', options),
     list: () => ipcRenderer.invoke('agent-projects:list'),
+    remoteList: () => ipcRenderer.invoke('agent-projects:remoteList'),
+    publishSnapshot: (projects: unknown[]) => ipcRenderer.invoke('agent-projects:publishSnapshot', projects),
     open: (dirPath: string) => ipcRenderer.invoke('agent-projects:open', dirPath),
     openFolder: (dirPath: string) => ipcRenderer.invoke('agent-projects:openFolder', dirPath),
     clearEmpty: (options?: { yes?: boolean }) => ipcRenderer.invoke('agent-projects:clearEmpty', options),
-    cleanTemp: (options?: { yes?: boolean }) => ipcRenderer.invoke('agent-projects:cleanTemp', options),
+    cleanTemp: (options?: import('../shared/types/clean-plan').CleanTempOptions) =>
+      ipcRenderer.invoke('agent-projects:cleanTemp', options),
     recalcSizes: () => ipcRenderer.invoke('agent-projects:recalcSizes'),
     intro: (projectPath: string, aiConfig?: { apiUrl?: string; apiKey?: string; model?: string }) =>
       ipcRenderer.invoke('agent-projects:intro', { projectPath, aiConfig }),

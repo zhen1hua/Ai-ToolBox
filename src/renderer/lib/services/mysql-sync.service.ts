@@ -13,6 +13,7 @@
  */
 
 import {
+  applyCloudSyncTombstones,
   mergeCloudSyncData,
   type CloudSyncConflict,
   type CloudSyncDataSet,
@@ -265,7 +266,10 @@ export class MysqlSyncService {
       }
     }
 
-    const localData = exportResult.data
+    // 导出数据里的删除标记按 (collectionName, recordKey) 归并：同一记录被删过两次时
+    // 本机表里会留两条，直接送进 mergeCloudSyncData 会被判成「同步数据包含重复记录」，
+    // 整轮同步永远失败。云盘同步的 exportLocalData 也做了这一步，这里保持一致。
+    const localData = applyCloudSyncTombstones(exportResult.data)
     const state = await this.readState()
     const baseline = await this.readBaseline()
 
@@ -288,7 +292,23 @@ export class MysqlSyncService {
     const configBaseline = baseline[configIndexKey]
     const configRows = pullOutcome.rows.filter(isMysqlSettingsSyncRow)
     const remoteRecords = pullOutcome.rows.filter(row => !isMysqlSettingsSyncRow(row))
-    const { data: remoteData, skipped } = recordsToDataset(remoteRecords)
+
+    // 远端可能残留本机已经不再同步的集合（典型：agentProjects 从 3.2.12 起只走共享盘快照，
+    // 不再进备份/同步范围，远端却还留着历史行）。这些行写不回本机，一旦参与合并，
+    // 写回后的条数核对必然不一致，整轮同步就永远失败。这里以「本机导出里有哪些集合」
+    // 为准把它们剔掉，只记跳过原因，不改远端数据。
+    const syncableCollections = new Set(Object.keys(localData))
+    const unsupportedRecords = remoteRecords.filter(row => !syncableCollections.has(row.collection))
+    const acceptedRecords = remoteRecords.filter(row => syncableCollections.has(row.collection))
+    const { data: remoteData, skipped: invalidSkipped } = recordsToDataset(acceptedRecords)
+    const skipped: MysqlSyncSkippedRecord[] = [
+      ...invalidSkipped,
+      ...unsupportedRecords.map(row => ({
+        collection: row.collection,
+        recordKey: row.recordKey,
+        reason: 'unsupported-collection' as const
+      }))
+    ]
 
     // 1. 业务数据合并。远端每行已是合并结果，这里没有「共同的祖先」，基线传空对象，
     //    冲突按记录时间取新的（prefer: 'newer'），并在结果里把冲突带出去。
@@ -303,7 +323,7 @@ export class MysqlSyncService {
           success: false,
           error: `合并结果会让「${safety.collection}」从 ${safety.localCount} 条减少到 ${safety.mergedCount} 条，已中止写回`,
           errorCode: 'safety-blocked',
-          pulled: remoteRecords.length,
+          pulled: acceptedRecords.length,
           pushed: 0,
           appliedLocal: false,
           summary: mergeResult.summary,
@@ -319,7 +339,7 @@ export class MysqlSyncService {
           success: false,
           error: applied.error,
           errorCode: 'local-apply',
-          pulled: remoteRecords.length,
+          pulled: acceptedRecords.length,
           pushed: 0,
           appliedLocal: false,
           summary: mergeResult.summary,
@@ -374,7 +394,7 @@ export class MysqlSyncService {
     // 拉到 N 条就又推 N 条，白白翻倍写入量）
     const pushBaseline: MysqlSyncRecordIndex = {
       ...baseline,
-      ...createRecordIndex(remoteRecords)
+      ...createRecordIndex(acceptedRecords)
     }
     const plan = diffDatasetForPush(nextBaselineSource, pushBaseline, { now: this.now() })
     const configToPush = !configApplyFailed && configBuild?.status === 'ok' && configBuild.bytes && configBuild.checksum
@@ -406,7 +426,7 @@ export class MysqlSyncService {
           success: false,
           error: pushResult.error || '推送失败',
           errorCode: pushResult.errorCode || 'push',
-          pulled: remoteRecords.length,
+          pulled: acceptedRecords.length,
           pushed: 0,
           appliedLocal: changed,
           configApplied,
@@ -456,7 +476,7 @@ export class MysqlSyncService {
 
     return {
       success: true,
-      pulled: remoteRecords.length,
+      pulled: acceptedRecords.length,
       pushed,
       appliedLocal: changed,
       configApplied,

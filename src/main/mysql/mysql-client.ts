@@ -94,10 +94,11 @@ async function readVisibleDatabases(connection: mysql.Connection): Promise<strin
 /**
  * 生成建表语句。
  *
- * 三张表：
+ * 四张表：
  * - sync_meta     每个 workspace 一行，保存全局递增游标
  * - sync_devices  每台机器的已读游标与最后在线时间
  * - sync_records  记录级数据（payload 存 JSON 文本，deleted_at 作 tombstone）
+ * - agent_project_snapshots 各机器的 Agent 项目扫描快照（只读汇总，不进合并）
  *
  * 表名前缀由调用方给出，这里只保留字母数字下划线，防止拼出非法标识符。
  */
@@ -106,6 +107,7 @@ export function buildSchemaStatements(tablePrefix: string): MysqlSchemaStatement
   const meta = `${prefix}sync_meta`;
   const devices = `${prefix}sync_devices`;
   const records = `${prefix}sync_records`;
+  const snapshots = `${prefix}agent_project_snapshots`;
 
   return [
     {
@@ -145,6 +147,20 @@ export function buildSchemaStatements(tablePrefix: string): MysqlSchemaStatement
   \`deleted_at\` DATETIME(3) NULL,
   PRIMARY KEY (\`workspace_id\`, \`collection\`, \`record_key\`),
   KEY \`idx_version\` (\`workspace_id\`, \`version\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    },
+    {
+      table: snapshots,
+      description: '各设备的 Agent 项目扫描快照',
+      sql: `CREATE TABLE IF NOT EXISTS \`${snapshots}\` (
+  \`workspace_id\` VARCHAR(64) NOT NULL,
+  \`device_id\` VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  \`device_name\` VARCHAR(128) NULL,
+  \`scanned_at\` DATETIME(3) NULL,
+  \`payload\` LONGTEXT NOT NULL,
+  \`content_hash\` VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+  \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (\`workspace_id\`, \`device_id\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     },
   ];

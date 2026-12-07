@@ -227,6 +227,13 @@ export default interface ElectronApi {
     backup: (linkId: string, filePath: string) => Promise<string | null>
     listBackups: (linkId: string) => Promise<{ path: string; mtime: Date }[]>
     restore: (backupPath: string, targetPath: string) => Promise<{ success: boolean }>
+    /** 探测路径状态，不抛错；用于区分「文件不存在」与「空文件」 */
+    probePath: (filePath: string) => Promise<{
+      exists: boolean
+      isDirectory: boolean
+      isFile: boolean
+      size: number
+    }>
     selectFile: () => Promise<string | null>
     selectDirectory: () => Promise<string | null>
   }
@@ -307,6 +314,14 @@ export default interface ElectronApi {
     /** 批量推送；返回服务端游标 */
     push: (request: MysqlSyncPushRequest) => Promise<MysqlSyncPushResult>
     clearConfig: () => Promise<MysqlSyncResult>
+    /** 写入本机 Agent 项目快照（独立表，不进同步合并） */
+    publishAgentSnapshot: (
+      row: import('./mysql-sync').MysqlAgentSnapshotInput
+    ) => Promise<import('./mysql-sync').MysqlAgentSnapshotWriteResult>
+    /** 读取他机 Agent 项目快照，排除本机与历史遗留 ID */
+    listAgentSnapshots: (
+      excludeDeviceIds: string[]
+    ) => Promise<import('./mysql-sync').MysqlAgentSnapshotListResult>
   }
 
   /** 局域网剪贴板共享：只暴露状态与动作，端口与剪贴板读写都在主进程 */
@@ -448,7 +463,9 @@ export default interface ElectronApi {
     listSkills: (
       pageNum?: number,
       pageSize?: number,
-      categories?: string[]
+      categories?: string[],
+      sortBy?: string,
+      keyword?: string
     ) => Promise<{ total: number; skills: import('./database').WbSkillItem[] }>
     /** 商城各分类技能数量（当日缓存：当日首次拉取后缓存，当天不再重算） */
     categoryCounts: (keys: string[]) => Promise<{
@@ -672,6 +689,15 @@ export default interface ElectronApi {
     scan: (options?: { fingerprint?: boolean }) => Promise<import('./database').AgentProject[]>
     /** 读取上次扫描结果，不重新扫描 */
     list: () => Promise<import('./database').AgentProject[]>
+    /** 读取其它机器的扫描快照（只读；未配置共享目录时为空） */
+    remoteList: () => Promise<{
+      projects: import('./database').AgentRemoteProject[]
+      devices: { deviceId: string; deviceName: string; scannedAt: string; count: number }[]
+    }>
+    /** 把本机项目列表（含显示名）写到自己那份共享盘快照；未配置备份目录时 written=false */
+    publishSnapshot: (
+      projects: import('./database').AgentProjectSnapshotInput[]
+    ) => Promise<{ written: boolean; error?: string }>
     /** 在资源管理器中打开项目 */
     open: (dirPath: string) => Promise<{ success: boolean; error?: string }>
     /** 打开项目文件夹（兼容旧调用） */
@@ -679,7 +705,7 @@ export default interface ElectronApi {
     /** 清空空项目（yes=true 才实际删除） */
     clearEmpty: (options?: { yes?: boolean }) => Promise<{ stdout: string; lines: string[] }>
     /** 清理临时文件（yes=true 才实际清理） */
-    cleanTemp: (options?: { yes?: boolean }) => Promise<{ stdout: string; lines: string[] }>
+    cleanTemp: (options?: import('./clean-plan').CleanTempOptions) => Promise<import('./clean-plan').CleanTempResult>
     /** 只重算现有项目占用大小（清理后刷新统计，保留简介等用户数据） */
     recalcSizes: () => Promise<import('./database').AgentProject[]>
     /** AI 生成项目简介 */

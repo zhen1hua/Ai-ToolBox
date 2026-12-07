@@ -1,40 +1,53 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed, watch, h } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick, h } from 'vue'
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
-  NModal, NInput, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
+  NModal, NInput, NInputNumber, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
+  NSelect, NDropdown,
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
-import { Refresh, Trash, Folder, Bolt, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff, History, CloudDownload } from '@vicons/tabler'
+import { Refresh, Trash, Folder, Bolt, Pencil, Eraser, AlertTriangle, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand, Search, FileDiff, History, CloudDownload } from '@vicons/tabler'
 import { api } from '~/lib/api'
 import { streamGeneration } from '~/lib/utils/ai-request'
-import { useAgentProjects } from '~/composables/useAgentProjects'
+import { useAgentProjects, displayName, isGenericName } from '~/composables/useAgentProjects'
+import type { AgentProjectRow } from '~/composables/useAgentProjects'
 import { useProjectBackup, pathKey } from '~/composables/useProjectBackup'
 import { useSpecSync } from '~/composables/useSpecSync'
 import { useStatusBarFeed } from '~/composables/useStatusBarFeed'
 import type { SyncReport } from '~/composables/useSpecSync'
 import type { AgentProject, AgentScanTool } from '@shared/types/database'
+import type { CleanPlan } from '@shared/types/clean-plan'
+import { normalizeProjectScope } from '@shared/clean-plan-utils'
+import { DEFAULT_CLEAN_STALE_DAYS, cleanFreshHintText, isFreshCleanTarget } from '@shared/clean-freshness'
 import type { LocalFreshness, PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
 import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
+import { toRepositoryWebUrl } from '@shared/repo-url'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
 
 const message = useMessage()
 const {
-  projects,
   isLoading,
   isScanning,
   activeTool,
+  sourceFilter,
+  projects,
   filteredProjects,
   toolCounts,
+  sourceOptions,
+  sourceScopedRows,
   totalSizeFormatted,
   emptyProjects,
   loadProjects,
+  loadRemoteProjects,
+  publishSnapshot,
+  setSourceFilter,
   scanProjects,
   deleteProject,
   clearEmptyProjects,
   setActiveTool,
   setIntro,
+  setCustomName,
   recalcSizes,
   humanSize,
 } = useAgentProjects()
@@ -44,7 +57,7 @@ const envOk = ref<boolean | null>(null)
 const envMessage = ref('')
 
 const toolOptions = computed(() => [
-  { label: '全部', value: 'all' as const, count: projects.value.length },
+  { label: '全部', value: 'all' as const, count: sourceScopedRows.value.length },
   ...Object.entries(toolCounts.value).map(([tool, count]) => ({
     label: tool,
     value: tool as AgentScanTool | 'all',
@@ -63,6 +76,11 @@ interface AgentProjectsUiState {
   searchText: string
   /** 用户拖拽调整后的列宽（列 key → 像素），未拖过的列不在里面。 */
   colWidths: Record<string, number>
+  /**
+   * 清理临时文件：最近多少天内动过的项目默认不勾选。0 = 不按新鲜度过滤。
+   * 默认 180 天——半年没碰的项目，构建产物清掉基本不会影响手上的活。
+   */
+  cleanStaleDays: number
 }
 
 const DEFAULT_UI_STATE: AgentProjectsUiState = {
@@ -70,6 +88,7 @@ const DEFAULT_UI_STATE: AgentProjectsUiState = {
   activeTool: 'all',
   searchText: '',
   colWidths: {},
+  cleanStaleDays: DEFAULT_CLEAN_STALE_DAYS,
 }
 
 function loadAgentProjectsUiState(): AgentProjectsUiState {
@@ -88,6 +107,12 @@ function loadAgentProjectsUiState(): AgentProjectsUiState {
       activeTool: typeof parsed.activeTool === 'string' ? parsed.activeTool : 'all',
       searchText: typeof parsed.searchText === 'string' ? parsed.searchText : '',
       colWidths,
+      cleanStaleDays:
+        typeof parsed.cleanStaleDays === 'number' &&
+        parsed.cleanStaleDays >= 0 &&
+        parsed.cleanStaleDays <= 3650
+          ? Math.round(parsed.cleanStaleDays)
+          : DEFAULT_UI_STATE.cleanStaleDays,
     }
   } catch {
     return { ...DEFAULT_UI_STATE }
@@ -100,23 +125,37 @@ const navCollapsed = ref(savedUiState.navCollapsed)
 // 放到后面会触发 TDZ（Cannot access before initialization），整个页面白屏。
 const searchText = ref(savedUiState.searchText)
 const colWidths = ref<Record<string, number>>({ ...savedUiState.colWidths })
+/** 清理临时文件：最近 N 天内动过的项目默认不勾（0 = 关闭该规则）。默认 180 天。 */
+const cleanStaleDays = ref<number>(savedUiState.cleanStaleDays)
 
 const feed = useStatusBarFeed()
 
-watch(
-  [navCollapsed, activeTool, searchText, colWidths],
-  () => {
-    try {
-      const state: AgentProjectsUiState = {
-        navCollapsed: navCollapsed.value,
-        activeTool: String(activeTool.value),
-        searchText: searchText.value,
-        colWidths: { ...colWidths.value },
-      }
-      localStorage.setItem(UI_STATE_KEY, JSON.stringify(state))
-    } catch {
-      // localStorage 不可用时界面状态存不进去就算了，不影响功能。
+// 拖列宽时 colWidths 会每帧变化，攒一下再落盘，避免拖动过程中反复写 localStorage
+let uiStateSaveTimer: ReturnType<typeof setTimeout> | null = null
+function flushUiState(): void {
+  if (uiStateSaveTimer) {
+    clearTimeout(uiStateSaveTimer)
+    uiStateSaveTimer = null
+  }
+  try {
+    const state: AgentProjectsUiState = {
+      navCollapsed: navCollapsed.value,
+      activeTool: String(activeTool.value),
+      searchText: searchText.value,
+      colWidths: { ...colWidths.value },
+      cleanStaleDays: cleanStaleDays.value,
     }
+    localStorage.setItem(UI_STATE_KEY, JSON.stringify(state))
+  } catch {
+    // localStorage 不可用时界面状态存不进去就算了，不影响功能。
+  }
+}
+
+watch(
+  [navCollapsed, activeTool, searchText, colWidths, cleanStaleDays],
+  () => {
+    if (uiStateSaveTimer) clearTimeout(uiStateSaveTimer)
+    uiStateSaveTimer = setTimeout(flushUiState, 300)
   },
   { deep: true }
 )
@@ -129,6 +168,12 @@ if (savedUiState.activeTool && savedUiState.activeTool !== 'all') {
 
 const showIntroModal = ref(false)
 const introTarget = ref<AgentProject | null>(null)
+/** 弹窗里的显示名（保存时才写 custom_name） */
+const introName = ref('')
+/** 名称输入框：双击改名打开弹窗后自动聚焦，键盘可直接输入 */
+const introNameRef = ref<{ focus: () => void } | null>(null)
+/** 弹窗形态：已有简介默认展示，没有简介默认编辑；展示态点「编辑」切到编辑态 */
+const introMode = ref<'view' | 'edit'>('edit')
 const introText = ref('')
 const isGeneratingIntro = ref(false)
 const cleaningTemp = ref(false)
@@ -529,12 +574,14 @@ function openDrawer(row: AgentProject) {
 }
 
 
-/** 搜索按项目名 / 路径 / 简介过滤，与左侧工具分类叠加 */
+/** 搜索按显示名 / 原名 / 路径 / 简介过滤，与左侧工具分类叠加 */
 const searchedProjects = computed(() => {
   const q = searchText.value.trim().toLowerCase()
   if (!q) return filteredProjects.value
   return filteredProjects.value.filter((p) =>
-    [p.name, p.path, p.intro || ''].some((s) => s.toLowerCase().includes(q))
+    [displayName(p), p.custom_name || '', p.name, p.path, p.intro || ''].some((s) =>
+      s.toLowerCase().includes(q)
+    )
   )
 })
 
@@ -647,39 +694,88 @@ async function checkEnv(force = false) {
 }
 
 /** 扫描器在没有 Everything 时 file_count 恒为 0，此时不显示该列 */
-const hasFileCount = computed(() => projects.value.some((p) => (p.file_count ?? 0) > 0))
+const hasFileCount = computed(() => filteredProjects.value.some((p) => (p.file_count ?? 0) > 0))
 
 // ─── 列宽自定义：拖过的列用保存的宽度，没拖过的用默认 ────────────────────
-/** 取用户保存的列宽；没有返回 undefined（走默认宽度）。 */
+/**
+ * 取用户保存的列宽；没有返回 undefined（走默认宽度）。
+ *
+ * 注意读的是**非响应式快照**：naive-ui 拖拽时列宽由它内部的 resizableWidths 负责，
+ * 若这里跟着 colWidths 变，columns 会在拖动过程中每帧重建，导致表头重渲染、拖动抖动。
+ * 保存下来的宽度只用于「下次打开时作为初始列宽」。
+ */
+const initialColWidths: Record<string, number> = { ...savedUiState.colWidths }
 function savedWidth(key: string): number | undefined {
-  return colWidths.value[key]
-}
-/** 生成 onResizeWidth 回调：拖拽结束写回 colWidths（自动持久化 + 同步）。 */
-function onColResize(key: string) {
-  return (width: number) => {
-    colWidths.value = { ...colWidths.value, [key]: Math.max(40, Math.round(width)) }
-  }
+  return initialColWidths[key]
 }
 
-const columns = computed<DataTableColumns<AgentProject>>(() => [
-  { type: 'selection', fixed: 'left', width: 44 },
+const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
+  {
+    type: 'selection',
+    fixed: 'left',
+    width: 44,
+    // 他机记录只读：不能勾选，避免误参与「同步规范 / Git 备份 / 删除」
+    disabled: (row: AgentProjectRow) => row.sourceKind === 'remote',
+  },
   {
     title: '项目名',
     key: 'name',
-    // 不给固定宽度：项目名和简介两列弹性伸缩，吃掉窗口多出来的空间。
-    minWidth: savedWidth('name') ?? 180,
-    ...(savedWidth('name') ? { width: savedWidth('name'), resizable: true, onResizeWidth: onColResize('name') } : {}),
-    render: (row) => h('div', { style: 'display:flex;flex-direction:column' }, [
-      h('strong', row.name),
-      h('span', { style: 'font-size:11px;color:var(--n-text-color-3)' }, row.path),
-    ]),
+    // 始终给固定宽度 + resizable：否则 naive-ui 不在该列右边缘渲染拖拽把手，
+    // 用户看到「项目名和开发工具之间没有间隔」，两列之间无法调宽。
+    width: savedWidth('name') ?? 180,
+    minWidth: 120,
+    resizable: true,
+    render: (row) => {
+      const shown = displayName(row)
+      // 起过中文名时，副标题保留原目录名，方便认出这是哪个目录、也方便判断 AI 起得对不对
+      const sub = shown !== row.name ? `${row.name} · ${row.path}` : row.path
+      const remote = row.sourceKind === 'remote'
+      return h(
+        'div',
+        {
+          style: 'display:flex;flex-direction:column',
+          // 双击项目名直接改名：入口比藏在「简介」按钮里直观得多
+          title: remote ? `来自 ${row.sourceDeviceName}，只能查看` : '双击修改显示名',
+          onDblclick: () => {
+            if (!remote) openIntroModal(row)
+          },
+        },
+        [
+          h('strong', shown),
+          h(
+            'span',
+            { style: 'font-size:11px;color:var(--n-text-color-3);word-break:break-all' },
+            sub
+          ),
+        ]
+      )
+    },
+  },
+  {
+    title: '来源',
+    key: 'source',
+    width: savedWidth('source') ?? 96,
+    resizable: true,
+    render: (row) =>
+      h(
+        NTag,
+        {
+          size: 'small',
+          bordered: false,
+          type: row.sourceKind === 'local' ? 'success' : 'default',
+          title:
+            row.sourceKind === 'local'
+              ? '本机扫描到的项目，可正常操作'
+              : `来自 ${row.sourceDeviceName}，路径在本机不存在，只能查看`,
+        },
+        { default: () => (row.sourceKind === 'local' ? '本机' : row.sourceDeviceName) }
+      ),
   },
   {
     title: '开发工具',
     key: 'tools',
     width: savedWidth('tools') ?? 110,
     resizable: true,
-    onResizeWidth: onColResize('tools'),
     render: (row) =>
       row.tools.map((t) =>
         h(NTag, { size: 'small', style: 'margin-right:4px', type: 'info' }, { default: () => t })
@@ -690,7 +786,6 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     key: 'size_bytes',
     width: savedWidth('size_bytes') ?? 88,
     resizable: true,
-    onResizeWidth: onColResize('size_bytes'),
     sorter: (a, b) => a.size_bytes - b.size_bytes,
     render: (row) => humanSize(row.size_bytes),
   },
@@ -700,7 +795,6 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
         key: 'file_count',
         width: savedWidth('file_count') ?? 64,
         resizable: true,
-        onResizeWidth: onColResize('file_count'),
         render: (row: AgentProject) =>
           row.file_count != null && row.file_count > 0 ? row.file_count.toLocaleString() : '-',
       }]
@@ -710,7 +804,6 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     key: 'modified',
     width: savedWidth('modified') ?? 108,
     resizable: true,
-    onResizeWidth: onColResize('modified'),
     sorter: (a, b) => new Date(a.modified).getTime() - new Date(b.modified).getTime(),
     render: (row) => {
       if (!row.modified) return '-'
@@ -726,7 +819,6 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     key: 'specStatus',
     width: savedWidth('specStatus') ?? 92,
     resizable: true,
-    onResizeWidth: onColResize('specStatus'),
     render: (row) => {
       const s = specStatus(row.path)
       if (!s || s.type === 'none') return h(NTag, { size: 'small', bordered: false }, { default: () => '未同步' })
@@ -741,7 +833,6 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     key: 'backup',
     width: savedWidth('backup') ?? 150,
     resizable: true,
-    onResizeWidth: onColResize('backup'),
     // 本地备份状态 + 是否最新（对照「远端」列）。去向勾选走工具栏「Git 备份」弹窗。
     render: (row) => {
       const item = pb.itemFor(row.path)
@@ -788,7 +879,6 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     key: 'remote',
     width: savedWidth('remote') ?? 84,
     resizable: true,
-    onResizeWidth: onColResize('remote'),
     render: (row) => {
       const badge = remoteBadge(row.path)
       if (!badge) {
@@ -803,44 +893,37 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
     },
   },
   {
-    title: '项目简介',
-    key: 'intro',
-    minWidth: savedWidth('intro') ?? 140,
-    ...(savedWidth('intro') ? { width: savedWidth('intro'), resizable: true, onResizeWidth: onColResize('intro') } : {}),
-    ellipsis: {
-      // 固定宽度 + 强制换行，交给 naive-ui follower 的 flip/shift 做边界检测，
-      // 避免长简介单行铺满屏幕、超出窗口边界。
-      tooltip: {
-        placement: 'top',
-        flip: true,
-        width: 420,
-        contentStyle: {
-          whiteSpace: 'normal',
-          wordBreak: 'break-word',
-          overflowWrap: 'anywhere',
-          lineHeight: '1.6',
-        },
-      },
-    },
-    render: (row) =>
-      h(
-        'span',
-        { style: 'font-size:13px;color:var(--n-text-color-2)' },
-        row.intro || '（点击「简介」生成）'
-      ),
-  },
-  {
     title: '操作',
     key: 'actions',
     width: 224,
     fixed: 'right',
-    render: (row) =>
-      h(NSpace, { size: 4, wrap: false, align: 'center' }, {
+    render: (row) => {
+      // 他机项目路径本机不存在：打开/历史/简介/删除全部不可用，只提示去那台机器操作
+      if (row.sourceKind === 'remote') {
+        return h(
+          'span',
+          { style: 'font-size:11px;color:var(--n-text-color-3)' },
+          `请在 ${row.sourceDeviceName} 上操作`
+        )
+      }
+      return h(NSpace, { size: 4, wrap: false, align: 'center' }, {
         default: () => [
           h(
-            NButton,
-            { size: 'tiny', onClick: () => openFolder(row.path) },
-            { icon: () => h(Folder), default: () => '打开' }
+            NDropdown,
+            {
+              trigger: 'click',
+              placement: 'bottom-start',
+              options: openMenuOptions(),
+              onSelect: (key: string | number) => handleOpenSelect(String(key), row),
+            },
+            {
+              default: () =>
+                h(
+                  NButton,
+                  { size: 'tiny' },
+                  { icon: () => h(Folder), default: () => '打开' }
+                ),
+            }
           ),
           h(
             NButton,
@@ -862,18 +945,132 @@ const columns = computed<DataTableColumns<AgentProject>>(() => [
             }
           ),
         ],
-      }),
+      })
+    },
   },
 ])
+
+/** 各列宽度之和（以 columns 里的 width 为准）。 */
+function sumColumnWidths(): number {
+  return columns.value.reduce((sum, col) => {
+    const w = (col as { width?: number | string }).width
+    return sum + (typeof w === 'number' ? w : 0)
+  }, 0)
+}
+
+/**
+ * 表格总宽 = 各列宽度之和。
+ *
+ * 不能写死：table-layout: fixed 下，table 宽度大于列宽总和时，浏览器会把富余的那部分
+ * 按比例摊给每一列；于是拖动任意一列，富余重新分配，所有列的视觉宽度都跟着跳
+ * —— 这就是「拖一处、处处变」的根源。总宽与列宽之和严格相等，拖一列才只变一列。
+ *
+ * 用 ref 而不是 computed：拖动中由 handleUnstableColumnResize 直接增减总宽，
+ * 避免 columns 跟着重建（columns 重建会让表头重渲染、拖动发抖）。
+ */
+const tableScrollX = ref(sumColumnWidths())
+
+// 列集合本身变化（例如出现文件数列）时，重算一次基准总宽
+watch(hasFileCount, () => {
+  tableScrollX.value = sumColumnWidths()
+})
+
+/**
+ * naive-ui 拖拽列宽的官方回调（column 级的 onResizeWidth 在 2.44 并不存在）。
+ * 这里只做两件事：把总宽同步到新列宽；把宽度记进 colWidths 供下次打开使用。
+ */
+function handleUnstableColumnResize(
+  _resizedWidth: number,
+  limitedWidth: number,
+  column: { key?: string | number },
+  getColumnWidth: (key: string | number) => number | undefined
+): void {
+  if (!column || !('key' in column) || column.key == null) return
+  const key = String(column.key)
+  const next = Math.max(40, Math.round(limitedWidth))
+  // 回调触发时 naive 内部还没写入新宽度，此刻取到的就是改之前的宽度
+  const prev = Math.round(getColumnWidth(column.key) ?? initialColWidths[key] ?? next)
+  if (prev !== next) {
+    tableScrollX.value += next - prev
+  }
+  if (colWidths.value[key] !== next) {
+    colWidths.value = { ...colWidths.value, [key]: next }
+  }
+}
 
 function openFolder(path: string) {
   window.electronAPI?.agentProjects?.open(path)
 }
 
-function openIntroModal(row: AgentProject) {
+/** 「打开」按钮的下拉项：项目目录 / 本地 git 备份目录 / 仓库网页。 */
+function openMenuOptions() {
+  return [
+    { label: '打开项目目录', key: 'project' },
+    { label: '打开本地 git 备份目录', key: 'backup' },
+    { label: '打开 GitHub 仓库地址', key: 'repo' },
+  ]
+}
+
+function handleOpenSelect(key: string, row: AgentProjectRow) {
+  if (key === 'project') {
+    openFolder(row.path)
+    return
+  }
+  if (key === 'backup') {
+    openBackupDir(row)
+    return
+  }
+  if (key === 'repo') {
+    openRepoPage(row)
+  }
+}
+
+/**
+ * 本地 git 备份目录（裸仓库）。
+ *
+ * 目录名带同名消歧哈希，规则在主进程，这里只取 overview 里算好的路径，
+ * 不自己拼——自己拼会在「两个项目同名」时指到别人的仓库。
+ */
+function openBackupDir(row: AgentProjectRow) {
+  const dir = pb.itemFor(row.path)?.localRepoDir
+  if (!dir) {
+    message.warning('这个项目还没有本地 git 备份，先在「Git 备份」里启用')
+    return
+  }
+  window.electronAPI?.shell.openPath(dir)
+}
+
+/** 仓库网页：优先用备份配置里绑定的仓库，其次项目自身 .git 的 origin。 */
+function openRepoPage(row: AgentProjectRow) {
+  const item = pb.itemFor(row.path)
+  const url =
+    item?.githubUrl ||
+    toRepositoryWebUrl(item?.remoteUrl) ||
+    toRepositoryWebUrl(row.git_origin)
+  if (!url) {
+    message.warning('没有找到这个项目的仓库地址')
+    return
+  }
+  window.electronAPI?.shell.openExternal(url)
+}
+
+async function openIntroModal(row: AgentProject) {
   introTarget.value = row
+  introName.value = displayName(row)
   introText.value = row.intro || ''
+  // 有简介就先给人看，没有就直接进编辑——同一个弹窗，两种形态
+  introMode.value = introText.value.trim() ? 'view' : 'edit'
   showIntroModal.value = true
+  // 双击改名时直接就能输入，不用再点一下输入框
+  await nextTick()
+  if (introMode.value === 'edit') introNameRef.value?.focus()
+}
+
+/** 展示态点「编辑」：切到编辑态并聚焦名称框 */
+async function switchToEdit() {
+  introMode.value = 'edit'
+  await nextTick()
+  introNameRef.value?.focus()
 }
 
 /** 获取用户默认启用的 AI 配置（走主进程完整 provider，支持多协议/回退） */
@@ -887,28 +1084,63 @@ async function getAIModel(): Promise<{ config: any; model: string } | null> {
   } catch { return null }
 }
 
-/** 构造项目简介的提示词：整体定位 + 多功能项目逐条列出核心功能 */
+/**
+ * 构造提示词：一次调用同时产出「中文项目名」和「项目简介」。
+ * 用固定的两行标记输出，前端解析；解析失败时退化为「整段当简介」，不影响原有功能。
+ */
 function buildIntroPrompt(name: string, context: string): string {
   return [
-    '根据以下项目信息，用中文写一段项目简介。',
-    '要求：先用一句话说清这个项目整体是做什么的；',
-    '如果项目包含多个功能或模块，再逐条列出每个核心功能（每条一句，用「·」开头）。',
-    '只描述功能本身，不要技术细节、维护状态、安装命令、编号；总长度控制在 160 字以内。',
+    '根据以下项目信息，用中文完成两件事：',
+    '1. 起一个简短的中文项目名：4-12 个字，概括项目用途，不要书名号/引号、不要标点结尾；',
+    '2. 写一段项目简介：先用一句话说清整体是做什么的；',
+    '   如果包含多个功能或模块，再逐条列出每个核心功能（每条一句，以「·」开头）。',
     '',
-    `项目: ${name}`,
+    '严格按下面格式输出（前两行标记必须保留，简介可以多行）：',
+    '名称：<中文项目名>',
+    '简介：<简介正文>',
+    '',
+    '只描述功能本身，不要技术细节、维护状态、安装命令、编号；简介总长度控制在 160 字以内。',
+    '',
+    `项目目录名: ${name}`,
     context,
   ].join('\n')
 }
 
-/** 生成单个项目简介文本：宿主 AI 优先，失败回退 Python 本地摘要（单条与批量共用） */
+/**
+ * 解析模型输出。兼容模型不老实、把标记写成「**名称：**」或「### 简介：」的情况。
+ * 拿不到标记时把整段当简介、名称留空——不能让改名把简介生成搞坏。
+ */
+function parseIntroResult(raw: string): { name: string; intro: string } {
+  const text = (raw || '').replace(/\r\n/g, '\n').trim()
+  if (!text) return { name: '', intro: '' }
+
+  const cleanLine = (s: string) =>
+    s.replace(/^[\s#*>-]+/, '').replace(/[*_`]+/g, '').replace(/^[「『"']|[」』"']$/g, '').trim()
+
+  const nameMatch = text.match(/^\s*[#*>\-]*\s*名称\s*[:：]\s*(.+)$/m)
+  const introMatch = text.match(/^\s*[#*>\-]*\s*简介\s*[:：]\s*([\s\S]*)$/m)
+
+  const name = nameMatch ? cleanLine(nameMatch[1]) : ''
+  let intro = introMatch ? introMatch[1] : ''
+
+  if (!intro) {
+    // 没有「简介：」标记：若识别到「名称：」，把名称那一行去掉，其余当简介；
+    // 若一个标记都没有，整段就是简介。
+    intro = name
+      ? text.replace(/^\s*[#*>\-]*\s*名称\s*[:：].*$/m, '')
+      : text
+  }
+  return { name: name.slice(0, 20), intro: intro.trim() }
+}
+
+/** 生成单个项目的简介与名称：宿主 AI 优先，失败回退 Python 本地摘要（单条与批量共用） */
 async function generateIntroText(
   project: AgentProject,
   ai: { config: any; model: string } | null
-): Promise<string> {
+): Promise<{ name: string; intro: string }> {
   const electron = window.electronAPI?.agentProjects
   if (!electron?.intro) throw new Error('当前环境不支持 AI 简介')
 
-  let text = ''
   // 首选：宿主 provider 调模型（自动处理 URL 拼接、多协议、密钥、回退）
   if (ai) {
     try {
@@ -919,40 +1151,43 @@ async function generateIntroText(
         prompt: buildIntroPrompt(ctx.name, ctx.context),
         topic: '项目简介生成',
       })
-      text = (res.generatedPrompt || '').trim()
+      const parsed = parseIntroResult(res.generatedPrompt || '')
+      if (parsed.intro) return parsed
     } catch (e) {
       console.warn('[intro] 宿主 AI 调用失败，回退本地摘要:', e)
     }
   }
 
-  // 回退：Python 扫描器（可能用其内置 AI，也可能给本地摘要）
-  if (!text) {
-    const result = await electron.intro(project.path, ai ? {
-      apiUrl: ai.config.baseURL,
-      apiKey: ai.config.apiKey || '',
-      model: ai.model,
-    } : undefined)
-    const aiLine = [...result.lines]
-      .reverse()
-      .find((l) => l.startsWith('[AI 简介]') && !l.includes('调用模型生成中'))
-    text = aiLine
-      ? aiLine.replace(/^\[AI 简介\]\s*/, '').trim()
-      : result.lines.join('\n').trim()
-  }
-  return text
+  // 回退：Python 扫描器（可能用其内置 AI，也可能给本地摘要）。这条路只出简介、不出名称。
+  const result = await electron.intro(project.path, ai ? {
+    apiUrl: ai.config.baseURL,
+    apiKey: ai.config.apiKey || '',
+    model: ai.model,
+  } : undefined)
+  const aiLine = [...result.lines]
+    .reverse()
+    .find((l) => l.startsWith('[AI 简介]') && !l.includes('调用模型生成中'))
+  const text = aiLine
+    ? aiLine.replace(/^\[AI 简介\]\s*/, '').trim()
+    : result.lines.join('\n').trim()
+  return { name: '', intro: text }
 }
 
-/** AI 生成简介（单条）：复用核心逻辑，写入弹窗文本框 */
+/** AI 生成简介（单条）：名称与简介都填进弹窗，用户确认后保存 */
 async function generateIntro() {
   if (!introTarget.value) return
   isGeneratingIntro.value = true
   try {
     const ai = await getAIModel()
     if (!ai) message.warning('未配置 AI 模型，将使用本地摘要')
-    const text = await generateIntroText(introTarget.value, ai)
-    if (text) {
-      introText.value = text
-      message.success('已生成简介')
+    const { name, intro } = await generateIntroText(introTarget.value, ai)
+    if (intro) {
+      introText.value = intro
+      // 已经人工/AI 起过名的，别被这次 AI 的名字顶掉（用户人工改过的名字必须留住）
+      const adoptName =
+        !!name && !introTarget.value.custom_name && isGenericName(introTarget.value.name)
+      if (adoptName) introName.value = name as string
+      message.success(adoptName ? `已生成：${name}` : '已生成简介')
     } else {
       message.warning('未生成内容，请检查 AI 配置')
     }
@@ -971,9 +1206,11 @@ const batchDone = ref(0)
 const batchOk = ref(0)
 const batchFail = ref(0)
 
-/** 当前视图中缺少简介的项目（一键生成的目标） */
+/** 当前视图中缺少简介的本机项目（一键生成的目标；他机只读，不参与） */
 const missingIntroProjects = computed(() =>
-  filteredProjects.value.filter((p) => !p.intro || !p.intro.trim())
+  filteredProjects.value.filter(
+    (p) => p.sourceKind === 'local' && (!p.intro || !p.intro.trim())
+  )
 )
 
 /** 一键批量生成：有限并发（3 路），实时进度，可随时停止 */
@@ -991,6 +1228,7 @@ async function handleBatchGenerate() {
   const chosenAi = ai
   const confirmed = window.confirm(
     `将为当前视图中的 ${targets.length} 个缺少简介的项目调用 AI 生成简介。\n` +
+    `名字是日期/时间戳这类无意义名称的，会顺带起一个中文项目名（有意义的名字不动）。\n` +
     `每个项目会读取其 README/.md 并请求一次模型，可能产生少量 token 消耗。\n\n是否继续？`
   )
   if (!confirmed) return
@@ -1001,6 +1239,7 @@ async function handleBatchGenerate() {
   batchDone.value = 0
   batchOk.value = 0
   batchFail.value = 0
+  let renamed = 0
 
   let cursor = 0
   const worker = async () => {
@@ -1009,9 +1248,15 @@ async function handleBatchGenerate() {
       if (idx >= targets.length) return
       const project = targets[idx]
       try {
-        const text = await generateIntroText(project, chosenAi)
-        if (text) {
-          await setIntro(project.path, text)
+        const { name, intro } = await generateIntroText(project, chosenAi)
+        if (intro) {
+          // 只在「没起过名 + 原名没信息量」时改名：
+          // 既避免把 yolov5-7.0 这类名字改掉，也不让批量把用户人工改好的名字覆盖掉
+          if (name && !project.custom_name && isGenericName(project.name)) {
+            await setCustomName(project.path, name)
+            renamed++
+          }
+          await setIntro(project.path, intro)
           batchOk.value++
         } else {
           batchFail.value++
@@ -1029,18 +1274,30 @@ async function handleBatchGenerate() {
     Array.from({ length: Math.min(3, targets.length) }, () => worker())
   )
   batchRunning.value = false
+  const renameNote = renamed > 0 ? `，其中 ${renamed} 个起了中文名` : ''
   if (batchStop.value) {
-    message.info(`已停止：完成 ${batchDone.value}/${batchTotal.value}，成功 ${batchOk.value}，失败 ${batchFail.value}`)
+    message.info(`已停止：完成 ${batchDone.value}/${batchTotal.value}，成功 ${batchOk.value}${renameNote}，失败 ${batchFail.value}`)
   } else {
-    message.success(`一键生成完成：成功 ${batchOk.value}，失败 ${batchFail.value}`)
+    message.success(`一键生成完成：成功 ${batchOk.value}${renameNote}，失败 ${batchFail.value}`)
   }
 }
 
 async function saveIntro() {
   if (!introTarget.value) return
-  await setIntro(introTarget.value.path, introText.value)
-  showIntroModal.value = false
+  const target = introTarget.value
+  const trimmedName = introName.value.trim()
+  // 名字没改动就不写，避免无意义地给他机快照重写一遍
+  if (trimmedName !== displayName(target)) {
+    await setCustomName(target.path, trimmedName)
+  }
+  await setIntro(target.path, introText.value)
   message.success('已保存')
+  // 存下内容就切回展示态，让用户当场看到保存结果；清空简介则直接关窗
+  if (introText.value.trim()) {
+    introMode.value = 'view'
+  } else {
+    showIntroModal.value = false
+  }
 }
 
 async function handleScan() {
@@ -1094,6 +1351,178 @@ async function handleClearEmpty() {
   }
 }
 
+// ─── 清理临时文件：计划预览（逐条列出，可勾选） ───────────────────────────
+const cleanModalVisible = ref(false)
+const cleanPlan = ref<CleanPlan | null>(null)
+const cleanSelected = ref<Set<string>>(new Set())
+const cleanRunning = ref(false)
+const cleanSkippedOpen = ref(false)
+/** 本次计划的项目范围：勾选了项目就是这些路径，没勾选是 undefined（全部） */
+const cleanScope = ref<string[] | undefined>(undefined)
+/** 范围的可读文案，弹窗里告诉他这次扫了哪几个项目 */
+const cleanScopeLabel = ref('')
+
+/** 把勾选的项目路径转成「A、B 等 3 个项目」，避免弹窗里塞一长串路径 */
+function describeCleanScope(scopePaths: string[]): string {
+  const names = scopePaths.map((p) => {
+    const hit = projects.value.find((item) => item.path === p)
+    return hit ? displayName(hit) : p.split(/[\\/]/).filter(Boolean).pop() || p
+  })
+  if (names.length <= 3) return names.join('、')
+  return `${names.slice(0, 2).join('、')} 等 ${names.length} 个项目`
+}
+
+/** 项目最近一次活动距今多少天（不足 1 天算 0）；时间未知返回 null */
+/** 按当前阀值重算默认勾选：safe + caution 里够旧的才勾，risky 永远不自动勾 */
+function recomputeCleanDefaults(): void {
+  const plan = cleanPlan.value
+  if (!plan) return
+  cleanSelected.value = new Set(
+    plan.targets
+      .filter((target) => target.level !== 'risky' && !isFreshCleanTarget(target.lastActive, cleanStaleDays.value))
+      .map((target) => target.path)
+  )
+}
+
+/** 弹窗里改「最近 N 天」：立刻按新口径重算默认勾选，用户手动的勾选会被重置 */
+function applyStaleDays(value: number | null): void {
+  const next = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0
+  if (next === cleanStaleDays.value) return
+  cleanStaleDays.value = next
+  recomputeCleanDefaults()
+  message.info(next > 0 ? `已按「最近 ${next} 天」重算默认勾选` : '已关闭新鲜度过滤，可清理项全部默认勾选')
+}
+
+const CLEAN_LEVEL_META: Record<string, { label: string; tone: 'ok' | 'warn' | 'danger'; hint: string }> = {
+  safe: { label: '可安全清理', tone: 'ok', hint: '纯缓存，删了自动重建' },
+  caution: { label: '建议清理', tone: 'warn', hint: '构建产物，删了需重新构建' },
+  risky: { label: '高风险', tone: 'danger', hint: '依赖目录，删了要重新安装' },
+}
+
+function formatCleanBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let v = n
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i += 1
+  }
+  return i === 0 ? `${Math.round(v)} B` : `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`
+}
+
+const cleanGroups = computed(() => {
+  const plan = cleanPlan.value
+  if (!plan) return []
+  const order: Array<'safe' | 'caution' | 'risky'> = ['safe', 'caution', 'risky']
+  return order
+    .map((level) => ({
+      level,
+      meta: CLEAN_LEVEL_META[level],
+      items: plan.targets.filter((t) => t.level === level),
+    }))
+    .filter((g) => g.items.length > 0)
+})
+
+const cleanSelectedBytes = computed(() => {
+  const plan = cleanPlan.value
+  if (!plan) return 0
+  return plan.targets
+    .filter((t) => cleanSelected.value.has(t.path))
+    .reduce((sum, t) => sum + t.size, 0)
+})
+
+function cleanGroupChecked(level: string): boolean {
+  const plan = cleanPlan.value
+  if (!plan) return false
+  const items = plan.targets.filter((t) => t.level === level)
+  return items.length > 0 && items.every((t) => cleanSelected.value.has(t.path))
+}
+
+function toggleCleanGroup(level: string, checked: boolean): void {
+  const plan = cleanPlan.value
+  if (!plan) return
+  const next = new Set(cleanSelected.value)
+  for (const t of plan.targets) {
+    if (t.level !== level) continue
+    if (checked) next.add(t.path)
+    else next.delete(t.path)
+  }
+  cleanSelected.value = next
+}
+
+function toggleCleanOne(path: string, checked: boolean): void {
+  const next = new Set(cleanSelected.value)
+  if (checked) next.add(path)
+  else next.delete(path)
+  cleanSelected.value = next
+}
+
+function closeCleanModal(): void {
+  if (cleanRunning.value) return
+  cleanModalVisible.value = false
+}
+
+function showCleanPlan(plan: CleanPlan): void {
+  cleanPlan.value = plan
+  // 默认勾选规则：safe + caution 里「够旧」的才勾；
+  // risky（node_modules 等依赖）必须用户手动勾；最近 N 天还在动的项目也默认不勾。
+  recomputeCleanDefaults()
+  cleanSkippedOpen.value = false
+  cleanModalVisible.value = true
+}
+
+async function runClean(): Promise<void> {
+  const plan = cleanPlan.value
+  const api = window.electronAPI?.agentProjects
+  if (!plan || !api?.cleanTemp) return
+  const paths = Array.from(cleanSelected.value)
+  if (paths.length === 0) {
+    message.info('没有勾选任何目录')
+    return
+  }
+  const hasRisky = plan.targets.some((t) => t.level === 'risky' && cleanSelected.value.has(t.path))
+
+  cleanRunning.value = true
+  try {
+    const res = await api.cleanTemp({
+      yes: true,
+      paths,
+      includeRisky: hasRisky,
+      // 与生成计划时同一范围：不传就会重新全量扫一遍，慢且可能多出范围外的失败项
+      projectPaths: cleanScope.value,
+    })
+    cleanModalVisible.value = false
+
+    if (res.failed.length > 0) {
+      const first = res.failed[0]
+      message.warning(
+        `已移入回收站 ${res.trashed.length} 项（${formatCleanBytes(res.freedBytes)}），` +
+        `${res.failed.length} 项未处理：${first.error}`
+      )
+    } else {
+      message.success(`已把 ${res.trashed.length} 项移入回收站，约 ${formatCleanBytes(res.freedBytes)}`)
+    }
+
+    if (res.trashed.length > 0) {
+      const loadingMsg = message.loading('正在重新统计项目占用...', { duration: 0 })
+      try {
+        const count = await recalcSizes()
+        loadingMsg.destroy()
+        if (count > 0) message.success(`已刷新 ${count} 个项目的占用统计`)
+      } catch (recalcErr) {
+        loadingMsg.destroy()
+        console.warn('[cleanTemp] 重算占用失败:', recalcErr)
+        message.warning('已清理，但刷新统计失败，可点「扫描」手动更新')
+      }
+    }
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '清理失败')
+  } finally {
+    cleanRunning.value = false
+  }
+}
+
 async function handleCleanTemp() {
   cleaningTemp.value = true
   try {
@@ -1102,49 +1531,37 @@ async function handleCleanTemp() {
       message.error('当前环境不支持该操作')
       return
     }
-    // dry-run 扫描出可安全清理的临时目录清单（纯依赖/缓存 + 已校验无手写源码的构建目录）
-    const preview = await api.cleanTemp({ yes: false })
-    const out = preview.lines
-    // 统计行 & 跳过的源文件目录提示
-    const summaryLine = out.find((l) => /个可安全清理的临时目录/.test(l)) || ''
-    const skipped = out.filter((l) => /跳过\(含源文件\)/.test(l))
-    const protectedLine = out.find((l) => /已保护 \d+ 个应用/.test(l)) || ''
-    const protectedNote = protectedLine
-      ? `\n🛡 ${protectedLine.replace(/^🛡\s*/, '')}\n   （依赖目录 node_modules/.venv 等已全局排除，永不清理）`
-      : `\n🛡 依赖目录 node_modules / .venv / venv 等已全局排除，永不清理。`
-    const skippedNote = skipped.length
-      ? `\n\n⚠ 另有 ${skipped.length} 个目录因含疑似手写源码已被自动跳过（不影响源文件）。`
-      : ''
-    const ok = window.confirm(
-      `扫描完成。${summaryLine}\n\n` +
-      `清理范围仅限可再生的构建产物与缓存：\n` +
-      `· 构建输出目录（dist/build/target/coverage）——已逐个校验不含手写源码\n` +
-      `· 各类缓存（__pycache__、.cache、.turbo 等）——可由编译器/工具再生\n` +
-      `不会触碰任何源码、配置、版本库(.git)及依赖目录。${protectedNote}${skippedNote}\n\n确认清理？`
-    )
-    if (!ok) {
-      message.info('已取消，未做任何清理')
+    // 只构建计划，不删任何东西。判据由扫描器算：生态清单 + git 证据 + 源码特征。
+    // 项目列表里勾了项目就只扫这些项目；没勾选才全量扫描（全量要遍历每个项目的构建产物，慢）。
+    const normalizedScope = normalizeProjectScope(checkedPaths.value)
+    const scope = normalizedScope.length > 0 ? normalizedScope : undefined
+    const res = await api.cleanTemp({ yes: false, projectPaths: scope })
+    const plan = res.plan
+    if (!plan) {
+      message.error('没有拿到清理计划')
       return
     }
-    await api.cleanTemp({ yes: true })
-    // 清理后自动重算占用：让统计栏立即反映真实磁盘占用（不重新发现项目、不碰简介）
-    const loadingMsg = message.loading('清理完成，正在重新统计项目占用...', { duration: 0 })
-    try {
-      const count = await recalcSizes()
-      loadingMsg.destroy()
-      if (count > 0) {
-        message.success(`已清理临时文件，并刷新了 ${count} 个项目的占用统计`)
-      } else {
-        message.success('已清理临时文件')
-      }
-    } catch (recalcErr) {
-      loadingMsg.destroy()
-      // 重算失败不影响"清理成功"这一事实，仅提示用户手动点扫描刷新
-      console.warn('[cleanTemp] 重算占用失败:', recalcErr)
-      message.warning('已清理临时文件，但刷新统计失败，可点「扫描」手动更新')
+    if (plan.error) {
+      message.warning(plan.message || '暂无扫描结果，请先点「扫描」')
+      return
     }
+    if (plan.targets.length === 0) {
+      const skipped = plan.skipped.length
+      // 限定范围时要把范围说出来：否则用户会以为「整个机子都没东西可清」
+      const scopeText = scope ? `本次只扫了勾选的 ${describeCleanScope(scope)}；` : ''
+      message.info(
+        skipped > 0
+          ? `${scopeText}没有可清理的目录（${skipped} 项因含源码/被 git 跟踪/无法确认而跳过）`
+          : `${scopeText}没有发现可清理的临时文件目录`
+      )
+      return
+    }
+    // 范围要在打开弹窗前落地：弹窗里的「本次范围」提示和后续执行都读它
+    cleanScope.value = scope
+    cleanScopeLabel.value = scope ? describeCleanScope(scope) : ''
+    showCleanPlan(plan)
   } catch (e) {
-    message.error(e instanceof Error ? e.message : '清理失败')
+    message.error(e instanceof Error ? e.message : '扫描清理计划失败')
   } finally {
     cleaningTemp.value = false
   }
@@ -1166,6 +1583,12 @@ watch(
 onMounted(async () => {
   await checkEnv()
   await loadProjects()
+  // 打开页面就把本机这份快照写出去（主进程按内容哈希去重，没变化不重复写库）。
+  // 以前只在「扫描」「改名」后发布，导致另一台机只要不点扫描就永远看不到这台机，
+  // 跨机总览的「来源」列形同虚设。
+  void publishSnapshot()
+  // 他机快照：未配置共享目录时返回空，界面自然退化为「仅本机」
+  void loadRemoteProjects()
   await spec.loadAll()
   await pb.load()
   // 打开页面后台查一次远端更新：多机协作时「有没有新提交」一眼可见。
@@ -1175,6 +1598,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   feed.setProjectStats(null)
+  // 切走时把攒着的界面状态（含刚拖完的列宽）立刻落盘
+  flushUiState()
 })
 </script>
 
@@ -1246,6 +1671,13 @@ onBeforeUnmount(() => {
           >
             <template #prefix><NIcon :component="Search" /></template>
           </NInput>
+          <NSelect
+            :value="sourceFilter"
+            :options="sourceOptions"
+            style="width: 140px"
+            :title="'按来源机器筛选：全部电脑 / 仅本机 / 某一台电脑'"
+            @update:value="(v: string) => setSourceFilter(v)"
+          />
           <NSpace :size="8">
             <NButton size="small" quaternary @click="toggleAllChecked">
               {{ checkedPaths.length === searchedProjects.length && searchedProjects.length > 0 ? '取消全选' : '全选' }}
@@ -1296,7 +1728,7 @@ onBeforeUnmount(() => {
             </NButton>
             <NButton :loading="cleaningTemp" @click="handleCleanTemp">
               <template #icon><NIcon :component="Eraser" /></template>
-              扫描临时文件
+              清理临时文件
             </NButton>
             <NButton
               v-if="emptyProjects.length > 0"
@@ -1338,7 +1770,8 @@ onBeforeUnmount(() => {
               :columns="columns"
               :data="searchedProjects"
               v-model:checked-row-keys="checkedPaths"
-              :scroll-x="hasFileCount ? 1387 : 1315"
+              :scroll-x="tableScrollX"
+              :on-unstable-column-resize="handleUnstableColumnResize"
               :row-key="(row: AgentProject) => row.path"
               size="small"
               flex-height
@@ -1428,21 +1861,59 @@ onBeforeUnmount(() => {
       </template>
     </NModal>
 
-    <!-- 简介编辑弹窗 -->
-    <NModal v-model:show="showIntroModal" preset="card" title="项目简介" style="width: 560px">
-      <div class="intro-target">{{ introTarget?.path }}</div>
-      <NInput
-        v-model:value="introText"
-        type="textarea"
-        :rows="6"
-        placeholder="项目简介..."
-      />
-      <div style="display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end">
-        <NButton @click="generateIntro" :loading="isGeneratingIntro">
-          <template #icon><NIcon :component="Bolt" /></template>
-          AI 生成
-        </NButton>
-        <NButton type="primary" @click="saveIntro">保存</NButton>
+    <!-- 名称 + 简介弹窗：有简介先展示，没有直接进编辑；展示态可切回编辑 -->
+    <NModal
+      v-model:show="showIntroModal"
+      preset="card"
+      :title="introMode === 'view' ? '项目简介' : '项目名称与简介'"
+      class="intro-modal"
+      :style="{ width: 'min(600px, 94vw)' }"
+    >
+      <!-- 展示态 -->
+      <div v-if="introMode === 'view'" class="intro-pane">
+        <div class="intro-view__name">{{ introName }}</div>
+        <div class="intro-target">{{ introTarget?.path }}</div>
+        <div class="intro-view__body">{{ introText }}</div>
+        <div class="intro-pane__footer">
+          <NButton @click="switchToEdit">
+            <template #icon><NIcon :component="Pencil" /></template>
+            编辑
+          </NButton>
+          <NButton type="primary" @click="showIntroModal = false">关闭</NButton>
+        </div>
+      </div>
+      <!-- 编辑态 -->
+      <div v-else class="intro-pane">
+        <div class="intro-field">
+          <div class="intro-field__label">项目名</div>
+          <NInput
+            ref="introNameRef"
+            v-model:value="introName"
+            placeholder="中文项目名，例如「小红书笔记采集」"
+            maxlength="40"
+            show-count
+          />
+          <div class="intro-field__hint">
+            只改这里的显示名，不会重命名磁盘目录；下次扫描也不会被目录名冲掉。
+          </div>
+        </div>
+        <div class="intro-target">{{ introTarget?.path }}</div>
+        <NInput
+          v-model:value="introText"
+          type="textarea"
+          class="intro-pane__textarea"
+          placeholder="项目简介..."
+        />
+        <div class="intro-pane__footer">
+          <NButton v-if="(introTarget?.intro || '').trim()" @click="introMode = 'view'">
+            返回展示
+          </NButton>
+          <NButton @click="generateIntro" :loading="isGeneratingIntro">
+            <template #icon><NIcon :component="Bolt" /></template>
+            AI 生成
+          </NButton>
+          <NButton type="primary" @click="saveIntro">保存</NButton>
+        </div>
       </div>
     </NModal>
 
@@ -1500,6 +1971,112 @@ onBeforeUnmount(() => {
         <div style="display: flex; gap: 8px; justify-content: flex-end">
           <NButton @click="showNameModal = false">取消</NButton>
           <NButton type="primary" @click="confirmNames">确定并备份</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 清理临时文件：逐条明细 + 勾选，执行走系统回收站 -->
+    <NModal
+      v-model:show="cleanModalVisible"
+      preset="card"
+      title="清理临时文件"
+      :style="{ width: 'min(780px, 94vw)' }"
+      :mask-closable="false"
+      @close="closeCleanModal"
+    >
+      <template #header-extra>
+        <span class="clean-modal__total">
+          已选 {{ cleanSelected.size }} 项 · {{ formatCleanBytes(cleanSelectedBytes) }}
+        </span>
+      </template>
+
+      <div class="clean-modal">
+        <div class="clean-modal__stale">
+          <span>最近</span>
+          <NInputNumber
+            :value="cleanStaleDays"
+            :min="0"
+            :max="3650"
+            :step="30"
+            size="small"
+            style="width: 100px"
+            @update:value="applyStaleDays"
+          />
+          <span>天内动过的项目默认不勾选（0 = 关闭这条规则）</span>
+        </div>
+        <p v-if="cleanScopeLabel" class="clean-modal__lead clean-modal__lead--scope">
+          本次只扫描你勾选的 <strong>{{ cleanScopeLabel }}</strong>；未勾选的项目没有参与。
+        </p>
+        <p class="clean-modal__lead">
+          下面每一条都由「项目清单 + git 索引 + 源码特征」共同判定，不是只看目录名。
+          清理后统一移入<strong>系统回收站</strong>，随时可以还原。
+        </p>
+
+        <div v-for="group in cleanGroups" :key="group.level" class="clean-group">
+          <label class="clean-group__head">
+            <NCheckbox
+              :checked="cleanGroupChecked(group.level)"
+              @update:checked="toggleCleanGroup(group.level, $event)"
+            />
+            <span :class="['clean-badge', `clean-badge--${group.meta.tone}`]">{{ group.meta.label }}</span>
+            <span class="clean-group__hint">{{ group.meta.hint }}</span>
+            <span class="clean-group__count">
+              {{ group.items.length }} 项 ·
+              {{ formatCleanBytes(group.items.reduce((sum, item) => sum + item.size, 0)) }}
+            </span>
+          </label>
+
+          <div class="clean-list">
+            <label v-for="item in group.items" :key="item.path" class="clean-item">
+              <NCheckbox
+                :checked="cleanSelected.has(item.path)"
+                @update:checked="toggleCleanOne(item.path, $event)"
+              />
+              <div class="clean-item__body">
+                <div class="clean-item__line">
+                  <span class="clean-item__size">{{ formatCleanBytes(item.size) }}</span>
+                  <span class="clean-item__name">{{ item.project }} / {{ item.kind }}</span>
+                </div>
+                <div class="clean-item__path" :title="item.path">{{ item.path }}</div>
+                <div class="clean-item__reason">{{ item.reason }}</div>
+                <div v-if="cleanFreshHintText(item.lastActive, cleanStaleDays)" class="clean-item__stale">{{ cleanFreshHintText(item.lastActive, cleanStaleDays) }}</div>
+                <div class="clean-item__rebuild">删了这样恢复：{{ item.rebuild }}</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div v-if="cleanPlan && cleanPlan.skipped.length" class="clean-skipped">
+          <button type="button" class="clean-skipped__toggle" @click="cleanSkippedOpen = !cleanSkippedOpen">
+            🛡 已保护 {{ cleanPlan.skipped.length }} 项（含源码 / 被 git 跟踪 / 无法确认）
+            {{ cleanSkippedOpen ? '收起' : '展开查看' }}
+          </button>
+          <ul v-if="cleanSkippedOpen" class="clean-skipped__list">
+            <li v-for="item in cleanPlan.skipped.slice(0, 60)" :key="item.path">
+              <span class="clean-skipped__path" :title="item.path">{{ item.path }}</span>
+              <span class="clean-skipped__why">{{ item.reasonText }}</span>
+            </li>
+          </ul>
+          <p v-if="cleanSkippedOpen && cleanPlan.skipped.length > 60" class="clean-skipped__more">
+            另有 {{ cleanPlan.skipped.length - 60 }} 项未列出
+          </p>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="clean-modal__footer">
+          <span class="clean-modal__note">空间要等清空回收站才真正释放。</span>
+          <div class="clean-modal__actions">
+            <NButton :disabled="cleanRunning" @click="closeCleanModal">取消</NButton>
+            <NButton
+              type="primary"
+              :loading="cleanRunning"
+              :disabled="cleanSelected.size === 0"
+              @click="runClean"
+            >
+              移入回收站（{{ cleanSelected.size }} 项）
+            </NButton>
+          </div>
         </div>
       </template>
     </NModal>
@@ -1705,6 +2282,78 @@ onBeforeUnmount(() => {
   }
 }
 
+.intro-field {
+  margin-bottom: 10px;
+
+  &__label {
+    font-size: 12px;
+    color: var(--n-text-color-2);
+    margin-bottom: 4px;
+  }
+
+  &__hint {
+    font-size: 11px;
+    color: var(--n-text-color-3);
+    margin-top: 4px;
+  }
+}
+
+/* 弹窗内容区：按 1200×800 的窗口留出标题栏与内边距后撑满，长简介/长编辑区在内部滚动 */
+.intro-pane {
+  /* 600×800 的窗口：内容区 + 标题栏/内边距（约 82）≈ 800，窗口不够高时自适应收缩 */
+  height: min(718px, calc(100vh - 120px));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+
+  /* 编辑态的 textarea 吃掉剩余高度，而不是固定 6 行 */
+  &__textarea {
+    flex: 1;
+    min-height: 0;
+
+    :deep(.n-input-wrapper) {
+      height: 100%;
+    }
+
+    :deep(.n-input__textarea-el) {
+      height: 100% !important;
+      resize: none;
+    }
+  }
+
+  &__footer {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+}
+
+/* 简介展示态：保留换行，正文吃满剩余高度并在内部滚动 */
+.intro-view {
+  &__name {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    word-break: break-word;
+  }
+
+  &__body {
+    flex: 1;
+    min-height: 0;
+    margin-top: 10px;
+    padding: 2px 0 2px 12px;
+    border-left: 3px solid var(--n-border-color);
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--n-text-color-2);
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-y: auto;
+  }
+}
+
 .intro-target {
   font-size: 12px;
   color: var(--n-text-color-3);
@@ -1799,4 +2448,59 @@ onBeforeUnmount(() => {
 .precheck__repo-name { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--content-primary); }
 .precheck__repo-meta { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--content-tertiary); }
 .precheck__warn { color: var(--accent-warning); }
+
+/* ── 清理临时文件弹窗 ───────────────────────────────────────────── */
+.clean-modal__total { font-size: 12px; color: var(--content-tertiary); }
+.clean-modal__lead { margin: 0 0 12px; font-size: 12px; line-height: 1.7; color: var(--content-tertiary); }
+.clean-modal__lead--scope {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--accent-primary);
+  background: var(--surface-secondary);
+  color: var(--content-secondary);
+}
+.clean-modal { max-height: min(560px, 62vh); overflow: auto; padding-right: 4px; }
+.clean-group + .clean-group { margin-top: 16px; }
+.clean-group__head { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.clean-group__hint { font-size: 12px; color: var(--content-tertiary); }
+.clean-group__count { margin-left: auto; font-size: 12px; color: var(--content-tertiary); }
+.clean-badge { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.clean-badge--ok { background: rgba(24, 160, 88, 0.14); color: #18a058; }
+.clean-badge--warn { background: rgba(240, 160, 32, 0.16); color: #c47a06; }
+.clean-badge--danger { background: rgba(208, 48, 80, 0.14); color: #d03050; }
+.clean-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.clean-item { display: flex; gap: 10px; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-small); cursor: pointer; }
+.clean-item:hover { background: var(--surface-secondary); }
+.clean-item__body { min-width: 0; flex: 1; }
+.clean-item__line { display: flex; align-items: baseline; gap: 8px; }
+.clean-item__size { font-size: 13px; font-weight: 600; color: var(--content-primary); }
+.clean-item__name { font-size: 12px; color: var(--content-primary); opacity: 0.85; }
+.clean-item__path { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--content-tertiary); }
+.clean-item__reason { margin-top: 3px; font-size: 11px; line-height: 1.5; color: var(--content-tertiary); }
+.clean-item__stale {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--accent-warning);
+}
+.clean-modal__stale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--content-secondary);
+}
+.clean-item__rebuild { margin-top: 2px; font-size: 11px; line-height: 1.5; color: var(--content-tertiary); opacity: 0.85; }
+.clean-skipped { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--border-default); }
+.clean-skipped__toggle { padding: 0; border: 0; background: none; font-size: 12px; color: var(--content-tertiary); cursor: pointer; }
+.clean-skipped__toggle:hover { color: var(--content-primary); }
+.clean-skipped__list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.clean-skipped__list li { display: flex; flex-direction: column; gap: 1px; }
+.clean-skipped__path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--content-tertiary); }
+.clean-skipped__why { font-size: 11px; color: var(--accent-warning); }
+.clean-skipped__more { margin: 6px 0 0; font-size: 11px; color: var(--content-tertiary); }
+.clean-modal__footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.clean-modal__note { font-size: 11px; color: var(--content-tertiary); }
+.clean-modal__actions { display: flex; gap: 8px; }
 </style>

@@ -27,7 +27,10 @@ import { dataOperationLock } from './data-operation-lock';
 /**
  * 备份新增的业务表：collection 名 → IndexedDB store 名。
  * remoteStoreCache（可再生缓存）、syncMetadata（本机同步状态）不跨机搬运。
- * 路径类字段（agentProjects.path / specOrigins.diskPath）原样保留：跨机后需用户重新绑定，
+ * agentProjects 也不搬：它是「本机磁盘上有什么」的快照，路径只在本机有效；
+ * 跨机恢复既打不开，又会与他人记录打架。跨机总览改走共享盘
+ * .wb-sync/agent-projects/<deviceId>.json（只读展示），见 remote-snapshots.ts。
+ * 路径类字段（specOrigins.diskPath）原样保留：跨机后需用户重新绑定，
  * 但先保证记录不丢；剔除会让唯一索引冲突且记录无法恢复。
  */
 const EXTRA_BACKUP_COLLECTIONS: Record<string, string> = {
@@ -35,7 +38,6 @@ const EXTRA_BACKUP_COLLECTIONS: Record<string, string> = {
   githubCategories: 'githubCategories',
   installedSkills: 'installedSkills',
   skillStoreSources: 'skillStoreSources',
-  agentProjects: 'agentProjects',
   specOrigins: 'specOrigins',
   specLinks: 'specLinks'
 };
@@ -45,8 +47,7 @@ const EXTRA_RESTORABLE_DATA_FIELDS = Object.keys(EXTRA_BACKUP_COLLECTIONS);
 /** 新增表里 IndexedDB 唯一索引对应的字段，导入前先查重，避免事务中途 ConstraintError。 */
 const EXTRA_UNIQUE_FIELDS: Record<string, string[]> = {
   githubProjects: ['ownerRepo'],
-  githubCategories: ['name'],
-  agentProjects: ['path']
+  githubCategories: ['name']
 };
 
 const BASE_DATA_STORES = [
@@ -1624,7 +1625,8 @@ export class DatabaseServiceManager {
     }
 
     // 新增业务表没有跨表关系：按 uuid 去重、重排自增 id 后原样写回。
-    // 路径字段（agentProjects.path / specOrigins.diskPath）保留原值，跨机后由用户重新绑定。
+    // 路径字段（specOrigins.diskPath）保留原值，跨机后由用户重新绑定。
+    // agentProjects 不在列表里：本机磁盘快照不参与跨机恢复，本机原有记录原样保留。
     for (const collection of EXTRA_RESTORABLE_DATA_FIELDS) {
       const extraRecords = this.sortRestoreRecords(data[collection] || [], collection);
       this.assertUniqueRestoreValues(extraRecords, collection, 'uuid', `${collection}.uuid`);

@@ -12,12 +12,16 @@
 import mysql from 'mysql2/promise';
 import type { MysqlSyncRecordDraft, MysqlSyncRecordRow } from '../../shared/mysql-sync-protocol';
 import type {
+  MysqlAgentSnapshotInput,
+  MysqlAgentSnapshotListResult,
+  MysqlAgentSnapshotRow,
+  MysqlAgentSnapshotWriteResult,
   MysqlSyncPullResult,
   MysqlSyncPushRequest,
   MysqlSyncPushResult,
   MysqlSyncErrorCode,
 } from '../../shared/types/mysql-sync';
-import { classifyMysqlError, normalizeTablePrefix } from './mysql-errors';
+import { classifyMysqlError, normalizeTablePrefix, toErrorLike } from './mysql-errors';
 import { buildConnectionOptions, type MysqlConnectionSettings } from './mysql-client';
 
 /** 单次拉取默认条数 / 上限 */
@@ -34,6 +38,7 @@ interface ResolvedTables {
   meta: string
   devices: string
   records: string
+  snapshots: string
 }
 
 function resolveTables(tablePrefix: string): ResolvedTables {
@@ -42,7 +47,15 @@ function resolveTables(tablePrefix: string): ResolvedTables {
     meta: `${prefix}sync_meta`,
     devices: `${prefix}sync_devices`,
     records: `${prefix}sync_records`,
+    snapshots: `${prefix}agent_project_snapshots`,
   };
+}
+
+/** 表不存在：用户还没在设置里重新初始化，按「没有他机数据」处理即可 */
+function isMissingTableError(error: unknown): boolean {
+  const like = toErrorLike(error);
+  const errno = Number(like.errno);
+  return errno === 1146 || like.code === 'ER_NO_SUCH_TABLE';
 }
 
 function describeFailure(error: unknown): { success: false; error: string; errorCode: MysqlSyncErrorCode } {
@@ -75,6 +88,13 @@ interface RawRecordRow {
   version: unknown
   updated_at: unknown
   deleted_at: unknown
+}
+
+interface RawSnapshotRow {
+  device_id: unknown
+  device_name: unknown
+  scanned_at: unknown
+  payload: unknown
 }
 
 function toRecordRow(row: RawRecordRow): MysqlSyncRecordRow | null {
@@ -288,6 +308,137 @@ export class MysqlSyncRepository {
     } catch (error) {
       if (connection && inTransaction) {
         await connection.rollback().catch(() => undefined);
+      }
+      return describeFailure(error);
+    } finally {
+      await connection?.end().catch(() => undefined);
+    }
+  }
+
+  /**
+   * 写入本机的项目快照（一台机一行，覆盖自己那份）。
+   *
+   * 先比 content_hash：内容没变就不写，避免每次扫描都产生一次远端写入。
+   * 表不存在时返回 missingTable，调用方可提示「去设置里重新初始化」。
+   */
+  async upsertAgentProjectSnapshot(
+    settings: MysqlConnectionSettings,
+    tablePrefix: string,
+    workspaceId: string,
+    input: MysqlAgentSnapshotInput
+  ): Promise<MysqlAgentSnapshotWriteResult> {
+    const tables = resolveTables(tablePrefix);
+    const deviceId = typeof input.deviceId === 'string' ? input.deviceId.trim() : '';
+    if (!deviceId) return { success: false, error: '缺少设备标识', errorCode: 'config' };
+    if (!input.payload) return { success: false, error: '快照内容为空', errorCode: 'config' };
+
+    const scannedAt = input.scannedAt ? new Date(input.scannedAt) : null;
+    const scannedAtValue = scannedAt && !Number.isNaN(scannedAt.getTime()) ? scannedAt : null;
+
+    let connection: mysql.Connection | null = null;
+    try {
+      connection = await this.createConnection(buildConnectionOptions(settings));
+
+      const [existing] = await connection.query(
+        `SELECT content_hash, device_name FROM \`${tables.snapshots}\` WHERE workspace_id = ? AND device_id = ?`,
+        [workspaceId, deviceId]
+      );
+      const existingRow = Array.isArray(existing)
+        ? (existing as { content_hash?: unknown; device_name?: unknown }[])[0]
+        : undefined;
+      const currentHash = existingRow?.content_hash;
+      if (typeof currentHash === 'string' && currentHash === input.contentHash) {
+        // 内容没变，但设备名可能变了（Windows 改了计算机名）。
+        // 只更新名字，不重写 payload / scanned_at，否则他机一直显示旧主机名，
+        // 直到哪天项目有增删导致哈希变化才跟着更新。
+        const nextName = input.deviceName || null;
+        const prevName =
+          typeof existingRow?.device_name === 'string' && existingRow.device_name
+            ? existingRow.device_name
+            : null;
+        if (nextName !== prevName) {
+          await connection.query(
+            `UPDATE \`${tables.snapshots}\` SET device_name = ? WHERE workspace_id = ? AND device_id = ?`,
+            [nextName, workspaceId, deviceId]
+          );
+          return { success: true, written: true };
+        }
+        return { success: true, written: false, skipped: true };
+      }
+
+      await connection.query(
+        `INSERT INTO \`${tables.snapshots}\`
+           (workspace_id, device_id, device_name, scanned_at, payload, content_hash)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           device_name = VALUES(device_name),
+           scanned_at = VALUES(scanned_at),
+           payload = VALUES(payload),
+           content_hash = VALUES(content_hash),
+           updated_at = CURRENT_TIMESTAMP(3)`,
+        [
+          workspaceId,
+          deviceId,
+          input.deviceName || null,
+          scannedAtValue,
+          input.payload,
+          input.contentHash,
+        ]
+      );
+      return { success: true, written: true };
+    } catch (error) {
+      if (isMissingTableError(error)) {
+        return {
+          success: false,
+          error: '快照表还没创建，请在设置里重新初始化数据表',
+          errorCode: 'schema',
+          missingTable: true,
+        };
+      }
+      return describeFailure(error);
+    } finally {
+      await connection?.end().catch(() => undefined);
+    }
+  }
+
+  /** 读取其它机器的快照；排除本机与历史遗留 ID。表不存在时按空列表返回。 */
+  async listAgentProjectSnapshots(
+    settings: MysqlConnectionSettings,
+    tablePrefix: string,
+    workspaceId: string,
+    excludeDeviceIds: readonly string[] = []
+  ): Promise<MysqlAgentSnapshotListResult> {
+    const tables = resolveTables(tablePrefix);
+    const excludes = (excludeDeviceIds || []).filter((id): id is string => typeof id === 'string' && !!id);
+    const placeholders = excludes.map(() => '?').join(', ');
+    const where = excludes.length
+      ? `WHERE workspace_id = ? AND device_id NOT IN (${placeholders})`
+      : 'WHERE workspace_id = ?';
+
+    let connection: mysql.Connection | null = null;
+    try {
+      connection = await this.createConnection(buildConnectionOptions(settings));
+      const [rows] = await connection.query(
+        `SELECT device_id, device_name, scanned_at, payload FROM \`${tables.snapshots}\` ${where}`,
+        [workspaceId, ...excludes]
+      );
+
+      const list = Array.isArray(rows) ? (rows as RawSnapshotRow[]) : [];
+      const snapshots: MysqlAgentSnapshotRow[] = [];
+      for (const row of list) {
+        const deviceId = typeof row.device_id === 'string' ? row.device_id : '';
+        if (!deviceId) continue;
+        snapshots.push({
+          deviceId,
+          deviceName: typeof row.device_name === 'string' && row.device_name ? row.device_name : deviceId,
+          scannedAt: toIsoString(row.scanned_at) ?? null,
+          payload: typeof row.payload === 'string' ? row.payload : '',
+        });
+      }
+      return { success: true, snapshots };
+    } catch (error) {
+      if (isMissingTableError(error)) {
+        return { success: true, snapshots: [], missingTable: true };
       }
       return describeFailure(error);
     } finally {

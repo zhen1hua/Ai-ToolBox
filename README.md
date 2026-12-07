@@ -97,6 +97,15 @@
 - 先添加 AI 模型
 - 在编辑提示词页面对现有提示词进行快速润色，例如“提取变量”、“更具体”等。也可以自定义润色提示词。
 
+### 技能商店（可选）
+
+「技能商店」页的 **技能下载** 和 **账号切换** 依赖本机安装的 **WorkBuddy Shift**（旧版名为 wb-switch）提供的登录态：
+
+- 程序位置：`%LOCALAPPDATA%\WorkBuddy Shift\workbuddy-shift-desktop.exe`
+- 账号数据：`~/.workbuddy-shift/accounts.json`（旧版 `~/.wb-switch/accounts.json` 仍然兼容，两处都会读取，同一账号取较新的一份）
+- 小马过河Ai-ToolBox **只读取**上述账号文件，不启动、不修改 WorkBuddy Shift
+- 未安装或未登录时，技能商店会提示「未检测到 WorkBuddy 登录态」，其余功能不受影响
+
 ## 开发说明
 
 ### 安装依赖

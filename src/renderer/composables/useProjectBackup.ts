@@ -29,6 +29,8 @@ export interface ProjectBackupViewItem {
   lastMessage: string | null
   customRulesText: string | null
   remoteUrl: string | null
+  /** 本地备份仓库（裸仓库）目录；还没建过为 null。 */
+  localRepoDir: string | null
 }
 
 function isFailure(result: unknown): result is ProjectBackupActionResult {

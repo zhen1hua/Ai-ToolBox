@@ -144,7 +144,6 @@ const RESTORABLE_BACKUP_FIELDS = [
   'githubCategories',
   'installedSkills',
   'skillStoreSources',
-  'agentProjects',
   'specOrigins',
   'specLinks'
 ];

@@ -1062,7 +1062,17 @@ function indexBySyncKey(collection: string, records: any[]): Map<string, any> {
   const indexed = new Map<string, any>();
   for (const record of records) {
     const key = getCloudSyncRecordKey(collection, record);
-    if (indexed.has(key)) {
+    const existing = indexed.get(key);
+    if (existing !== undefined) {
+      // 删除标记本身是幂等的：同一条记录被删过两次（删了又被恢复、再删），本机表、旧备份、
+      // 远端行里都可能留下两条同键标记。取较新的那条继续合并即可，不该让整轮同步失败。
+      // 其余集合的重复仍按数据损坏处理。
+      if (collection === 'syncTombstones') {
+        if (getTombstoneTime(record) >= getTombstoneTime(existing)) {
+          indexed.set(key, record);
+        }
+        continue;
+      }
       throw new Error(`同步数据包含重复记录: ${collection} ${key}`);
     }
     indexed.set(key, record);

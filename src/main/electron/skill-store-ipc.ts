@@ -15,7 +15,24 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { appUserAgent } from './app-user-agent';
+import { legacyMachineIds, machineId, machineName } from './machine-id';
 import { bundledRuntimeDirs, diagnosePython, requirePython } from './python-runtime';
+import { listAgentProjectSnapshots, publishAgentProjectSnapshot } from './mysql-sync-ipc';
+import {
+  buildSnapshot,
+  flattenSnapshots,
+  readRemoteProjects,
+  resolveBackupRoot,
+  snapshotContentFingerprint,
+  writeRemoteSnapshot,
+} from '../project-backup/remote-snapshots';
+import { createStableChecksum } from '../../shared/data-checksum';
+import type {
+  CleanPlan,
+  CleanTempOptions,
+  CleanTempResult,
+} from '../../shared/types/clean-plan';
+import { normalizeProjectScope, parseCleanPlan, selectCleanPaths } from '../../shared/clean-plan-utils';
 
 const execFileAsync = promisify(execFile);
 
@@ -182,6 +199,70 @@ function readProjectsResult(): unknown[] {
   }
 }
 
+/**
+ * 把本机项目列表发布成快照。
+ *
+ * 两条通道各写一份，任一条成功就算发布成功：
+ * - MySQL：配了数据库同步就能跨机，不依赖共享盘（主通道）
+ * - 共享盘：保留给只配了备份目录、没配 MySQL 的用户（回落）
+ *
+ * 数据源是渲染进程的 IndexedDB 记录（不是扫描器输出的原始 JSON）：
+ * 只有表里有用户/AI 起的 custom_name，扫描器输出里没有。
+ */
+async function publishSnapshot(
+  projects: import('../project-backup/remote-snapshots').RemoteSnapshotProjectInput[]
+): Promise<{ written: boolean; error?: string }> {
+  if (!Array.isArray(projects) || projects.length === 0) {
+    return { written: false, error: '没有可写的项目' };
+  }
+
+  const deviceId = machineId();
+  const deviceName = machineName();
+  const snapshot = buildSnapshot({ deviceId, deviceName, projects });
+  const errors: string[] = [];
+  let written = false;
+
+  // 1. MySQL（主通道）
+  try {
+    // 指纹只算项目内容：scannedAt 每次发布都是新时间、deviceName 改计算机名就变，
+    // 算进去等于永远不命中「内容没变」，每次打开页面都整行重写 26KB payload。
+    // 设备名变化由 repository 侧单独 UPDATE，扫描时间随内容一起走。
+    const contentHash = createStableChecksum(snapshotContentFingerprint(snapshot));
+    const res = await publishAgentProjectSnapshot({
+      deviceId,
+      deviceName,
+      scannedAt: snapshot.scannedAt,
+      payload: JSON.stringify(snapshot),
+      contentHash,
+    });
+    if (res.success) {
+      written = true;
+    } else if (res.errorCode !== 'config') {
+      // 没配 MySQL 是正常状态，不算失败，交给共享盘
+      errors.push(`MySQL：${res.error || '写入失败'}`);
+    }
+  } catch (error) {
+    errors.push(`MySQL：${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  // 2. 共享盘（回落通道）
+  try {
+    const backupRoot = await resolveBackupRoot();
+    if (backupRoot) {
+      const res = await writeRemoteSnapshot({ backupRoot, deviceId, deviceName, projects });
+      if (res.written) {
+        written = true;
+      } else if (res.error) {
+        errors.push(`共享盘：${res.error}`);
+      }
+    }
+  } catch (error) {
+    errors.push(`共享盘：${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  return written ? { written } : { written: false, error: errors.join('；') || '没有可用的跨机通道' };
+}
+
 function parseSummary(stdout: string): { stdout: string; lines: string[] } {
   return {
     stdout,
@@ -190,6 +271,25 @@ function parseSummary(stdout: string): { stdout: string; lines: string[] } {
 }
 
 // ─── 注册 ───────────────────────────────────────────────────────────────────
+
+/**
+ * 跑 `clean-temp --json`，把扫描器的结构化计划解析出来。
+ *
+ * `projectPaths` 是项目范围：界面勾选了项目时只处理这几个，省略则处理全部已扫描项目。
+ * 注意它与执行阶段的「要删哪些目录」是两件事——后者由 selectCleanPaths 做白名单校验。
+ *
+ * 扫描器在 json 模式下保证 stdout 只有一段 JSON；这里仍按首尾大括号截取，
+ * 以防 Python 侧某个 warning 漏到 stdout（stderr 已被 runScanner 单独处理）。
+ */
+async function runCleanPlan(projectPaths?: string[]): Promise<CleanPlan> {
+  const scope = normalizeProjectScope(projectPaths);
+  const args = ['clean-temp', '--json'];
+  for (const projectPath of scope) {
+    args.push('--only', projectPath);
+  }
+  const stdout = await runScanner(args);
+  return parseCleanPlan(stdout);
+}
 
 
 // ─── 新建技能：手动创建 / Git 安装 ──────────────────────────────────────────
@@ -293,6 +393,51 @@ export function registerSkillStoreIpcHandlers(): void {
   // Agent 项目：读取上次扫描结果（不重扫）
   ipcMain.handle('agent-projects:list', async () => readProjectsResult());
 
+  // Agent 项目：把本机项目列表（含用户/AI 起的显示名）写到自己那份共享盘快照。
+  // 由渲染进程在扫描入库后、改名后调用——那里才有 custom_name。
+  ipcMain.handle(
+    'agent-projects:publishSnapshot',
+    async (_e, projects?: import('../project-backup/remote-snapshots').RemoteSnapshotProjectInput[]) =>
+      publishSnapshot(Array.isArray(projects) ? projects : [])
+  );
+
+  // Agent 项目：读取其它机器的扫描快照（只读，不含本机）
+  // MySQL 优先（配了同步就能跨机），没有数据再回落共享盘（只配了备份目录的用户）
+  ipcMain.handle('agent-projects:remoteList', async () => {
+    const selfDeviceId = machineId();
+    const legacyIds = legacyMachineIds();
+    const excluded = [selfDeviceId, ...legacyIds];
+
+    try {
+      const res = await listAgentProjectSnapshots(excluded);
+      if (res.success && res.snapshots && res.snapshots.length > 0) {
+        const parsed: unknown[] = [];
+        for (const row of res.snapshots) {
+          try {
+            const snapshot = JSON.parse(row.payload);
+            if (!snapshot || typeof snapshot !== 'object') continue;
+            // 以库里的设备标识为准，避免 payload 里写着旧 ID
+            parsed.push({
+              ...snapshot,
+              deviceId: row.deviceId,
+              deviceName: row.deviceName || (snapshot as { deviceName?: string }).deviceName,
+              scannedAt: row.scannedAt || (snapshot as { scannedAt?: string }).scannedAt,
+            });
+          } catch {
+            /* 坏 payload 跳过 */
+          }
+        }
+        const fromDb = flattenSnapshots(parsed, excluded);
+        if (fromDb.projects.length > 0) return fromDb;
+      }
+    } catch (error) {
+      console.warn('[remoteList] 读取 MySQL 快照失败，回落共享盘：', error);
+    }
+
+    const backupRoot = await resolveBackupRoot();
+    return readRemoteProjects({ backupRoot, selfDeviceId, excludeDeviceIds: legacyIds });
+  });
+
   // Agent 项目：在资源管理器中打开
   ipcMain.handle('agent-projects:open', async (_e, dirPath?: string) => {
     if (typeof dirPath !== 'string' || !dirPath.trim()) {
@@ -321,13 +466,49 @@ export function registerSkillStoreIpcHandlers(): void {
     }
   );
 
-  // Agent 项目：清理临时文件
+  // Agent 项目：构建清理计划 / 执行清理（执行走系统回收站，可还原）
   ipcMain.handle(
     'agent-projects:cleanTemp',
-    async (_e, options?: { yes?: boolean }) => {
-      const args = ['clean-temp'];
-      if (options?.yes) args.push('--yes');
-      return parseSummary(await runScanner(args));
+    async (_e, options?: CleanTempOptions): Promise<CleanTempResult> => {
+      // 计划与执行必须用同一个项目范围：执行时再全量扫一遍既慢，也可能把
+      // 范围外项目的新计划混进来（虽然会被 paths 白名单挡住，但用户看到
+      // 的「N 项未处理」会莫名其妙）。
+      const plan = await runCleanPlan(options?.projectPaths);
+
+      if (!options?.yes) {
+        return { plan, trashed: [], failed: [], freedBytes: 0 };
+      }
+      if (plan.error) {
+        throw new Error(plan.message || '无法构建清理计划');
+      }
+
+      // 以本次重扫的计划为准：渲染层传来的路径必须仍在计划里。
+      // 一是防注入（渲染进程被攻破也不能删任意路径），二是防 TOCTOU
+      // （计划生成到执行之间目录被替换成别的）。
+      const selection = selectCleanPaths(plan, options.paths ?? [], !!options.includeRisky);
+
+      const trashed: string[] = [];
+      const failed: { path: string; error: string }[] = selection.rejected.map((item) => ({
+        path: item.path,
+        error: item.error,
+      }));
+      let freedBytes = 0;
+
+      for (const item of selection.allowed) {
+        try {
+          // 进系统回收站，用户随时可以还原
+          await shell.trashItem(item.path);
+          trashed.push(item.path);
+          freedBytes += item.size;
+        } catch (error) {
+          failed.push({
+            path: item.path,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
+      return { plan: null, trashed, failed, freedBytes };
     }
   );
 

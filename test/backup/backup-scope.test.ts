@@ -30,10 +30,10 @@ const sampleData = {
 }
 
 describe('backup-scope 分组定义', () => {
-  it('暴露 8 个业务组，且不暴露同步标记与缓存表', () => {
+  it('暴露 7 个业务组（agentProjects 已移出：本机磁盘快照不参与跨机备份），且不暴露同步标记与缓存表', () => {
     expect(BACKUP_GROUP_DEFINITIONS.map(g => g.id)).toEqual([
       'prompts', 'categories', 'aiConfigs', 'settings',
-      'github', 'skills', 'agentProjects', 'specs'
+      'github', 'skills', 'specs'
     ])
     const allFields = BACKUP_GROUP_DEFINITIONS.flatMap(g => g.fields)
     expect(allFields).not.toContain('syncTombstones')
@@ -45,20 +45,21 @@ describe('backup-scope 分组定义', () => {
     expect(getFieldsForScope(['aiConfigs'])).toEqual(['aiConfigs', 'quickOptimizationConfigs', 'aiHistory'])
   })
 
-  it('fullBackupScope 返回全部 8 组且不共享可变引用', () => {
+  it('fullBackupScope 返回全部 7 组且不共享可变引用', () => {
     const first = fullBackupScope()
     expect(first).toEqual([
       'prompts', 'categories', 'aiConfigs', 'settings',
-      'github', 'skills', 'agentProjects', 'specs'
+      'github', 'skills', 'specs'
     ])
     first.push('settings')
-    expect(fullBackupScope()).toHaveLength(8)
+    expect(fullBackupScope()).toHaveLength(7)
   })
 
   it('新增业务组各自绑定字段', () => {
     expect(getFieldsForScope(['github'])).toEqual(['githubProjects', 'githubCategories'])
     expect(getFieldsForScope(['skills'])).toEqual(['installedSkills', 'skillStoreSources'])
-    expect(getFieldsForScope(['agentProjects'])).toEqual(['agentProjects'])
+    // agentProjects 已废弃：分组定义里没有它，展开不出任何字段
+    expect(getFieldsForScope(['agentProjects'])).toEqual([])
     expect(getFieldsForScope(['specs'])).toEqual(['specOrigins', 'specLinks'])
   })
 
@@ -70,10 +71,10 @@ describe('backup-scope 分组定义', () => {
 })
 
 describe('backup-scope 推断与校验', () => {
-  it('从完整数据推断出全部 8 组', () => {
+  it('从完整数据推断出全部 7 组（agentProjects 不再算备份组）', () => {
     expect(inferScopeFromData(sampleData)).toEqual([
       'prompts', 'categories', 'aiConfigs', 'settings',
-      'github', 'skills', 'agentProjects', 'specs'
+      'github', 'skills', 'specs'
     ])
   })
 
@@ -106,6 +107,8 @@ describe('backup-scope 推断与校验', () => {
     expect(isBackupScope('prompts')).toBe(false)
     expect(isBackupScope(['prompts', 'unknown'])).toBe(false)
     expect(isBackupScope(['prompts', 'prompts'])).toBe(false)
+    // 旧备份文件里可能还带 agentProjects，必须仍能读出来，否则整份备份作废
+    expect(isBackupScope(['prompts', 'agentProjects'])).toBe(true)
     expect(hasAnyGroup([])).toBe(false)
     expect(hasAnyGroup(['prompts'])).toBe(true)
   })

@@ -108,12 +108,13 @@ describe('MysqlSyncClient.listDatabases', () => {
 })
 
 describe('buildSchemaStatements', () => {
-  it('生成三张表并带上表前缀', () => {
+  it('生成四张表并带上表前缀', () => {
     const statements = buildSchemaStatements('xiaoma_')
     expect(statements.map(item => item.table)).toEqual([
       'xiaoma_sync_meta',
       'xiaoma_sync_devices',
-      'xiaoma_sync_records'
+      'xiaoma_sync_records',
+      'xiaoma_agent_project_snapshots'
     ])
     for (const item of statements) {
       expect(item.sql).toContain(`CREATE TABLE IF NOT EXISTS \`${item.table}\``)
@@ -129,10 +130,17 @@ describe('buildSchemaStatements', () => {
     expect(records?.sql).toContain('PRIMARY KEY (`workspace_id`, `collection`, `record_key`)')
   })
 
+  it('快照表以设备为唯一键，一台机一行', () => {
+    const snapshots = buildSchemaStatements('x_').find(item => item.table.endsWith('agent_project_snapshots'))
+    expect(snapshots?.sql).toContain('`payload` LONGTEXT NOT NULL')
+    expect(snapshots?.sql).toContain('`content_hash` VARCHAR(80)')
+    expect(snapshots?.sql).toContain('PRIMARY KEY (`workspace_id`, `device_id`)')
+  })
+
   it('非法前缀被规范化，不会拼出注入语句', () => {
     const statements = buildSchemaStatements('`p`; DROP TABLE x;--')
     for (const item of statements) {
-      expect(item.table).toMatch(/^[A-Za-z0-9_]+sync_(meta|devices|records)$/)
+      expect(item.table).toMatch(/^[A-Za-z0-9_]+(sync_(meta|devices|records)|agent_project_snapshots)$/)
       expect(item.sql).not.toContain('DROP TABLE')
     }
   })
@@ -279,7 +287,7 @@ describe('MysqlSyncClient.testConnection', () => {
 })
 
 describe('MysqlSyncClient.ensureSchema', () => {
-  it('依次执行三条建表语句', async () => {
+  it('依次执行四条建表语句', async () => {
     const executed: string[] = []
     const connection = createFakeConnection(async sql => {
       executed.push(sql)
@@ -290,9 +298,15 @@ describe('MysqlSyncClient.ensureSchema', () => {
     const result = await client.ensureSchema(baseSettings, 'xiaoma_')
 
     expect(result.success).toBe(true)
-    expect(result.tables).toEqual(['xiaoma_sync_meta', 'xiaoma_sync_devices', 'xiaoma_sync_records'])
-    expect(executed).toHaveLength(3)
+    expect(result.tables).toEqual([
+      'xiaoma_sync_meta',
+      'xiaoma_sync_devices',
+      'xiaoma_sync_records',
+      'xiaoma_agent_project_snapshots'
+    ])
+    expect(executed).toHaveLength(4)
     expect(executed[0]).toContain('xiaoma_sync_meta')
+    expect(executed[3]).toContain('xiaoma_agent_project_snapshots')
     expect(connection.end).toHaveBeenCalled()
   })
 

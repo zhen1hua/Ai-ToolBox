@@ -203,7 +203,7 @@ export function renderWebPage(deviceName: string): string {
       if (res.status === 401) {
         token = '';
         localStorage.removeItem(TOKEN_KEY);
-        showPair('连接已失效，请重新扫码');
+        showPair('连接已失效，请重新扫描电脑上的二维码');
         return Promise.reject(new Error('unauthorized'));
       }
       return res.json();

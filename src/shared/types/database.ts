@@ -369,6 +369,11 @@ export interface WbSkillItem {
   categories?: string[];
   source?: string;
   tags?: string[];
+  /**
+   * 使用统计（接口 /skill/list 原样返回）：use_count=使用人数，install_count=安装量。
+   * 实测每条都带；用于卡片双数字展示与 use_count / install_count 排序。
+   */
+  use_stat?: { use_count?: number; install_count?: number };
 }
 
 /** 本地已下载技能库条目（索引式对接 H:\workbuddy，不复制文件） */
@@ -477,7 +482,14 @@ export type AgentScanTool =
 export interface AgentProject {
   id?: number;
   uuid: string;
+  /** 扫描器按目录名给的名字（WorkBuddy 会话目录会是 2026-11-14-12-12-28 这种） */
   name: string;
+  /**
+   * 用户或 AI 起的显示名（中文项目名）。
+   * 单独一个字段而不是直接改 name：扫描入库会对已存在记录做全字段覆盖（含 name），
+   * 直接改会被下次扫描打回目录名；扫描结果里不带本字段，所以它天然不会被覆盖。
+   */
+  custom_name?: string;
   path: string;
   tools: AgentScanTool[];
   size_bytes: number;
@@ -493,6 +505,55 @@ export interface AgentProject {
   createdAt: Date;
   updatedAt: Date;
 }
+
+/**
+ * 跨机总览用的「他机项目快照」——只读，不代表本机磁盘上有这个目录。
+ *
+ * 为什么单独开一个类型而不在 AgentProject 上加 deviceId：
+ * agentProjects 表的 path 是唯一索引，且 7 处业务（清理空项目/统计/搬家认亲/规范同步/
+ * Git 备份等）都默认「这表全是本机」。把别机记录塞进同一张表会全局误伤。
+ * 所以本机记录仍存 agentProjects 表，他机记录只走共享盘 + 内存态展示。
+ */
+export interface AgentRemoteProject {
+  /** 来源机器标识（hostname-xxxxxx，与商城主进程共用） */
+  deviceId: string;
+  /** 来源主机名，界面展示用 */
+  deviceName: string;
+  /** 该机器上的绝对路径（在本机打不开） */
+  path: string;
+  name: string;
+  /** 该机器上的显示名（用户/AI 起的中文名；没起过时等于 name） */
+  display_name?: string;
+  tools: AgentScanTool[];
+  size_bytes: number;
+  file_count?: number;
+  is_complete: boolean;
+  created: string;
+  modified: string;
+  git_origin?: string | null;
+  package_name?: string | null;
+}
+
+/** 每台机器在共享盘 .wb-sync/agent-projects/<deviceId>.json 写一份的快照 */
+export interface AgentRemoteSnapshot {
+  schemaVersion: 1;
+  deviceId: string;
+  deviceName: string;
+  /** 该机器最近一次扫描时间（ISO），用于界面提示数据新鲜度 */
+  scannedAt: string;
+  projects: AgentRemoteProject[];
+}
+
+/**
+ * 写跨机快照所需的最小字段集。
+ * 扫描结果 JSON 与 IndexedDB 记录都满足；比整个 AgentProject 轻，
+ * 也明确「只搬这些字段」——不会把 id/createdAt 这类本机元数据带出去。
+ */
+export type AgentProjectSnapshotInput = Pick<
+  AgentProject,
+  'name' | 'path' | 'tools' | 'size_bytes' | 'is_complete' | 'created' | 'modified'
+> &
+  Partial<Pick<AgentProject, 'file_count' | 'git_origin' | 'package_name' | 'custom_name'>>;
 
 // ─── 规范文件同步（三方合并）─────────────────────────────────────────────────
 

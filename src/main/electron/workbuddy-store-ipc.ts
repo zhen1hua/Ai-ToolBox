@@ -2,7 +2,8 @@
  * WorkBuddy 官方技能商城 IPC（主进程）
  *
  * 依据源项目 workbuddy-official.ts 移植：
- * - 复用本机 wb-switch 登录态（~/.wb-switch/accounts.json）的 access_token + domain
+ * - 复用本机配套软件（WorkBuddy Shift / 旧版 wb-switch）登录态的 access_token + domain
+ *   新版写 ~/.workbuddy-shift/accounts.json，旧版写 ~/.wb-switch/accounts.json，两处都读
  * - POST /skill/list        分页拉取技能目录（约 5.8 万条）
  * - POST /skill/download-url 取技能下载地址
  * - GET  下载并解压 skill zip → 本地技能目录
@@ -18,7 +19,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { getAgentTarget, type AgentTargetDef } from '../../shared/agent-targets';
 import { WB_CATEGORIES, wbCategoryLabel } from '../../shared/wb-categories';
+import {
+  enumerateBucket,
+  WB_ENUMERATE_DEFAULTS,
+  type WbBucketResult,
+  type WbEnumerateConfig,
+  type WbSkillItem,
+} from './wb-store-enumerate';
 import { appUserAgent } from './app-user-agent';
+import { machineId } from './machine-id';
+import {
+  canReuseEntry,
+  isCompleteLocalIndex,
+  needsStartupRebuild,
+  replaceLocalIndexFile,
+} from './local-index-refresh';
 
 /** promisify execFile：Everything es.exe 查询用 */
 const execFileAsync = promisify(execFile);
@@ -35,27 +50,14 @@ interface WbAccount {
   expiresAt?: number;
   email?: string | null;
   nickname?: string;
-  /** wb-switch 标记：refresh token 已被服务端吊销，需要重新登录 */
+  /** 配套软件标记：refresh token 已被服务端吊销，需要重新登录 */
   needs_relogin?: boolean;
   needs_relogin_reason?: string;
   enterpriseName?: string | null;
   refreshedAt?: number;
 }
 
-interface WbSkillItem {
-  skill_id: string;
-  name: string;
-  display_name_zh?: string;
-  display_name_en?: string;
-  description?: string;
-  description_zh?: string;
-  version?: string;
-  icon?: string;
-  lifecycle_status?: string;
-  category?: string;
-  categories?: string[];
-  tags?: string[];
-}
+// WbSkillItem 类型已迁移到 ./wb-store-enumerate（顶部 import type），字段保持一致
 
 /** 推给渲染层的账号信息 */
 export interface WbAccountInfo {
@@ -259,10 +261,48 @@ function homeDir(): string {
 }
 
 function accountsPath(): string {
-  return path.join(homeDir(), '.wb-switch', 'accounts.json');
+  return path.join(wbStateDir(), 'accounts.json');
 }
 
-/** 账号偏好：本机选过的账号优先用（存在 userData，不污染 wb-switch 自己的数据） */
+/**
+ * 配套软件状态目录（按优先级）：新版 WorkBuddy Shift → 旧版 wb-switch。
+ * 2026-12 起配套软件改名 WorkBuddy Shift，数据目录也从 ~/.wb-switch 迁到
+ * ~/.workbuddy-shift；旧目录可能还在（旧版残留），所以两处都要认。
+ */
+const WB_STATE_DIR_NAMES = ['.workbuddy-shift', '.wb-switch'] as const;
+
+function isDir(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** 当前生效的状态目录：优先新版；都不存在时返回新版路径（写入时会自动创建） */
+function wbStateDir(): string {
+  for (const name of WB_STATE_DIR_NAMES) {
+    const dir = path.join(homeDir(), name);
+    if (isDir(dir)) return dir;
+  }
+  return path.join(homeDir(), WB_STATE_DIR_NAMES[0]);
+}
+
+/**
+ * 状态目录候选（按优先级）。
+ * 读账号时逐个尝试，不以「目录是否存在」预筛——目录在、文件被删的情况下
+ * 也应该继续看下一个候选。
+ */
+function wbStateDirs(): string[] {
+  return WB_STATE_DIR_NAMES.map((name) => path.join(homeDir(), name));
+}
+
+/** 登录态缺失时的提示路径（两个候选都列出来，用户按提示能直接找到） */
+function accountsHint(): string {
+  return WB_STATE_DIR_NAMES.map((name) => `~/${name}/accounts.json`).join(' 或 ');
+}
+
+/** 账号偏好：本机选过的账号优先用（存在 userData，不污染配套软件自己的数据） */
 function preferredAccountFile(): string {
   return path.join(app.getPath('userData'), 'workbuddy-account.json');
 }
@@ -284,31 +324,74 @@ let accountsMtimeMs = 0;
 /** 运行期确认可用的账号（选过账号后也清零） */
 let runtimePreferredId = '';
 
+/** 账号新鲜度：token 刷新时间优先，其次过期时间（用于两处目录合并时择优） */
+function accountFreshness(a: WbAccount): number {
+  return Math.max(a.refreshedAt ?? 0, a.expiresAt ?? 0);
+}
+
+/**
+ * 读取登录态：新版 ~/.workbuddy-shift 与旧版 ~/.wb-switch 都读，按 uid 合并。
+ *
+ * 为什么不能只读一个目录：
+ * - 只读新目录 → 用户还没升级配套软件时商城直接不可用；
+ * - 只读旧目录 → 新软件刷新后的 token 拿不到，旧 token 到期后整页报失效；
+ * - 两处都有同一账号时取「更新」的那条，避免用到旧目录里已被刷新的过期 token。
+ */
 function readAccounts(): WbAccount[] {
-  let raw: string;
+  const dirs = wbStateDirs();
+
   let mtime = 0;
-  try {
-    mtime = fs.statSync(accountsPath()).mtimeMs;
-    raw = fs.readFileSync(accountsPath(), 'utf8');
-  } catch {
-    throw new Error('未检测到 WorkBuddy 登录态（~/.wb-switch/accounts.json 不存在），请先登录 WorkBuddy');
+  let readAny = false;
+  let parseFailed = false;
+  const merged = new Map<string, WbAccount>();
+  const order: string[] = [];
+
+  for (const dir of dirs) {
+    const file = path.join(dir, 'accounts.json');
+    let raw: string;
+    try {
+      mtime = Math.max(mtime, fs.statSync(file).mtimeMs);
+      raw = fs.readFileSync(file, 'utf8');
+      readAny = true;
+    } catch {
+      continue;
+    }
+    let list: unknown;
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      parseFailed = true;
+      continue;
+    }
+    const arr = Array.isArray(list)
+      ? list
+      : Array.isArray((list as { accounts?: unknown })?.accounts)
+        ? ((list as { accounts: unknown[] }).accounts as unknown[])
+        : [];
+    for (const item of arr as WbAccount[]) {
+      if (!item || typeof item !== 'object') continue;
+      const key = accountKey(item);
+      const prev = merged.get(key);
+      if (!prev) {
+        merged.set(key, item);
+        order.push(key);
+      } else if (accountFreshness(item) > accountFreshness(prev)) {
+        merged.set(key, item);
+      }
+    }
+  }
+
+  if (!readAny) {
+    throw new Error(`未检测到 WorkBuddy 登录态（${accountsHint()} 不存在），请先登录 WorkBuddy`);
+  }
+  if (merged.size === 0 && parseFailed) {
+    throw new Error('WorkBuddy 登录态文件解析失败');
   }
   if (mtime !== accountsMtimeMs) {
     accountsMtimeMs = mtime;
     rejectedAccounts.clear();
   }
-  let list: unknown;
-  try {
-    list = JSON.parse(raw);
-  } catch {
-    throw new Error('WorkBuddy 登录态文件解析失败');
-  }
-  const arr = Array.isArray(list)
-    ? list
-    : Array.isArray((list as { accounts?: unknown })?.accounts)
-      ? ((list as { accounts: unknown[] }).accounts as unknown[])
-      : [];
-  return (arr as WbAccount[]).filter((a) => a && typeof a === 'object');
+  return order.map((key) => merged.get(key)!);
 }
 
 function readPreferredId(): string {
@@ -399,7 +482,7 @@ export function listAccounts(): WbAccountInfo[] {
 export function setActiveAccount(id: string): { ok: boolean; error?: string } {
   const all = readAccounts();
   if (!all.some((a) => accountKey(a) === id)) {
-    return { ok: false, error: '账号不存在，可能已在 wb-switch 中删除' };
+    return { ok: false, error: '账号不存在，可能已在 WorkBuddy Shift 中删除' };
   }
   writePreferredId(id);
   rejectedAccounts.delete(id);
@@ -526,25 +609,29 @@ async function wbRequest<T>(endpoint: string, body: Record<string, unknown>): Pr
   );
 }
 
-/** 分页拉取目录（可选按分类筛选 + 换序，服务端支持 categories 数组与 sort_by） */
+/** 分页拉取目录（可选按分类筛选 + 换序 + keyword 切片，服务端支持 categories/sort_by/keyword） */
 async function listSkills(
   pageNum: number,
   pageSize: number,
   categories?: string[],
-  sortBy?: string
+  sortBy?: string,
+  keyword?: string
 ): Promise<{
   total: number;
   skills: WbSkillItem[];
 }> {
   // 服务端实测：分页参数名是 page（不是 pageNum，传 pageNum 会被忽略、恒返回第 1 页）；
   // pageSize 硬上限 20（传更大值实际仍返回 20 条）；total_count 封顶 10000；
-  // 页码上限 500，超出返回空数组。sort_by 支持 updated_at / use_count 换序。
+  // 页码上限 500，超出返回空数组。sort_by 支持 updated_at / use_count / score 换序。
+  // keyword 为模糊全文匹配（名字+描述），返回真实总数（<10000 时可信），支持空格 AND。
   const size = Math.max(1, Math.min(Math.trunc(pageSize) || 20, 20));
   const page = Math.max(1, Math.trunc(pageNum) || 1);
   const body: Record<string, unknown> = { page, pageSize: size };
   const cats = (categories ?? []).filter((c) => typeof c === 'string' && c.trim() !== '');
   if (cats.length > 0) body.categories = cats;
   if (sortBy) body.sort_by = sortBy;
+  const kw = (keyword ?? '').trim();
+  if (kw !== '') body.keyword = kw;
 
   const data = await wbRequest<{ total_count?: number; skills?: WbSkillItem[] }>(
     '/skill/list',
@@ -564,9 +651,9 @@ interface WbCategoryCountsCache {
   counts: Record<string, number>;
 }
 
-/** 分类计数缓存文件放在 ~/.wb-switch 下，与登录态同目录 */
+/** 分类计数缓存文件放在配套软件状态目录下，与登录态同目录 */
 function categoryCountsCachePath(): string {
-  return path.join(homeDir(), '.wb-switch', 'category-counts.json');
+  return path.join(wbStateDir(), 'category-counts.json');
 }
 
 /** 本地日期 YYYY-MM-DD（不用 toISOString，避免 UTC 时区导致跨天判断偏差） */
@@ -1141,30 +1228,8 @@ const CLAIM_TTL_MS = 15 * 60 * 1000;
 /** 枚举锁有效期 */
 const CATALOG_LOCK_TTL_MS = 30 * 60 * 1000;
 
-let cachedMachineId = '';
-/** 本机标识（跨重启稳定），写入 userData，不参与同步 */
-function machineId(): string {
-  if (cachedMachineId) return cachedMachineId;
-  const file = path.join(app.getPath('userData'), 'machine-id.txt');
-  try {
-    const v = fs.readFileSync(file, 'utf8').trim();
-    if (v) {
-      cachedMachineId = v;
-      return v;
-    }
-  } catch {
-    /* 首次运行 */
-  }
-  const id = `${os.hostname().replace(/[^\w.-]/g, '_')}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, id, 'utf8');
-  } catch {
-    /* 写不进去就用内存值，仅本次有效 */
-  }
-  cachedMachineId = id;
-  return id;
-}
+// 本机标识抽到 machine-id.ts：Agent 项目跨机快照必须与商城共用同一个 ID，
+// 否则「排除自己」失效，自己的数据会被当成别人的展示出来。
 
 /** done.jsonl 的一行 */
 interface WbDoneRecord {
@@ -1325,88 +1390,9 @@ export async function readSyncStats(root: string): Promise<WbSyncStats> {
 }
 
 // ─── 全量枚举 + 指纹去重（一键下载整个商店）─────────────────────────────────
-
-/** 服务端硬限制：单页 20 条、页码上限 500 → 单次查询最多 10000 条 */
-const WB_PAGE_SIZE = 20;
-const WB_MAX_PAGES = 500;
-/** 单桶可达上限 */
-const WB_BUCKET_LIMIT = WB_PAGE_SIZE * WB_MAX_PAGES;
-
-/** 单桶枚举结果 */
-interface WbBucketResult {
-  skills: WbSkillItem[];
-  /** 服务端报告的总数（可能被 10000 封顶） */
-  total: number;
-  /** 是否撞到接口上限（该桶可能仍有未取到的技能） */
-  saturated: boolean;
-}
-
-/**
- * 枚举单个「桶」（一个分类，或全局）。
- * 商城 pageSize 硬上限 20、页码上限 500，所以单桶单次排序最多 10000 条。
- * 服务端支持 sort_by 换序（默认序 / updated_at / use_count 三种顺序互不相同），
- * 对超限的桶换序再取，能显著扩大覆盖面。
- */
-async function enumerateBucketOnce(
-  categories: string[] | undefined,
-  sortBy?: string
-): Promise<{ skills: WbSkillItem[]; total: number }> {
-  const skills: WbSkillItem[] = [];
-  const seen = new Set<string>();
-  let page = 1;
-  let reportedTotal = Number.POSITIVE_INFINITY;
-
-  while (page <= WB_MAX_PAGES && skills.length < reportedTotal) {
-    let r: { total: number; skills: WbSkillItem[] };
-    try {
-      r = await listSkills(page, WB_PAGE_SIZE, categories, sortBy);
-    } catch (e) {
-      // 首页失败向上抛（该桶整体失败）；中途失败保留已取到的部分
-      if (page === 1) throw e;
-      break;
-    }
-    reportedTotal = r.total;
-    let added = 0;
-    for (const s of r.skills) {
-      if (!s?.skill_id || seen.has(s.skill_id)) continue;
-      seen.add(s.skill_id);
-      skills.push(s);
-      added++;
-    }
-    if (added === 0) break; // 无增量，防死循环
-    if (r.skills.length < WB_PAGE_SIZE) break; // 已到末页
-    page++;
-  }
-
-  return { skills, total: reportedTotal === Number.POSITIVE_INFINITY ? 0 : reportedTotal };
-}
-
-/** 换序取数用的排序字段；undefined = 服务端默认序 */
-const WB_SORT_ORDERS: (string | undefined)[] = [undefined, 'updated_at', 'use_count'];
-
-async function enumerateBucket(categories?: string[]): Promise<WbBucketResult> {
-  const merged = new Map<string, WbSkillItem>();
-  let reportedTotal = 0;
-  let hitCap = false;
-
-  for (const sortBy of WB_SORT_ORDERS) {
-    const pass = await enumerateBucketOnce(categories, sortBy);
-    reportedTotal = Math.max(reportedTotal, pass.total);
-    for (const s of pass.skills) if (!merged.has(s.skill_id)) merged.set(s.skill_id, s);
-    // 这一轮没取满 10000，说明该桶已被完整枚举，换序没有增量
-    if (pass.skills.length < WB_BUCKET_LIMIT) break;
-    hitCap = true;
-  }
-
-  const skills = [...merged.values()];
-  // 撞过上限且合并后超过单次上限 → 说明该桶确实多于 1 万条，且仍可能没取全
-  const saturated = hitCap && skills.length > WB_BUCKET_LIMIT;
-  return {
-    skills,
-    total: Math.max(reportedTotal, skills.length),
-    saturated,
-  };
-}
+// 枚举核心（分片 + 换序 + keyword 切片补漏）已抽到 ./wb-store-enumerate（纯算法、可单测）。
+// 服务端硬限制：单页 20 条、页码上限 500、单次查询 total_count 封顶 10000。
+// 这里保留：缓存、跨机锁、进度上报与 IPC 编排。
 
 /** 目录缓存（当日有效）：避免每次一键下载都花十几分钟重新枚举 */
 interface WbCatalogCache {
@@ -1417,19 +1403,32 @@ interface WbCatalogCache {
   machine?: string;
   /** 枚举完成时间 */
   builtAt?: number;
+  /** true = 尚未枚举完的中间快照（中断/进行中落盘），下次可先用作部分清单 */
+  partial?: boolean;
 }
 
 function catalogCachePath(root?: string): string {
   // 配置了技能根目录（通常是 Z 盘共享盘）就放共享位置，多台机共用一份清单
   if (root && root.trim()) return syncPaths(root.trim()).catalog;
-  return path.join(homeDir(), '.wb-switch', 'skill-catalog.json');
+  return path.join(wbStateDir(), 'skill-catalog.json');
+}
+
+/** 缓存可用性判定（纯函数，可单测）：仅当日、非空、非 partial 的完整缓存可用。 */
+export function isUsableCatalogCache(
+  data: WbCatalogCache | null,
+  today = localDateKey()
+): data is WbCatalogCache {
+  if (!data || data.date !== today || !Array.isArray(data.skills) || data.skills.length === 0) {
+    return false;
+  }
+  // 深度枚举动辄数小时，中途落盘的 partial 缓存不完整——必须重新枚举，
+  // 否则会把半份清单当全量下载且无从告知用户。
+  return data.partial !== true;
 }
 
 async function readCatalogCache(cacheFile: string): Promise<WbCatalogCache | null> {
   const data = await readJsonFile<WbCatalogCache>(cacheFile);
-  if (!data || data.date !== localDateKey() || !Array.isArray(data.skills)) return null;
-  if (data.skills.length === 0) return null;
-  return data;
+  return isUsableCatalogCache(data) ? data : null;
 }
 
 async function writeCatalogCache(cacheFile: string, entry: WbCatalogCache): Promise<void> {
@@ -1453,6 +1452,7 @@ async function writeCatalogCache(cacheFile: string, entry: WbCatalogCache): Prom
         saturated: entry.saturated,
         machine: entry.machine,
         builtAt: entry.builtAt,
+        partial: entry.partial ?? false,
       }),
       'utf8'
     );
@@ -1507,6 +1507,8 @@ export interface WbCatalogResult {
   cached: boolean;
   /** 实际枚举耗时 */
   elapsedMs: number;
+  /** true = 来自尚未枚举完的中间快照 */
+  partial?: boolean;
 }
 
 /**
@@ -1516,9 +1518,12 @@ export interface WbCatalogResult {
  * 直接全量翻页永远只能拿到前 1 万条 —— 这就是「一键下载只下 1 万个、
  * 再点还是同一万个」的根因。
  *
- * 解法：按 15 个官方分类逐个分片查询（各分片独立计数，互不挤占 10000 额度），
- * 再按 skill_id 去重合并；另有全局桶兜底（分类字段缺失的极端情况）。
- * 实测 15 片去重后 62,469 个技能，且所有技能都至少有一个分类。
+ * 解法（两步）：
+ * 1. 按 15 个官方分类逐个分片查询（各分片独立计数，互不挤占 10000 额度），
+ *    每片再按 4 种排序换序取数去重合并；另有全局桶兜底（分类字段缺失的极端情况）；
+ * 2. 仍顶到上限的分片（服务端有 6 个分类已超 1 万条），用 keyword 单字符切片补漏
+ *    （字符集从语料动态收集，按新条目产出率优先续页，详见 ./wb-store-enumerate）。
+ * 实测（2026-12-05）：分类计数之和已达 108,167 且 6 个分类顶到 10000，仅靠分片覆盖不了。
  */
 export async function enumerateAllSkills(
   categories?: string[],
@@ -1527,6 +1532,8 @@ export async function enumerateAllSkills(
     /** 技能根目录：传入则清单缓存落在该盘的 .wb-sync 下，与其它电脑共用 */
     rootDir?: string;
     onProgress?: (done: number, total: number, label: string) => void;
+    /** 枚举参数覆盖（测试/调优用；默认走 WB_ENUMERATE_DEFAULTS） */
+    config?: Partial<WbEnumerateConfig>;
   }
 ): Promise<WbCatalogResult> {
   const t0 = Date.now();
@@ -1543,6 +1550,7 @@ export async function enumerateAllSkills(
         saturated: Array.isArray(cached.saturated) ? cached.saturated : [],
         cached: true,
         elapsedMs: Date.now() - t0,
+        partial: cached.partial === true,
       };
     }
     // 共享盘上另一台机正在枚举：等它写完直接复用，避免重复打接口
@@ -1557,6 +1565,7 @@ export async function enumerateAllSkills(
             saturated: Array.isArray(waited.saturated) ? waited.saturated : [],
             cached: true,
             elapsedMs: Date.now() - t0,
+            partial: waited.partial === true,
           };
         }
       }
@@ -1588,10 +1597,24 @@ async function enumerateAndCache(
   categories: string[] | undefined,
   cacheFile: string,
   isFullStore: boolean,
-  opts: { force?: boolean; rootDir?: string; onProgress?: (done: number, total: number, label: string) => void } | undefined,
+  opts: {
+    force?: boolean;
+    rootDir?: string;
+    onProgress?: (done: number, total: number, label: string) => void;
+    config?: Partial<WbEnumerateConfig>;
+  } | undefined,
   releaseLock: (() => Promise<void>) | undefined,
   t0: number
 ): Promise<WbCatalogResult> {
+  const cfg: WbEnumerateConfig = { ...WB_ENUMERATE_DEFAULTS, ...opts?.config };
+  const listFn = (args: {
+    page: number;
+    pageSize: number;
+    categories?: string[];
+    sortBy?: string;
+    keyword?: string;
+  }) => listSkills(args.page, args.pageSize, args.categories, args.sortBy, args.keyword);
+
   const buckets: { key: string; cats?: string[] }[] = isFullStore
     ? [
         ...WB_CATEGORIES.map((c) => ({ key: c.key, cats: [c.key] })),
@@ -1604,27 +1627,58 @@ async function enumerateAndCache(
   const saturated: string[] = [];
   let finished = 0;
   let cursor = 0;
+  // 4 个 worker 并发完成桶，写入必须串行：writeCatalogCache 内部用同一个
+  // tmp 文件（cacheFile.tmp-machineId），并发写会互相覆盖且旧快照可能最后
+  // rename 回来。用 Promise 链排队，最后 await 完整版。
+  let cacheWriteChain: Promise<void> = Promise.resolve();
+
+  /** 每完成一个桶就落盘当日缓存：中断/崩溃后至少保住已枚举的部分 */
+  const flushCache = (partial: boolean) => {
+    if (!isFullStore) return;
+    const snapshot = [...merged.values()];
+    const sat = [...saturated];
+    cacheWriteChain = cacheWriteChain.then(() =>
+      writeCatalogCache(cacheFile, {
+        date: localDateKey(),
+        skills: snapshot,
+        saturated: sat,
+        machine: machineId(),
+        builtAt: Date.now(),
+        partial,
+      })
+    );
+  };
 
   const worker = async () => {
     while (true) {
       const i = cursor++;
       if (i >= totalBuckets) return;
       const b = buckets[i];
+      const label = wbCategoryLabel(b.key) || b.key;
       try {
-        const res = await enumerateBucket(b.cats);
+        const res = await enumerateBucket(listFn, b.cats, cfg, (sliceLabel) => {
+          // 切片阶段进度：桶数不变，仅刷新 label，避免进度条长时间不动
+          opts?.onProgress?.(finished, totalBuckets, `${label} · ${sliceLabel}`);
+        });
         for (const s of res.skills) {
           if (!merged.has(s.skill_id)) merged.set(s.skill_id, s);
         }
         if (res.saturated) saturated.push(b.key);
+        if (res.gaps.length > 0) {
+          console.warn(
+            `[WorkBuddy] 分类 ${b.key} 深度枚举完成，仍有 ${res.gaps.length} 个切片未能穷尽（接口上限/预算）`
+          );
+        }
+        flushCache(finished + 1 < totalBuckets);
       } catch (e) {
         // 单个分类失败不影响其它分片
         console.warn(`[WorkBuddy] 分类 ${b.key} 枚举失败：`, e instanceof Error ? e.message : e);
       }
       finished++;
-      opts?.onProgress?.(finished, totalBuckets, wbCategoryLabel(b.key) || b.key);
+      opts?.onProgress?.(finished, totalBuckets, label);
     }
   };
-  // 并发 4：每个分类最多 3 轮换序，实测约 10 分钟（上万次请求）
+  // 并发 4：换序 + 切片动辄上万次请求，实测全程约 10 分钟～数小时（视饱和分片数量）
   try {
     await Promise.all(Array.from({ length: Math.min(4, totalBuckets) }, () => worker()));
   } finally {
@@ -1633,12 +1687,14 @@ async function enumerateAndCache(
 
   const skills = [...merged.values()];
   if (isFullStore) {
+    await cacheWriteChain; // 等所有中途快照写完，再写最终完整版
     await writeCatalogCache(cacheFile, {
       date: localDateKey(),
       skills,
       saturated,
       machine: machineId(),
       builtAt: Date.now(),
+      partial: false,
     });
   }
   return { skills, saturated, cached: false, elapsedMs: Date.now() - t0 };
@@ -1893,14 +1949,18 @@ interface LocalSkillIndexEntry {
   downloadedAt: number;
   hasSkillMd: boolean;
   mtimeMs: number;
+  /** _meta.json 字节数（增量指纹的一半） */
+  metaSize: number;
 }
 
 /** 索引缓存：进程内复用，避免重复扫描 4 万目录 */
-let localIndexCache: {
+interface LocalIndexCache {
   root: string;
   builtAt: number;
   entries: LocalSkillIndexEntry[];
-} | null = null;
+}
+
+let localIndexCache: LocalIndexCache | null = null;
 
 /**
  * 盘符自愈：配置里的盘符被改名/卸载时（例如 H: 改成 Z:），
@@ -1992,15 +2052,25 @@ async function readSkillEntry(
   cat: string
 ): Promise<LocalSkillIndexEntry | null> {
   try {
-    const meta = await readJsonFile<{
-      skillId?: unknown;
-      name?: unknown;
-      version?: unknown;
-      categories?: unknown;
-      source?: unknown;
-      downloadedAt?: unknown;
-      pkgHash?: unknown;
-    }>(path.join(dir, '_meta.json'));
+    const metaFile = path.join(dir, '_meta.json');
+    // stat 一次同时拿「是否存在」+ 增量指纹（mtime/size），替代单独的 pathExists
+    let metaStat: import('node:fs').Stats | null = null;
+    try {
+      metaStat = await fsp.stat(metaFile);
+    } catch {
+      metaStat = null;
+    }
+    const meta = metaStat
+      ? await readJsonFile<{
+          skillId?: unknown;
+          name?: unknown;
+          version?: unknown;
+          categories?: unknown;
+          source?: unknown;
+          downloadedAt?: unknown;
+          pkgHash?: unknown;
+        }>(metaFile)
+      : null;
 
     const plugin = await readJsonFile<{
       name?: unknown;
@@ -2037,7 +2107,8 @@ async function readSkillEntry(
       pkgHash: txt(meta?.pkgHash),
       downloadedAt: typeof meta?.downloadedAt === 'number' ? meta.downloadedAt : 0,
       hasSkillMd,
-      mtimeMs: 0,
+      mtimeMs: metaStat ? metaStat.mtimeMs : 0,
+      metaSize: metaStat ? metaStat.size : 0,
     };
   } catch {
     return null;
@@ -2113,7 +2184,50 @@ async function enumerateSkillDirsViaEverything(root: string): Promise<string[] |
 }
 
 /** 扫描本地技能库根目录，构建索引（并发） */
-async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
+/**
+ * 增量索引：若某目录的上次条目存在且 `_meta.json` 指纹（mtime+size）未变，
+ * 复用上次解析结果，省掉该目录的 plugin.json 读取与 SKILL.md 探测。
+ * `_meta.json` 由下载流程写入（含 pkgHash/版本），是技能内容变更最可靠的信号；
+ * 仅有 SKILL.md 正文改动（_meta.json 不变）不会触发重读，可接受。
+ * 指纹变化或无上次条目时返回 null，由调用方走完整 readSkillEntry。
+ */
+async function reuseIfUnchanged(
+  dir: string,
+  oldByDir: Map<string, LocalSkillIndexEntry> | null,
+  cat: string
+): Promise<LocalSkillIndexEntry | null> {
+  if (!oldByDir || oldByDir.size === 0) return null;
+  const prev = oldByDir.get(dir.toLowerCase());
+  if (!prev) return null;
+  let st: import('node:fs').Stats;
+  try {
+    st = await fsp.stat(path.join(dir, '_meta.json'));
+  } catch {
+    return null; // _meta.json 消失/不可访问，走完整读取让其自然判空
+  }
+  if (canReuseEntry(prev, { mtimeMs: st.mtimeMs, metaSize: st.size })) {
+    return { ...prev, categoryDir: cat };
+  }
+  return null;
+}
+
+/** 并发解析候选目录，优先复用指纹未变的上次条目（增量核心） */
+async function readEntriesWithReuse(
+  dirs: { dir: string; folder: string; cat: string }[],
+  oldByDir: Map<string, LocalSkillIndexEntry> | null,
+  concurrency: number
+): Promise<(LocalSkillIndexEntry | null)[]> {
+  return runPool(dirs, concurrency, async (d) => {
+    const reused = await reuseIfUnchanged(d.dir, oldByDir, d.cat);
+    if (reused) return reused;
+    return readSkillEntry(d.dir, d.folder, d.cat);
+  });
+}
+
+async function buildLocalIndex(
+  root: string,
+  prevEntries?: LocalSkillIndexEntry[]
+): Promise<LocalSkillIndexEntry[]> {
   const entries: LocalSkillIndexEntry[] = [];
   const seenDir = new Set<string>();
   const push = (e: LocalSkillIndexEntry | null) => {
@@ -2123,6 +2237,13 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
     seenDir.add(key);
     entries.push(e);
   };
+  // 增量索引：按目录建上次条目映射，供指纹未变时复用
+  const oldByDir = new Map<string, LocalSkillIndexEntry>();
+  if (Array.isArray(prevEntries)) {
+    for (const prev of prevEntries) {
+      if (prev && typeof prev.dir === 'string') oldByDir.set(prev.dir.toLowerCase(), prev);
+    }
+  }
   if (!(await pathExists(root))) return entries;
 
   const rootLow = root.toLowerCase();
@@ -2145,7 +2266,7 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
       dir,
       cat: catOf(dir),
     }));
-    const part = await runPool(dirs, 48, (d) => readSkillEntry(d.dir, d.folder, d.cat));
+    const part = await readEntriesWithReuse(dirs, oldByDir, 48);
     for (const p of part) push(p);
     return entries;
   }
@@ -2172,16 +2293,20 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
     }
     if (skillDirs.length === 0) continue;
 
-    const dirs = skillDirs.map((folder) => ({ folder, dir: path.join(catPath, folder) }));
-    const part = await runPool(dirs, 48, (d) => readSkillEntry(d.dir, d.folder, cat));
+    const dirs = skillDirs.map((folder) => ({
+      folder,
+      dir: path.join(catPath, folder),
+      cat,
+    }));
+    const part = await readEntriesWithReuse(dirs, oldByDir, 48);
     for (const p of part) push(p);
   }
 
   // 平铺技能：{root}/{技能}（单技能安装无分类）
   const flatDirs = categoryDirs
     .filter((name) => name !== '.downloads')
-    .map((folder) => ({ folder, dir: path.join(root, folder) }));
-  const flatPart = await runPool(flatDirs, 48, (d) => readSkillEntry(d.dir, d.folder, ''));
+    .map((folder) => ({ folder, dir: path.join(root, folder), cat: '' }));
+  const flatPart = await readEntriesWithReuse(flatDirs, oldByDir, 48);
   for (const p of flatPart) push(p);
 
   // 兜底：上面固定层级全部落空时，可能存在额外嵌套（如 {root}/skill/{分类}/{技能}，
@@ -2265,8 +2390,11 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
   // 统一并发读取候选（几万个目录时串行 await 会直接卡死）
   // 网络盘单文件读延迟约 150-200ms，串行/低并发会让 4 万目录扫上十几分钟，
   // 这里用较高并发摊平延迟（首轮完成后会落盘缓存，后续秒开）。
-  const firstPass = await runPool(candidates, 96, (c) =>
-    readSkillEntry(c.dir, path.basename(c.dir), c.cat)
+  // 走增量：指纹未变的目录复用上次条目。
+  const firstPass = await readEntriesWithReuse(
+    candidates.map((c) => ({ dir: c.dir, folder: path.basename(c.dir), cat: c.cat })),
+    oldByDir,
+    96
   );
   const misses: { dir: string; cat: string; depth: number }[] = [];
   firstPass.forEach((entry, i) => {
@@ -2292,8 +2420,10 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
         .map((d) => ({ dir: path.join(m.dir, d.name), cat: path.basename(m.dir) }));
     });
     const flat = deeper.flat();
-    const secondPass = await runPool(flat, 48, (c) =>
-      readSkillEntry(c.dir, path.basename(c.dir), c.cat)
+    const secondPass = await readEntriesWithReuse(
+      flat.map((c) => ({ dir: c.dir, folder: path.basename(c.dir), cat: c.cat })),
+      oldByDir,
+      48
     );
     for (const p3 of secondPass) push(p3);
   }
@@ -2302,8 +2432,7 @@ async function buildLocalIndex(root: string): Promise<LocalSkillIndexEntry[]> {
 }
 
 /** 索引缓存文件（落盘，避免每次启动重扫 4 万目录）
- *  v3：buildLocalIndex 新增平铺技能(root/{skillId})扫描，旧 v2 缓存缺平铺项，需失效重建。 */
-const INDEX_CACHE_VERSION = 3;
+ *  缓存版本统一由 local-index-refresh.LOCAL_INDEX_VERSION 定义。 */
 
 function indexCacheFile(): string {
   try {
@@ -2313,35 +2442,68 @@ function indexCacheFile(): string {
   }
 }
 
-async function readDiskIndex(root: string): Promise<typeof localIndexCache> {
+type LocalIndexSnapshot = LocalIndexCache;
+
+/** 读正式索引（root 必须匹配，否则视为无索引） */
+async function readDiskIndex(root: string): Promise<LocalIndexSnapshot | null> {
   const data = await readJsonFile<{
     version?: number;
     root?: string;
     builtAt?: number;
     entries?: LocalSkillIndexEntry[];
   }>(indexCacheFile());
-  if (!data || data.version !== INDEX_CACHE_VERSION) return null;
-  if (data.root !== root) return null;
-  if (!Array.isArray(data.entries) || data.entries.length === 0) return null;
-  return { root, builtAt: data.builtAt ?? 0, entries: data.entries };
+  if (!data || typeof data.root !== 'string') return null;
+  if (!isCompleteLocalIndex<LocalSkillIndexEntry>(data, { root })) return null;
+  return { root, builtAt: data.builtAt as number, entries: data.entries as LocalSkillIndexEntry[] };
 }
 
-async function writeDiskIndex(cache: NonNullable<typeof localIndexCache>): Promise<void> {
-  try {
-    await fsp.mkdir(path.dirname(indexCacheFile()), { recursive: true });
-    await fsp.writeFile(
-      indexCacheFile(),
-      JSON.stringify({
-        version: INDEX_CACHE_VERSION,
-        root: cache.root,
-        builtAt: cache.builtAt,
-        entries: cache.entries,
-      }),
-      'utf8'
-    );
-  } catch {
-    /* 缓存写入失败不影响主流程 */
-  }
+/** 读正式索引（不校验 root，供启动时判断「上次索引」用） */
+async function readAnyDiskIndex(): Promise<LocalIndexSnapshot | null> {
+  const data = await readJsonFile<{
+    version?: number;
+    root?: string;
+    builtAt?: number;
+    entries?: LocalSkillIndexEntry[];
+  }>(indexCacheFile());
+  if (!data || typeof data.root !== 'string') return null;
+  if (!isCompleteLocalIndex<LocalSkillIndexEntry>(data, { root: data.root })) return null;
+  return {
+    root: data.root,
+    builtAt: data.builtAt as number,
+    entries: data.entries as LocalSkillIndexEntry[],
+  };
+}
+
+/**
+ * 双缓冲写：所有写操作串行，避免「启动后台刷新」与「手动重新扫描」同时写
+ * 同一个 staging 文件，旧快照最后覆盖完整版。
+ */
+let indexWriteChain: Promise<void> = Promise.resolve();
+
+async function writeDiskIndex(cache: LocalIndexSnapshot): Promise<void> {
+  indexWriteChain = indexWriteChain.catch(() => undefined).then(async () => {
+    try {
+      await fsp.mkdir(path.dirname(indexCacheFile()), { recursive: true });
+      await replaceLocalIndexFile<LocalSkillIndexEntry>(indexCacheFile(), cache, {
+        writeFile: (file, data, encoding) =>
+          fsp.writeFile(file, data, { encoding: encoding as BufferEncoding }),
+        rename: (from, to) => fsp.rename(from, to),
+      });
+    } catch (error) {
+      // 写入失败不影响主流程，旧索引继续可用
+      console.warn('[local-index] 索引落盘失败，保留上一次索引:', error);
+    }
+  });
+  return indexWriteChain;
+}
+
+/** 所有「重建」任务串行：启动后台刷新与手动扫描互不踩踏 */
+let indexBuildChain: Promise<unknown> = Promise.resolve();
+
+function enqueueIndexBuild<T>(task: () => Promise<T>): Promise<T> {
+  const run = indexBuildChain.then(task, task);
+  indexBuildChain = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 async function getLocalIndex(root: string, force = false): Promise<LocalSkillIndexEntry[]> {
@@ -2356,10 +2518,46 @@ async function getLocalIndex(root: string, force = false): Promise<LocalSkillInd
     }
   }
 
-  const entries = await buildLocalIndex(root);
-  localIndexCache = { root, builtAt: Date.now(), entries };
-  await writeDiskIndex(localIndexCache);
-  return entries;
+  return enqueueIndexBuild(async () => {
+    // 排队期间可能已被启动刷新/另一次扫描重建，重新确认再决定是否真扫
+    if (!force) {
+      const disk = await readDiskIndex(root);
+      if (disk) {
+        localIndexCache = disk;
+        return disk.entries;
+      }
+    }
+    const prev = await readDiskIndex(root);
+    const entries = await buildLocalIndex(root, prev?.entries);
+    const snapshot: LocalIndexSnapshot = { root, builtAt: Date.now(), entries };
+    await writeDiskIndex(snapshot);
+    if (!localIndexCache || localIndexCache.root === root) localIndexCache = snapshot;
+    return entries;
+  });
+}
+
+/**
+ * 启动时后台刷新：沿用「上次索引」的 root 重建，当天已完成则不重复。
+ * 全程不阻塞窗口；重建失败时旧索引原封不动。
+ */
+export async function refreshLocalIndexOnStartup(): Promise<void> {
+  const last = await readAnyDiskIndex();
+  if (!last) return; // 首次安装没有上次索引，交给首次进入页面时常规扫描
+  if (!needsStartupRebuild(last, { now: Date.now(), root: last.root })) return;
+
+  await enqueueIndexBuild(async () => {
+    // 排队期间可能已被扫描重建，二次检查
+    const latest = await readAnyDiskIndex();
+    if (latest && !needsStartupRebuild(latest, { now: Date.now(), root: last.root })) {
+      if (!localIndexCache) localIndexCache = latest;
+      return;
+    }
+    const entries = await buildLocalIndex(last.root, last.entries);
+    if (entries.length === 0) return; // 空结果不覆盖旧索引
+    const snapshot: LocalIndexSnapshot = { root: last.root, builtAt: Date.now(), entries };
+    await writeDiskIndex(snapshot);
+    if (!localIndexCache || localIndexCache.root === last.root) localIndexCache = snapshot;
+  });
 }
 
 /** 只读已就绪的索引（内存 → 磁盘），不触发全量扫描 */
@@ -2547,9 +2745,21 @@ async function installToAgent(
 export function registerWorkbuddyStoreIpcHandlers(): void {
   ipcMain.handle(
     'workbuddy:listSkills',
-    async (_e, payload?: { pageNum?: number; pageSize?: number; categories?: string[] }) => {
+    async (_e, payload?: {
+      pageNum?: number;
+      pageSize?: number;
+      categories?: string[];
+      sortBy?: string;
+      keyword?: string;
+    }) => {
       const cats = Array.isArray(payload?.categories) ? payload!.categories! : undefined;
-      return listSkills(payload?.pageNum ?? 1, payload?.pageSize ?? 50, cats);
+      const sortBy = typeof payload?.sortBy === 'string' && payload!.sortBy!.trim() !== ''
+        ? payload!.sortBy!.trim()
+        : undefined;
+      const keyword = typeof payload?.keyword === 'string' && payload!.keyword!.trim() !== ''
+        ? payload!.keyword!.trim()
+        : undefined;
+      return listSkills(payload?.pageNum ?? 1, payload?.pageSize ?? 50, cats, sortBy, keyword);
     }
   );
 
@@ -2901,7 +3111,7 @@ export function registerWorkbuddyStoreIpcHandlers(): void {
     }
   });
 
-  /** 切换商城使用的账号（写本机偏好，不动 wb-switch 的数据） */
+  /** 切换商城使用的账号（写本机偏好，不动配套软件的数据） */
   ipcMain.handle('workbuddy:setAccount', async (_e, payload?: { id?: string }) => {
     const id = typeof payload?.id === 'string' ? payload.id : '';
     if (!id) throw new Error('缺少账号 ID');

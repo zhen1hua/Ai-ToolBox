@@ -360,8 +360,9 @@ export const SETTINGS_SYNC_REGISTRY: readonly SettingsSyncEntry[] = Object.freez
   entry('data-remote-store-cache', '远端商店缓存', 'runtime', 'indexeddb-store', 'indexeddb:remoteStoreCache', {
     reason: '服务端数据缓存，可重建', source: ['src/renderer/lib/services/base-database.service.ts']
   }),
-  entry('data-agent-projects', 'Agent 项目', 'data-sync', 'indexeddb-store', 'indexeddb:agentProjects', {
-    reason: '业务数据，由既有数据同步负责', source: ['src/renderer/lib/services/base-database.service.ts']
+  entry('data-agent-projects', 'Agent 项目', 'device-local', 'indexeddb-store', 'indexeddb:agentProjects', {
+    reason: '本机磁盘快照（path 只在本机有效）；跨机总览走共享盘 .wb-sync/agent-projects 只读汇总，不参与逐条合并',
+    source: ['src/renderer/lib/services/base-database.service.ts']
   }),
   entry('data-spec-origins', '规格来源', 'data-sync', 'indexeddb-store', 'indexeddb:specOrigins', {
     reason: '业务数据，由既有数据同步负责', source: ['src/renderer/lib/services/base-database.service.ts']
@@ -378,6 +379,7 @@ export const SETTINGS_SYNC_SCAN_EXCLUSIONS: readonly { locator: string; reason: 
   { locator: 'file:manifest.backup.json', reason: '云同步产物清单备份' },
   { locator: 'file:sync-manifest.json', reason: '云同步产物清单' },
   { locator: 'file:sync-manifest.backup.json', reason: '云同步产物清单备份' },
+  { locator: 'file:.next.json', reason: '索引双缓冲落盘的临时文件名（rename 前的中转），不是设置文件' },
   { locator: 'file:composer.json', reason: '项目扫描器识别第三方 PHP 项目的标记文件' },
   { locator: 'file:package.json', reason: '项目扫描器识别 Node 项目的标记文件 / 应用自身依赖清单' },
   { locator: 'file:plugin.json', reason: '第三方插件元数据' },
