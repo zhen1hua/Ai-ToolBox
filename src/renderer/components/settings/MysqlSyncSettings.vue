@@ -7,6 +7,14 @@
         <template v-else>
             <!-- 连接信息：主机、账号、库名与同步空间，保存后由主进程加密落盘 -->
             <UiPanel title="连接信息" description="多台电脑填同一个数据库和同一个工作区标识，即视为同一份数据；业务数据和用户配置都会随这条通道同步。">
+                <!-- 没有现成数据库的用户先来这里拿一个：申请完把主机、账号、库名填到下面
+                     对应的输入框里，表前缀和端口保持默认即可 -->
+                <div class="mysql-sync__dbhint mysql-sync__freedb">
+                    <span class="ui-help">还没有数据库？可以在 SQLPub 免费申请一个 MySQL 库，申请后把主机、用户名和库名填到下面对应位置。</span>
+                    <NButton text size="tiny" @click="handleOpenFreeDb">
+                        申请免费 MySQL（sqlpub.com）
+                    </NButton>
+                </div>
                 <NForm ref="formRef" :model="form" :rules="rules" label-placement="top" class="mysql-sync__form">
                     <NFormItem label="主机地址" path="host">
                         <NInput v-model:value="form.host" placeholder="127.0.0.1 或 db.example.com"
@@ -172,6 +180,18 @@ import UiSettingRow from '@/components/ui/UiSettingRow.vue';
 import { DEFAULT_MYSQL_SYNC_CONFIG, type MysqlSyncConfigInput } from '@shared/types/mysql-sync';
 import { mysqlSyncScheduler } from '@/lib/services/mysql-sync-scheduler';
 import { mysqlSyncService, type MysqlSyncLocalStatus, type MysqlSyncRunResult } from '@/lib/services/mysql-sync.service';
+import { openExternalUrl } from '@/lib/platform/shell';
+
+/** 免费 MySQL 申请入口：给没有现成数据库的用户一个能直接开始的地方 */
+const FREE_MYSQL_APPLY_URL = 'https://www.sqlpub.com/';
+
+/** 外链走系统浏览器；被拦或平台不支持时留在页面里说明，不静默失败 */
+async function handleOpenFreeDb(): Promise<void> {
+    const result = await openExternalUrl(FREE_MYSQL_APPLY_URL);
+    if (!result.success) {
+        message.error(result.error || '打不开外部链接，可在浏览器里访问 www.sqlpub.com');
+    }
+}
 
 const message = useMessage();
 
@@ -729,6 +749,13 @@ onUnmounted(() => {
     flex-direction: column;
     gap: 6px;
     margin-top: 4px;
+}
+
+/* 免费库申请入口在表单上方：左对齐、与下面表单的标签列对齐，按钮按内容宽度不撑满整行 */
+.mysql-sync__freedb {
+    margin: 0 0 12px;
+    align-items: flex-start;
+    text-align: left;
 }
 
 .mysql-sync__dblist {
