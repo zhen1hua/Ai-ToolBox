@@ -13,6 +13,7 @@
  */
 
 import {
+  applyCloudSyncTombstones,
   mergeCloudSyncData,
   type CloudSyncConflict,
   type CloudSyncDataSet,
@@ -265,7 +266,10 @@ export class MysqlSyncService {
       }
     }
 
-    const localData = exportResult.data
+    // 导出数据里的删除标记按 (collectionName, recordKey) 归并：同一记录被删过两次时
+    // 本机表里会留两条，直接送进 mergeCloudSyncData 会被判成「同步数据包含重复记录」，
+    // 整轮同步永远失败。云盘同步的 exportLocalData 也做了这一步，这里保持一致。
+    const localData = applyCloudSyncTombstones(exportResult.data)
     const state = await this.readState()
     const baseline = await this.readBaseline()
 
