@@ -3,7 +3,7 @@ import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick, h } from 'v
 import {
   NButton, NDataTable, NSpin, NEmpty, NTag,
   NModal, NInput, NInputNumber, useMessage, NSpace, NAlert, NPopconfirm, NProgress, NCheckboxGroup, NCheckbox,
-  NSelect,
+  NSelect, NDropdown,
   type DataTableColumns,
 } from 'naive-ui'
 import { NIcon } from 'naive-ui'
@@ -22,6 +22,7 @@ import { normalizeProjectScope } from '@shared/clean-plan-utils'
 import { DEFAULT_CLEAN_STALE_DAYS, cleanFreshHintText, isFreshCleanTarget } from '@shared/clean-freshness'
 import type { LocalFreshness, PrecheckResult, RemoteStatus } from '@shared/types/project-backup'
 import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
+import { toRepositoryWebUrl } from '@shared/repo-url'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
 
 const message = useMessage()
@@ -908,9 +909,21 @@ const columns = computed<DataTableColumns<AgentProjectRow>>(() => [
       return h(NSpace, { size: 4, wrap: false, align: 'center' }, {
         default: () => [
           h(
-            NButton,
-            { size: 'tiny', onClick: () => openFolder(row.path) },
-            { icon: () => h(Folder), default: () => '打开' }
+            NDropdown,
+            {
+              trigger: 'click',
+              placement: 'bottom-start',
+              options: openMenuOptions(),
+              onSelect: (key: string | number) => handleOpenSelect(String(key), row),
+            },
+            {
+              default: () =>
+                h(
+                  NButton,
+                  { size: 'tiny' },
+                  { icon: () => h(Folder), default: () => '打开' }
+                ),
+            }
           ),
           h(
             NButton,
@@ -987,6 +1000,58 @@ function handleUnstableColumnResize(
 
 function openFolder(path: string) {
   window.electronAPI?.agentProjects?.open(path)
+}
+
+/** 「打开」按钮的下拉项：项目目录 / 本地 git 备份目录 / 仓库网页。 */
+function openMenuOptions() {
+  return [
+    { label: '打开项目目录', key: 'project' },
+    { label: '打开本地 git 备份目录', key: 'backup' },
+    { label: '打开 GitHub 仓库地址', key: 'repo' },
+  ]
+}
+
+function handleOpenSelect(key: string, row: AgentProjectRow) {
+  if (key === 'project') {
+    openFolder(row.path)
+    return
+  }
+  if (key === 'backup') {
+    openBackupDir(row)
+    return
+  }
+  if (key === 'repo') {
+    openRepoPage(row)
+  }
+}
+
+/**
+ * 本地 git 备份目录（裸仓库）。
+ *
+ * 目录名带同名消歧哈希，规则在主进程，这里只取 overview 里算好的路径，
+ * 不自己拼——自己拼会在「两个项目同名」时指到别人的仓库。
+ */
+function openBackupDir(row: AgentProjectRow) {
+  const dir = pb.itemFor(row.path)?.localRepoDir
+  if (!dir) {
+    message.warning('这个项目还没有本地 git 备份，先在「Git 备份」里启用')
+    return
+  }
+  window.electronAPI?.shell.openPath(dir)
+}
+
+/** 仓库网页：优先用备份配置里绑定的仓库，其次项目自身 .git 的 origin。 */
+function openRepoPage(row: AgentProjectRow) {
+  const item = pb.itemFor(row.path)
+  const url =
+    item?.githubUrl ||
+    toRepositoryWebUrl(item?.remoteUrl) ||
+    toRepositoryWebUrl(row.git_origin)
+  if (!url) {
+    message.warning('没有找到这个项目的仓库地址')
+    return
+  }
+  window.electronAPI?.shell.openExternal(url)
 }
 
 async function openIntroModal(row: AgentProject) {
