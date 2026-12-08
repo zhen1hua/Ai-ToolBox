@@ -1,20 +1,28 @@
 /**
- * 版本信息与更新检查
+ * 版本信息、更新检查与自动下载
  *
- * 检查逻辑在主进程（update-checker.ts）：拉 GitHub Releases 最新发布，和当前版本比大小。
- * 这里只负责调用、缓存结果、暴露状态给关于页和状态栏共用。
- * 不下载、不安装 —— 有新版本时打开系统浏览器去 Release 页下载。
+ * 检查、下载、安装都在主进程做，这里只负责调用、缓存状态、把进度暴露给状态栏和关于页共用。
+ * 流程：启动后台检查 → 有新版本就自动下载 → 状态栏/关于页显示进度 → 下完点「重启并安装」。
  */
 
 import { ref, readonly, computed } from 'vue';
 
 import type { UpdateCheckResult } from '@shared/types/electron-api';
+import type { PendingInstall, UpdateDownloadResult, UpdateProgress } from '@shared/update-install';
 
-// 放在模块里：状态栏、关于页读同一份，避免各自查一次
+// 放在模块里：状态栏、关于页读同一份，避免各自查一次、各自订阅一次
 const currentVersion = ref('');
 const checking = ref(false);
 const lastResult = ref<UpdateCheckResult | null>(null);
 const dismissedVersion = ref('');
+const progress = ref<UpdateProgress>({ phase: 'idle' });
+const pendingInstall = ref<PendingInstall | null>(null);
+const installMode = ref<'install' | 'download-only'>('install');
+
+/** 进度订阅只挂一次，重复挂会收到多份同样的推送 */
+let subscribed = false;
+
+const IDLE_PROGRESS: UpdateProgress = { phase: 'idle' };
 
 export function useUpdate() {
   /**
@@ -69,6 +77,34 @@ export function useUpdate() {
     }
   };
 
+  /** 订阅主进程的下载进度（幂等） */
+  const ensureSubscribed = () => {
+    if (subscribed || !isElectronAvailable()) return;
+    const api = window.electronAPI?.app;
+    if (typeof api?.onUpdateProgress !== 'function') return;
+    api.onUpdateProgress((next) => {
+      progress.value = next;
+    });
+    subscribed = true;
+  };
+
+  /**
+   * 拉一次当前进度与「上次安装是否失败」。
+   * 应用刚启动时进度是主进程里的内存状态，界面刷新后要靠这个补上。
+   */
+  const refreshUpdateState = async () => {
+    ensureSubscribed();
+    if (!isElectronAvailable()) return;
+    try {
+      const state = await window.electronAPI.app.getUpdateState();
+      progress.value = state?.progress ?? IDLE_PROGRESS;
+      pendingInstall.value = state?.pendingInstall ?? null;
+      installMode.value = state?.installMode ?? 'install';
+    } catch (error) {
+      console.error('读取更新状态失败:', error);
+    }
+  };
+
   /**
    * 检查是否有新版本。失败也返回结果对象（status: 'error'），不抛异常，
    * 调用方按 status 分支即可。
@@ -119,6 +155,60 @@ export function useUpdate() {
     return dismissedVersion.value !== result.latestVersion;
   };
 
+  /**
+   * 下载最新安装包。主进程会复用进行中的任务，重复点不会下两份。
+   */
+  const startDownload = async (): Promise<UpdateDownloadResult> => {
+    ensureSubscribed();
+    if (!isElectronAvailable()) {
+      return { success: false, phase: 'error', error: '当前环境不支持下载更新' };
+    }
+    try {
+      const result = await window.electronAPI.app.downloadUpdate();
+      if (!result.success && result.error) {
+        progress.value = { ...progress.value, phase: 'error', error: result.error };
+      }
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      progress.value = { ...progress.value, phase: 'error', error: message };
+      return { success: false, phase: 'error', error: message };
+    }
+  };
+
+  /** 取消下载 */
+  const cancelDownload = async (): Promise<void> => {
+    if (!isElectronAvailable()) return;
+    try {
+      await window.electronAPI.app.cancelUpdate();
+      progress.value = IDLE_PROGRESS;
+    } catch (error) {
+      console.error('取消下载失败:', error);
+    }
+  };
+
+  /**
+   * 静默安装：调用成功后应用会自己退出并重启，所以不要等它返回再跳转页面。
+   */
+  const installNow = async (): Promise<{ started: boolean; error?: string }> => {
+    if (!isElectronAvailable()) {
+      return { started: false, error: '当前环境不支持自动安装' };
+    }
+    try {
+      const result = await window.electronAPI.app.installUpdate();
+      if (result?.started) {
+        progress.value = { ...progress.value, phase: 'installing' };
+      } else if (result?.error) {
+        progress.value = { ...progress.value, phase: 'error', error: result.error };
+      }
+      return result ?? { started: false };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      progress.value = { ...progress.value, phase: 'error', error: message };
+      return { started: false, error: message };
+    }
+  };
+
   /** 用户点「稍后再说」：记下版本号，之后启动不再提示同一版 */
   const dismissUpdate = async (version: string) => {
     dismissedVersion.value = version;
@@ -133,18 +223,44 @@ export function useUpdate() {
   /** 有可用的新版本（供状态栏和关于页判断） */
   const hasUpdate = computed(() => lastResult.value?.status === 'update-available');
 
+  /** 正在下载（含校验阶段，都算「进行中」） */
+  const downloading = computed(() => progress.value.phase === 'downloading' || progress.value.phase === 'verifying');
+
+  /** 下完能不能自己装（便携版/开发态不行） */
+  const canAutoInstall = computed(() => installMode.value === 'install');
+
+  /** 下载完成，可以安装 */
+  const readyToInstall = computed(() => progress.value.phase === 'ready' && !!progress.value.filePath);
+
+  /** 下载失败 */
+  const downloadFailed = computed(() => progress.value.phase === 'error');
+
+  const progressPercent = computed(() => progress.value.percent);
+
   return {
     // 状态
     currentVersion: readonly(currentVersion),
     checking: readonly(checking),
     lastResult: readonly(lastResult),
     hasUpdate,
+    progress: readonly(progress),
+    pendingInstall: readonly(pendingInstall),
+    installMode: readonly(installMode),
+    downloading,
+    readyToInstall,
+    downloadFailed,
+    canAutoInstall,
+    progressPercent,
 
     // 方法
     getAppPath,
     initVersion,
     checkForUpdate,
     checkOnStartup,
+    startDownload,
+    cancelDownload,
+    installNow,
+    refreshUpdateState,
     dismissUpdate,
   };
 }

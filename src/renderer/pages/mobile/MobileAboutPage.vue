@@ -15,6 +15,7 @@
 
         <MobileGroup :title="t('about.projectInfo')">
           <MobileRow static :title="t('about.developer')" :icon="personOutline" tone="blue" :value="t('about.developerName')" />
+          <MobileRow static :title="t('about.wechat')" :icon="chatbubbleEllipsesOutline" tone="green" value="xmghrpa" />
           <button type="button" class="m-row" @click="openURL(REPO_URL)">
             <span class="m-tile about-tile--ink" aria-hidden="true"><ion-icon :icon="logoGithub" /></span>
             <span class="title">{{ t('about.github') }}</span>
@@ -43,6 +44,7 @@ import { IonPage, IonContent, IonIcon } from '@ionic/vue'
 import {
   bugOutline,
   bulbOutline,
+  chatbubbleEllipsesOutline,
   chevronForward,
   documentTextOutline,
   logoGithub,

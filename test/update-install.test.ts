@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildInstallerRelayScript,
+  computePercent,
+  encodePowerShellCommand,
+  isAllowedDownloadUrl,
+  isPathInsideDir,
+  normalizeDigest,
+  resolveInstallMode,
+  sanitizeInstallerFileName,
+  verifyDownloadedFile
+} from '../src/shared/update-install';
+
+describe('sanitizeInstallerFileName', () => {
+  it('保留正常文件名', () => {
+    expect(sanitizeInstallerFileName('Ai-ToolBox-3.2.24-Windows-Setup.exe', '3.2.24')).toBe(
+      'Ai-ToolBox-3.2.24-Windows-Setup.exe'
+    );
+  });
+
+  it('剥掉路径成分，不允许逃出下载目录', () => {
+    expect(sanitizeInstallerFileName('../../evil.exe', '3.2.24')).toBe('evil.exe');
+    expect(sanitizeInstallerFileName('C:\\Windows\\Temp\\evil.exe', '3.2.24')).toBe('evil.exe');
+  });
+
+  it('替换 Windows 非法字符', () => {
+    expect(sanitizeInstallerFileName('a<b>c:d"e|f?g*h.exe', '3.2.24')).toBe('a_b_c_d_e_f_g_h.exe');
+  });
+
+  it('没有 .exe 后缀时补上', () => {
+    expect(sanitizeInstallerFileName('update.zip', '3.2.24')).toBe('update.exe');
+    expect(sanitizeInstallerFileName('', '3.2.24')).toBe('xiaoma-guohe-3.2.24.exe');
+    expect(sanitizeInstallerFileName('', '')).toBe('xiaoma-guohe-update.exe');
+  });
+
+  it('过长文件名截断后仍是 .exe', () => {
+    const name = sanitizeInstallerFileName(`${'a'.repeat(300)}.exe`, '3.2.24');
+    expect(name.length).toBeLessThanOrEqual(120);
+    expect(name.endsWith('.exe')).toBe(true);
+  });
+});
+
+describe('isPathInsideDir', () => {
+  it('同目录下的文件判真，忽略大小写与分隔符', () => {
+    expect(isPathInsideDir('D:\\data\\updates\\a.exe', 'D:\\data\\updates')).toBe(true);
+    expect(isPathInsideDir('d:/data/updates/sub/a.exe', 'D:\\Data\\Updates')).toBe(true);
+  });
+
+  it('目录外的文件与带 .. 的路径判假', () => {
+    expect(isPathInsideDir('D:\\data\\other\\a.exe', 'D:\\data\\updates')).toBe(false);
+    expect(isPathInsideDir('D:\\data\\updates\\..\\evil.exe', 'D:\\data\\updates')).toBe(false);
+    expect(isPathInsideDir('D:\\data\\updates-evil\\a.exe', 'D:\\data\\updates')).toBe(false);
+  });
+
+  it('空值判假', () => {
+    expect(isPathInsideDir('', 'D:\\data')).toBe(false);
+    expect(isPathInsideDir('D:\\a.exe', '')).toBe(false);
+  });
+});
+
+describe('computePercent', () => {
+  it('按字节数换算，四舍五入并夹在 0-100', () => {
+    expect(computePercent(0, 1000)).toBe(0);
+    expect(computePercent(456, 1000)).toBe(46);
+    expect(computePercent(1000, 1000)).toBe(100);
+    expect(computePercent(2000, 1000)).toBe(100);
+    expect(computePercent(-5, 1000)).toBe(0);
+  });
+
+  it('总大小未知时返回 undefined', () => {
+    expect(computePercent(100)).toBeUndefined();
+    expect(computePercent(100, 0)).toBeUndefined();
+    expect(computePercent(100, Number.NaN)).toBeUndefined();
+  });
+});
+
+describe('normalizeDigest / verifyDownloadedFile', () => {
+  const sha = 'a'.repeat(64);
+
+  it('digest 归一化', () => {
+    expect(normalizeDigest(`sha256:${sha.toUpperCase()}`)).toBe(sha);
+    expect(normalizeDigest(sha)).toBe(sha);
+    expect(normalizeDigest('md5:abc')).toBe('');
+    expect(normalizeDigest(undefined)).toBe('');
+  });
+
+  it('有 digest 时按 digest 判，不用大小兜底', () => {
+    expect(
+      verifyDownloadedFile({ expectedDigest: `sha256:${sha}`, actualDigest: sha, actualSize: 10, expectedSize: 999 })
+    ).toEqual({ ok: true });
+    expect(verifyDownloadedFile({ expectedDigest: sha, actualDigest: 'b'.repeat(64), actualSize: 10 }).ok).toBe(false);
+  });
+
+  it('没有 digest 时比对字节数', () => {
+    expect(verifyDownloadedFile({ expectedSize: 10, actualSize: 10, actualDigest: '' }).ok).toBe(true);
+    const mismatch = verifyDownloadedFile({ expectedSize: 10, actualSize: 9, actualDigest: '' });
+    expect(mismatch.ok).toBe(false);
+    expect(mismatch.reason).toBe('size');
+  });
+
+  it('空文件一律拒绝', () => {
+    const result = verifyDownloadedFile({ expectedSize: 0, actualSize: 0, actualDigest: '' });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe('empty');
+  });
+});
+
+describe('isAllowedDownloadUrl', () => {
+  it('允许 GitHub 发布资源域', () => {
+    expect(isAllowedDownloadUrl('https://github.com/zhen1hua/Ai-ToolBox/releases/download/3.2.24/a.exe')).toBe(true);
+    expect(isAllowedDownloadUrl('https://objects.githubusercontent.com/x?a=1')).toBe(true);
+  });
+
+  it('拒绝非 https、伪造后缀与带凭据的地址', () => {
+    expect(isAllowedDownloadUrl('http://github.com/a.exe')).toBe(false);
+    expect(isAllowedDownloadUrl('https://github.com.evil.tld/a.exe')).toBe(false);
+    expect(isAllowedDownloadUrl('https://user:pass@github.com/a.exe')).toBe(false);
+    expect(isAllowedDownloadUrl('file:///C:/a.exe')).toBe(false);
+    expect(isAllowedDownloadUrl('not a url')).toBe(false);
+  });
+
+  it('开发模式下可放行本地 http 假源', () => {
+    expect(isAllowedDownloadUrl('http://127.0.0.1:8123/a.exe')).toBe(false);
+    expect(isAllowedDownloadUrl('http://127.0.0.1:8123/a.exe', { allowInsecure: true, extraHosts: ['127.0.0.1'] })).toBe(
+      true
+    );
+  });
+});
+
+describe('resolveInstallMode', () => {
+  it('只有打包后的 Windows 安装版才自己装', () => {
+    expect(resolveInstallMode({ isPackaged: true, platform: 'win32', isPortable: false })).toBe('install');
+  });
+
+  it('便携版、开发态、非 Windows 都只下载', () => {
+    expect(resolveInstallMode({ isPackaged: true, platform: 'win32', isPortable: true })).toBe('download-only');
+    expect(resolveInstallMode({ isPackaged: false, platform: 'win32', isPortable: false })).toBe('download-only');
+    expect(resolveInstallMode({ isPackaged: true, platform: 'darwin', isPortable: false })).toBe('download-only');
+  });
+});
+
+describe('buildInstallerRelayScript / encodePowerShellCommand', () => {
+  const script = buildInstallerRelayScript({
+    installerPath: 'C:\\Users\\张三\\AppData\\Roaming\\xiaoma-guohe\\updates\\a.exe',
+    appPath: 'C:\\Users\\张三\\AppData\\Local\\Programs\\小马过河\\小马过河Ai-ToolBox.exe',
+    appPid: 4321,
+    waitTimeoutMs: 30000
+  });
+
+  it('等应用退出后才安装，装完拉起新版', () => {
+    const lines = script.split('\r\n');
+    expect(lines[1]).toContain('AddSeconds(30)');
+    expect(lines[2]).toContain('Get-Process -Id 4321');
+    expect(lines[3]).toContain("'/S','--updated'");
+    expect(lines[4]).toContain("'--updated'");
+    // 安装那一步必须在等待之后：顺序错了就会覆盖正在运行的 exe
+    expect(script.indexOf('Start-Process -FilePath')).toBeGreaterThan(script.indexOf('Get-Process -Id 4321'));
+  });
+
+  it('中文路径按单引号包起来，单引号自身转义', () => {
+    expect(script).toContain("'C:\\Users\\张三\\AppData\\Local\\Programs\\小马过河\\小马过河Ai-ToolBox.exe'");
+    const quoted = buildInstallerRelayScript({ installerPath: "D:\\it's\\a.exe", appPath: 'D:\\b.exe', appPid: 1 });
+    expect(quoted).toContain("'D:\\it''s\\a.exe'");
+  });
+
+  it('base64 解回来是 UTF-16LE 原文（中文不乱码）', () => {
+    const encoded = encodePowerShellCommand(script);
+    expect(Buffer.from(encoded, 'base64').toString('utf16le')).toBe(script);
+    expect(encoded).not.toContain('\n');
+  });
+});

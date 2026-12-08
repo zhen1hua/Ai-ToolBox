@@ -354,6 +354,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getPath: (name: string) => ipcRenderer.invoke('app:get-path', name),
     openDownloadPage: (url: string) => ipcRenderer.invoke('app:open-download-page', url),
     checkUpdate: () => ipcRenderer.invoke('app:check-update'),
+    downloadUpdate: () => ipcRenderer.invoke('app:update-download'),
+    cancelUpdate: () => ipcRenderer.invoke('app:update-cancel'),
+    installUpdate: () => ipcRenderer.invoke('app:update-install'),
+    getUpdateState: () => ipcRenderer.invoke('app:update-state'),
+    onUpdateProgress: (callback: (progress: any) => void) => {
+      const listener = (_: Electron.IpcRendererEvent, progress: any) => callback(progress);
+      ipcRenderer.on('app:update-progress', listener);
+      return () => ipcRenderer.removeListener('app:update-progress', listener);
+    },
     getDismissedVersion: () => ipcRenderer.invoke('app:get-dismissed-version'),
     dismissUpdate: (version: string) => ipcRenderer.invoke('app:dismiss-update', version),
     logImportError: (payload: { phase: string; message: string; stack?: string; file?: string }) =>

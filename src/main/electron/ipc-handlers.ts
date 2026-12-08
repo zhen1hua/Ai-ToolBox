@@ -10,7 +10,9 @@ import { themeManager } from './theme-manager';
 import { ShortcutManager } from './shortcut-manager';
 import { aiServiceManager } from '../ai/ai-service-manager';
 import { updateManager } from './update-manager';
-import { checkForUpdate, dismissVersion, getDismissedVersion } from './update-checker';
+import { checkForUpdate, dismissVersion, getDismissedVersion, resolvePendingInstall } from './update-checker';
+import { cancelUpdateDownload, downloadUpdate, getUpdateProgress } from './update-downloader';
+import { currentInstallMode, installDownloadedUpdate } from './update-installer';
 import { dataManagementService, fsService, backupPasswordService } from '../data';
 import { NetworkProxyManager } from './network-proxy';
 import { openShellPath } from './shell-operation-result';
@@ -287,10 +289,30 @@ class IpcHandlers {
       }
     });
 
-    // 检查 GitHub 是否有新版本（只查不比，下载交给系统浏览器）
+    // 检查 GitHub 是否有新版本；结果在主进程缓存，下载时只认这份缓存
     ipcMain.handle('app:check-update', async () => {
       return await checkForUpdate(updateManager.getCurrentVersion());
     });
+
+    // 下载最新安装包（重复调用复用同一个任务）
+    ipcMain.handle('app:update-download', async () => downloadUpdate());
+
+    // 取消下载：删掉半截文件，已下好的包不受影响
+    ipcMain.handle('app:update-cancel', () => {
+      cancelUpdateDownload();
+      return { success: true };
+    });
+
+    // 静默安装：会先退出应用，装完由中继进程拉起新版
+    ipcMain.handle('app:update-install', async () => installDownloadedUpdate());
+
+    // 界面挂载时拉一次：当前进度 + 上次安装是否失败（版本号对不上说明没装上）
+    ipcMain.handle('app:update-state', () => ({
+      progress: getUpdateProgress(),
+      pendingInstall: resolvePendingInstall(updateManager.getCurrentVersion()),
+      // 便携版/开发态只能下载不能装，界面据此换文案
+      installMode: currentInstallMode()
+    }));
 
     // 用户点过「稍后再说」的版本，下次启动不再自动提示同一版
     ipcMain.handle('app:get-dismissed-version', () => getDismissedVersion());
@@ -594,6 +616,10 @@ class IpcHandlers {
     ipcMain.removeHandler('app:get-path');
     ipcMain.removeHandler('app:open-download-page');
     ipcMain.removeHandler('app:check-update');
+    ipcMain.removeHandler('app:update-download');
+    ipcMain.removeHandler('app:update-cancel');
+    ipcMain.removeHandler('app:update-install');
+    ipcMain.removeHandler('app:update-state');
     ipcMain.removeHandler('app:get-dismissed-version');
     ipcMain.removeHandler('app:dismiss-update');
     

@@ -10,6 +10,8 @@ export interface ReleaseAsset {
   name?: string;
   size?: number;
   browser_download_url?: string;
+  /** GitHub 对部分资产提供的摘要，形如 `sha256:…`；老发布里没有该字段 */
+  digest?: string;
 }
 
 interface ParsedVersion {
@@ -104,6 +106,7 @@ export function buildUpdateResult(release: any, currentVersion: string): UpdateC
     downloadUrl: installer?.browser_download_url ?? releaseUrl,
     downloadName: installer?.name ?? '',
     downloadSize: typeof installer?.size === 'number' ? installer.size : undefined,
+    downloadDigest: typeof installer?.digest === 'string' ? installer.digest : undefined,
     publishedAt: typeof release?.published_at === 'string' ? release.published_at : undefined
   };
 }

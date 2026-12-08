@@ -51,14 +51,16 @@
       {{ t('mainPage.statusBar.cliEnabled') }}
     </button>
 
+    <!-- 更新：下载中显示百分比，下完变成「重启并安装」，失败点一下重试 -->
     <button
-      v-if="hasUpdate"
+      v-if="updateLabel"
       type="button"
       class="app-status-bar__item app-status-bar__update"
-      :title="t('about.newVersionDesc', { version: lastResult?.latestVersion || '' })"
-      @click="handleOpenUpdate"
+      :class="{ 'app-status-bar__update--error': downloadFailed }"
+      :title="updateTitle"
+      @click="handleUpdateClick"
     >
-      {{ t('about.updateFound', { version: lastResult?.latestVersion || '' }) }}
+      {{ updateLabel }}
     </button>
 
     <span v-if="currentVersion" class="app-status-bar__version">v{{ currentVersion }}</span>
@@ -81,13 +83,50 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const launcher = useLauncherShortcut()
-const { currentVersion, lastResult, hasUpdate, initVersion, checkOnStartup, dismissUpdate } = useUpdate()
+const {
+  currentVersion,
+  lastResult,
+  hasUpdate,
+  progress,
+  downloading,
+  readyToInstall,
+  downloadFailed,
+  progressPercent,
+  initVersion,
+  checkOnStartup,
+  startDownload,
+  installNow,
+  refreshUpdateState,
+} = useUpdate()
 const cliRunning = ref(false)
 const feed = useStatusBarFeed()
 
 /** 启动后延迟检查更新：等首屏渲染完再发请求，别和启动时的其他网络请求抢带宽 */
 const STARTUP_CHECK_DELAY_MS = 6000
 let startupCheckTimer: ReturnType<typeof setTimeout> | null = null
+
+const latestVersion = computed(() => lastResult.value?.latestVersion || progress.value.version || '')
+
+/**
+ * 状态栏那一条更新文案。四种状态共用一个按钮：
+ * 下载中给百分比（点了去看详情）、下完提示重启安装、失败提示重试、仅发现新版本时点了开始下载。
+ */
+const updateLabel = computed(() => {
+  if (downloading.value) {
+    const percent = progressPercent.value
+    return percent === undefined ? t('about.downloadingUpdate') : t('about.downloadingPercent', { percent })
+  }
+  if (readyToInstall.value) return t('about.updateReady')
+  if (downloadFailed.value) return t('about.updateDownloadFailed')
+  if (hasUpdate.value) return t('about.updateFound', { version: latestVersion.value })
+  return ''
+})
+
+const updateTitle = computed(() => {
+  if (readyToInstall.value) return t('about.restartToInstall', { version: `v${latestVersion.value}` })
+  if (downloadFailed.value) return progress.value.error || t('about.updateDownloadFailedDesc')
+  return t('about.newVersionDesc', { version: latestVersion.value })
+})
 
 const launcherTooltip = computed(() => {
   const shortcut = launcher.label.value
@@ -131,32 +170,35 @@ function handleFocus(): void {
 }
 
 /**
- * 点状态栏的新版本提示：打开下载页，并记下这个版本，
- * 下次启动不再为同一个版本打扰用户。
+ * 点状态栏的更新提示：按当前阶段决定动作。
+ * 已下好就装（应用会退出重启），失败就重试，只发现新版本就开始下载，下载中点了打开关于页看进度。
  */
-async function handleOpenUpdate(): Promise<void> {
-  const info = lastResult.value
-  const url = info?.downloadUrl || info?.releaseUrl
-  if (!url) return
-
-  try {
-    await window.electronAPI?.app.openDownloadPage(url)
-  } catch {
-    // 打开浏览器失败不额外提示：用户还能从「关于」页重试
+async function handleUpdateClick(): Promise<void> {
+  if (readyToInstall.value) {
+    await installNow()
+    return
   }
-  if (info?.latestVersion) {
-    await dismissUpdate(info.latestVersion)
+  if (downloading.value) {
+    emit('open-settings', 'about')
+    return
   }
+  await startDownload()
 }
 
 onMounted(async () => {
   window.addEventListener('focus', handleFocus)
   void refreshCliStatus()
   await initVersion()
+  // 刷新页面后主进程的下载进度还在，先补一次，避免状态栏一片空白
+  void refreshUpdateState()
 
   startupCheckTimer = setTimeout(() => {
     startupCheckTimer = null
-    void checkOnStartup()
+    void (async () => {
+      const available = await checkOnStartup()
+      // 发现新版本就自动开始下载，不需要用户再点一次
+      if (available) void startDownload()
+    })()
   }, STARTUP_CHECK_DELAY_MS)
 })
 
@@ -218,6 +260,11 @@ onBeforeUnmount(() => {
 .app-status-bar__update {
   color: var(--accent-primary);
   font-weight: 500;
+}
+
+/* 下载失败：转成红色，提示需要用户处理 */
+.app-status-bar__update--error {
+  color: var(--accent-error);
 }
 
 /* 项目统计：普通文字样式，hover 才像按钮（点了跳项目管理） */

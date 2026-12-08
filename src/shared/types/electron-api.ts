@@ -20,6 +20,7 @@ import type {
   CloudBackupDeleteTarget,
   ICloudAvailability
 } from './cloud-backup';
+import type { PendingInstall, UpdateDownloadResult, UpdateProgress } from '../update-install';
 import type {
   LanClipboardActionResult,
   LanClipboardConfigPatch,
@@ -126,6 +127,8 @@ export interface UpdateCheckResult {
   downloadUrl?: string
   downloadName?: string
   downloadSize?: number
+  /** GitHub 给的资产摘要（`sha256:…`），老发布里没有；下载后据此校验完整性 */
+  downloadDigest?: string
   publishedAt?: string
   /** 失败原因，仅 status === 'error' 时有值 */
   error?: string
@@ -424,6 +427,21 @@ export default interface ElectronApi {
     openDownloadPage: (url: string) => Promise<{ success: boolean; error?: string }>
     /** 拉 GitHub Releases 最新版并与当前版本比较；只查不下载，失败时 status 为 error */
     checkUpdate: () => Promise<UpdateCheckResult>
+    /** 下载最新安装包到 userData/updates 并校验；没有可更新的版本时直接返回失败 */
+    downloadUpdate: () => Promise<UpdateDownloadResult>
+    /** 取消正在进行的下载（已下载完成的包保留） */
+    cancelUpdate: () => Promise<{ success: boolean }>
+    /** 静默安装已下载的安装包：先退出应用，装完自动拉起新版 */
+    installUpdate: () => Promise<{ started: boolean; error?: string }>
+    /** 当前下载进度 + 上次安装是否失败（界面挂载时拉一次） */
+    getUpdateState: () => Promise<{
+      progress: UpdateProgress
+      pendingInstall: PendingInstall | null
+      /** install 表示下完能自己装；download-only 表示只能下载（便携版/开发态/非 Windows） */
+      installMode: 'install' | 'download-only'
+    }>
+    /** 下载进度推送，返回取消订阅的函数 */
+    onUpdateProgress: (callback: (progress: UpdateProgress) => void) => () => void
     /** 被用户忽略的版本号，空字符串表示没有忽略过 */
     getDismissedVersion: () => Promise<string>
     /** 记录「稍后再说」的版本，之后不再自动提示同一版 */

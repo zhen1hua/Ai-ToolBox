@@ -1,9 +1,9 @@
 /**
  * 应用更新检查
  *
- * 只负责「查」和「比」，不下载、不安装：
- * 拉 GitHub Releases 的最新发布，与当前版本比较，有新版本就把下载地址交给渲染进程，
- * 由用户点按钮用系统浏览器下载。因此不依赖 electron-updater，也不需要代码签名证书。
+ * 负责「查」和「比」：拉 GitHub Releases 的最新发布，与当前版本比较。
+ * 发现新版本后不再直接扔给浏览器，而是把结果缓存下来交给下载器
+ * （`update-downloader.ts`）自动下载，装不装由渲染进程决定。
  *
  * 版本比较、安装包挑选这些纯逻辑在 `@shared/update-check`。
  */
@@ -14,8 +14,9 @@ import * as path from 'path';
 
 import { app } from 'electron';
 
-import { buildUpdateResult } from '@shared/update-check';
+import { buildUpdateResult, compareVersions } from '@shared/update-check';
 import type { UpdateCheckResult } from '@shared/types/electron-api';
+import type { PendingInstall } from '@shared/update-install';
 
 const OWNER = 'zhen1hua';
 const REPO = 'Ai-ToolBox';
@@ -78,12 +79,29 @@ function stateFile(): string {
   return path.join(app.getPath('userData'), 'update-state.json');
 }
 
-function readState(): { dismissedVersion?: string } {
+interface UpdateStateFile {
+  dismissedVersion?: string
+  /** 已经开始安装但没能生效的记录，下次启动用来提示用户手动处理 */
+  pendingInstall?: PendingInstall
+}
+
+function readState(): UpdateStateFile {
   try {
     const parsed = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
+  }
+}
+
+/** 合并写入：dismissedVersion 与 pendingInstall 互不覆盖 */
+function writeState(patch: UpdateStateFile): void {
+  try {
+    const next = { ...readState(), ...patch };
+    fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
+    fs.writeFileSync(stateFile(), JSON.stringify(next, null, 2), 'utf8');
+  } catch (error) {
+    console.warn('写入更新状态失败', error);
   }
 }
 
@@ -93,12 +111,81 @@ export function getDismissedVersion(): string {
 }
 
 export function dismissVersion(version: string): void {
+  writeState({ dismissedVersion: version });
+}
+
+/* ------------------------------------------------------------------ *
+ * 待安装记录：安装前写下，启动时核对是否真的装上了
+ * ------------------------------------------------------------------ */
+
+export function setPendingInstall(entry: PendingInstall): void {
+  writeState({ pendingInstall: entry });
+}
+
+export function clearPendingInstall(): void {
+  const current = readState();
+  if (!current.pendingInstall) return;
+  delete current.pendingInstall;
   try {
     fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
-    fs.writeFileSync(stateFile(), JSON.stringify({ dismissedVersion: version }, null, 2), 'utf8');
+    fs.writeFileSync(stateFile(), JSON.stringify(current, null, 2), 'utf8');
   } catch (error) {
-    console.warn('记录已忽略的版本失败', error);
+    console.warn('清除待安装记录失败', error);
   }
+}
+
+/**
+ * 读「上次安装是否成功」。
+ *
+ * 安装中继会在退出前写下目标版本；如果下次启动版本已经达到或超过它，说明装成功了，
+ * 顺手把记录清掉；否则说明安装器没跑完（被取消、被拦截、覆盖失败），返回记录让界面提示。
+ * 记录超过 7 天视为过期，避免一个早年的失败记录永远挂在界面上。
+ */
+export function resolvePendingInstall(currentVersion: string): PendingInstall | null {
+  const pending = readState().pendingInstall;
+  if (!pending || typeof pending.version !== 'string' || !pending.version) return null;
+
+  const expired = Date.parse(String(pending.at ?? '')) > 0
+    ? Date.now() - Date.parse(pending.at) > 7 * 24 * 60 * 60 * 1000
+    : true;
+
+  if (compareVersions(currentVersion, pending.version) >= 0) {
+    clearPendingInstall();
+    return null;
+  }
+  if (expired) {
+    clearPendingInstall();
+    return null;
+  }
+  return pending;
+}
+
+/* ------------------------------------------------------------------ *
+ * 最近一次检查结果：下载器要用它，避免渲染进程传什么就下什么
+ * ------------------------------------------------------------------ */
+
+let lastAvailable: UpdateCheckResult | null = null;
+
+export function getLastUpdateTarget(): UpdateCheckResult | null {
+  return lastAvailable && lastAvailable.status === 'update-available' ? lastAvailable : null;
+}
+
+/**
+ * 开发环境允许把下载源放宽到 http 与本地主机，配合 `XIAOMA_UPDATE_API` 做端到端验证。
+ * 打包后这两个开关都不生效。
+ */
+export function getDownloadUrlOptions(): { allowInsecure: boolean; extraHosts: string[] } {
+  if (process.env.NODE_ENV !== 'development') return { allowInsecure: false, extraHosts: [] };
+
+  const api = process.env.XIAOMA_UPDATE_API ?? '';
+  const extraHosts: string[] = [];
+  try {
+    const host = new URL(api).hostname;
+    if (host) extraHosts.push(host);
+  } catch {
+    // 没配或者不是合法地址，就只用默认白名单
+  }
+  return { allowInsecure: true, extraHosts };
 }
 
 /**
@@ -108,8 +195,12 @@ export function dismissVersion(version: string): void {
 export async function checkForUpdate(currentVersion: string): Promise<UpdateCheckResult> {
   try {
     const release = await requestJson(resolveApiUrl());
-    return buildUpdateResult(release, currentVersion);
+    const result = buildUpdateResult(release, currentVersion);
+    // 缓存给下载器用：渲染进程只能要求「下载最新版」，不能自己指定下载地址
+    lastAvailable = result.status === 'update-available' ? result : null;
+    return result;
   } catch (error) {
+    lastAvailable = null;
     return {
       status: 'error',
       currentVersion,
