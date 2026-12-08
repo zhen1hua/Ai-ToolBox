@@ -171,6 +171,28 @@ function connectProxy(proxy: ProxyConfig, authority: string): Promise<net.Socket
   });
 }
 
+/**
+ * 这些目标不该走代理。
+ *
+ * 本机/内网地址交给代理是错的：代理在另一台机器（或另一个进程）上，它看到的
+ * 127.0.0.1 是它自己，请求要么被拒要么一直挂着。NO_PROXY 也要尊重。
+ */
+function shouldBypassProxy(target: URL): boolean {
+  const host = target.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host === '::1' || host === '0.0.0.0') return true;
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
+
+  const noProxy = String(process.env.NO_PROXY ?? process.env.no_proxy ?? '');
+  return noProxy
+    .split(/[,;]/)
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+    .some((item) => (item === '*' ? true : host === item || host.endsWith(`.${item.replace(/^\./, '')}`)));
+}
+
 export interface CreateRequestOptions {
   headers?: Record<string, string>;
   timeoutMs?: number;
@@ -188,7 +210,7 @@ export async function createProxyAwareGet(
 ): Promise<http.ClientRequest> {
   const target = new URL(rawUrl);
   const isTls = target.protocol === 'https:';
-  const proxy = await getSystemProxy(rawUrl);
+  const proxy = shouldBypassProxy(target) ? null : await getSystemProxy(rawUrl);
 
   if (proxy) {
     const authority = `${target.hostname}:${target.port || (isTls ? 443 : 80)}`;
@@ -199,13 +221,18 @@ export async function createProxyAwareGet(
         secure.once('secureConnect', () => resolve());
         secure.once('error', reject);
       });
+
+      // 注意：不能写 `agent: false`——那样 Node 会新建一个默认 Agent，
+      // 它自己又去连一次 github.com（直连，正是要走代理绕开的路径），于是卡在超时上。
+      // 必须给一个 Agent 实例，并把它的 createConnection 换成已经建好的隧道。
+      const agent = new https.Agent({ keepAlive: false, maxSockets: 1 });
+      agent.createConnection = () => secure;
+
       return https.request(rawUrl, {
         method: 'GET',
         headers: options.headers,
-        // 通道已经建好，直接用它，别再让 agent 自己连
-        agent: false,
-        createConnection: () => secure
-      } as https.RequestOptions);
+        agent
+      });
     }
 
     // http 目标走正向代理：请求行里放绝对地址
