@@ -40,3 +40,44 @@
   ; 3. 删除剩余文件和目录；/REBOOTOK 兜底，任何占用都只标记、不卡死
   RMDir /r /REBOOTOK "$INSTDIR"
 !macroend
+
+; ============================================================
+; 卸载时询问是否清除本机配置数据
+;
+; 两条路径分开处理：
+;   - 覆盖安装（isUpdated）：静默保留，一律不问 —— 用户只是想升级，不该被打扰
+;   - 真正卸载：弹窗询问，默认按钮跟随应用内开关
+;
+; 默认按钮的来源：设置里打开「卸载时清除配置数据」后，应用会写
+; %APPDATA%\xiaoma-guohe\uninstall-clear-data.flag。文件存在 = 默认选中「是」。
+; 文件不存在（默认状态）= 默认选中「否」，手滑连按回车也不会删数据。
+;
+; 删除范围是两个目录：
+;   %APPDATA%\xiaoma-guohe        Electron userData（IndexedDB、Local State 里的解密密钥）
+;   %APPDATA%\.xiaoma-guohe       本机配置（MySQL、WebDAV、局域网剪贴板）
+; 只删其一会出现「密文在、钥匙没了」的解不开状态，所以必须成对删。
+; ============================================================
+
+!macro customUnInstall
+  ${ifNot} ${isUpdated}
+    IfFileExists "$APPDATA\xiaoma-guohe\uninstall-clear-data.flag" uninstClearDefault uninstKeepDefault
+
+    uninstClearDefault:
+      MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON1|MB_TOPMOST \
+        "是否同时清除本机保存的配置数据？$\r$\n$\r$\n包括：数据库同步密码、云备份与 WebDAV 账号、界面与快捷键设置。$\r$\n清除后重装需要重新填写这些信息。$\r$\n$\r$\n选「否」则保留，重装后配置原样恢复。" \
+        IDYES uninstDoClear
+      Goto uninstAfterClear
+
+    uninstKeepDefault:
+      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2|MB_TOPMOST \
+        "是否同时清除本机保存的配置数据？$\r$\n$\r$\n包括：数据库同步密码、云备份与 WebDAV 账号、界面与快捷键设置。$\r$\n清除后重装需要重新填写这些信息。$\r$\n$\r$\n选「否」则保留，重装后配置原样恢复。" \
+        IDYES uninstDoClear
+      Goto uninstAfterClear
+
+    uninstDoClear:
+      RMDir /r "$APPDATA\xiaoma-guohe"
+      RMDir /r "$APPDATA\.xiaoma-guohe"
+
+    uninstAfterClear:
+  ${endif}
+!macroend

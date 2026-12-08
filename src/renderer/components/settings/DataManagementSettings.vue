@@ -262,6 +262,32 @@
                 <NButton type="error" ghost :loading="loading.clearDatabase" @click="requestClearDatabase">{{ t('dataManagement.clearDatabase') }}</NButton>
             </UiSettingRow>
         </UiPanel>
+
+        <!-- 示例数据：数据随包内置，但只有点了才写库，不会擅自污染真实数据 -->
+        <UiPanel :title="t('dataManagement.demoTitle')" body="rows">
+            <template #actions><span class="backup-settings__meta">{{ t('dataManagement.demoHint') }}</span></template>
+            <UiSettingRow :title="t('dataManagement.demoImportTitle')"
+                :description="t('dataManagement.demoImportDescription', { categories: DEMO_DATA_SUMMARY.categories, prompts: DEMO_DATA_SUMMARY.prompts })">
+                <NSpace :size="6">
+                    <NButton :loading="demoBusy" @click="handleImportDemo">{{ t('dataManagement.demoImport') }}</NButton>
+                    <NButton v-if="demoPresent" type="warning" ghost :loading="demoBusy" @click="handleClearDemo">
+                        {{ t('dataManagement.demoClear') }}
+                    </NButton>
+                </NSpace>
+            </UiSettingRow>
+        </UiPanel>
+
+        <!-- 卸载时的数据处理 -->
+        <UiPanel :title="t('dataManagement.uninstallTitle')" body="rows">
+            <template #actions><span class="backup-settings__meta">{{ t('dataManagement.uninstallCoverHint') }}</span></template>
+            <UiSettingRow :title="t('dataManagement.uninstallClearTitle')" :description="t('dataManagement.uninstallClearDescription')">
+                <NSwitch v-model:value="clearOnUninstall" :aria-label="t('dataManagement.uninstallClearTitle')"
+                    @update:value="saveClearOnUninstall" />
+            </UiSettingRow>
+            <UiAlert type="info" class="backup-settings__notice">
+                {{ t('dataManagement.uninstallKeepHint') }}
+            </UiAlert>
+        </UiPanel>
     </div>
 </template>
 
@@ -291,7 +317,8 @@ import {
 import type { AutomaticBackupStatus } from '@/lib/services/automatic-backup.service';
 import { LOCAL_SAFETY_BACKUP_TRIGGERS } from '@/lib/services/local-backup.service';
 import { cloudSyncService } from '@/lib/services/cloud-sync.service';
-import { onDataChange } from '@/lib/services/data-change-events';
+import { emitDataChange, onDataChange } from '@/lib/services/data-change-events';
+import { DEMO_DATA_SUMMARY, clearDemoData, hasDemoData, importDemoData } from '@/lib/services/demo-data.service';
 import type { CloudStorageConfig } from '@shared/types/cloud-backup';
 import { formatFriendlyDate } from '@/lib/utils/date';
 import CloudBackupLocationPane from './CloudBackupLocationPane.vue';
@@ -1065,6 +1092,81 @@ const scheduleStatsRefresh = () => {
 let lastAutoBackupAt: string | undefined;
 
 // 初始化
+// ── 示例数据 ───────────────────────────────────────────────────────────
+// 数据随包内置（文本，不含配图），但只有用户点「导入」才写库；
+// 清除只删 uuid 以 demo- 开头的记录
+const demoBusy = ref(false);
+const demoPresent = ref(false);
+
+async function refreshDemoPresence() {
+    try {
+        demoPresent.value = await hasDemoData();
+    } catch {
+        demoPresent.value = false;
+    }
+}
+
+async function handleImportDemo() {
+    demoBusy.value = true;
+    try {
+        const summary = await importDemoData();
+        emitDataChange({ storeName: 'prompts', action: 'update' });
+        emitDataChange({ storeName: 'categories', action: 'update' });
+        message.success(t('dataManagement.demoImported', {
+            prompts: summary.prompts,
+            categories: summary.categories,
+        }));
+        await refreshDemoPresence();
+        await refreshDataStats();
+    } catch (error) {
+        console.warn('[demo] 导入示例数据失败:', error);
+        message.error(t('dataManagement.demoImportFailed'));
+    } finally {
+        demoBusy.value = false;
+    }
+}
+
+async function handleClearDemo() {
+    demoBusy.value = true;
+    try {
+        const summary = await clearDemoData();
+        emitDataChange({ storeName: 'prompts', action: 'delete' });
+        emitDataChange({ storeName: 'categories', action: 'delete' });
+        message.success(t('dataManagement.demoCleared', { total: summary.total }));
+        await refreshDemoPresence();
+        await refreshDataStats();
+    } catch (error) {
+        console.warn('[demo] 清除示例数据失败:', error);
+        message.error(t('dataManagement.demoClearFailed'));
+    } finally {
+        demoBusy.value = false;
+    }
+}
+
+// ── 卸载时是否清除本机配置 ─────────────────────────────────────────────
+// 偏好写成 userData 下的标记文件，卸载器读得到；覆盖安装永远保留，只有手动卸载才问
+const clearOnUninstall = ref(false);
+
+async function loadUninstallPreference() {
+    try {
+        clearOnUninstall.value = await window.electronAPI.app.getUninstallPreference();
+    } catch {
+        clearOnUninstall.value = false;
+    }
+}
+
+async function saveClearOnUninstall(value: boolean) {
+    try {
+        const result = await window.electronAPI.app.setUninstallPreference(value);
+        if (!result?.success) throw new Error('write failed');
+        message.success(value ? t('dataManagement.uninstallClearOn') : t('dataManagement.uninstallClearOff'));
+    } catch {
+        // 写不进去就回滚开关，别让界面显示一个不生效的状态
+        clearOnUninstall.value = !value;
+        message.error(t('dataManagement.uninstallClearFailed'));
+    }
+}
+
 onMounted(async () => {
     unsubscribeBackupStatus = automaticBackupService.onStatusChange(status => {
         autoBackupStatus.value = status;
@@ -1080,6 +1182,8 @@ onMounted(async () => {
         loadSkillDownloadRoot(),
         loadBackupLocation(),
         loadPasswordStatus(),
+        loadUninstallPreference(),
+        refreshDemoPresence(),
     ]);
     notifyResult();
 });
@@ -1090,7 +1194,6 @@ onUnmounted(() => {
     if (statsRefreshTimer) clearTimeout(statsRefreshTimer);
 });
 </script>
-
 <style scoped>
 .backup-settings {
     display: flex;

@@ -13,6 +13,7 @@ import { updateManager } from './update-manager';
 import { checkForUpdate, dismissVersion, getDismissedVersion, resolvePendingInstall } from './update-checker';
 import { cancelUpdateDownload, downloadUpdate, getUpdateProgress } from './update-downloader';
 import { currentInstallMode, installDownloadedUpdate } from './update-installer';
+import { isClearDataOnUninstall, setClearDataOnUninstall } from './uninstall-preference';
 import { dataManagementService, fsService, backupPasswordService } from '../data';
 import { NetworkProxyManager } from './network-proxy';
 import { openShellPath } from './shell-operation-result';
@@ -320,6 +321,12 @@ class IpcHandlers {
       if (typeof version === 'string' && version) dismissVersion(version);
       return { success: true };
     });
+
+    // 卸载时是否清除本机配置：偏好写成标记文件，卸载器读得到
+    ipcMain.handle('app:get-uninstall-preference', () => isClearDataOnUninstall());
+    ipcMain.handle('app:set-uninstall-preference', (_, enabled: unknown) => ({
+      success: setClearDataOnUninstall(enabled === true)
+    }));
   }
 
   /**

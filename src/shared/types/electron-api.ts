@@ -446,6 +446,10 @@ export default interface ElectronApi {
     getDismissedVersion: () => Promise<string>
     /** 记录「稍后再说」的版本，之后不再自动提示同一版 */
     dismissUpdate: (version: string) => Promise<{ success: boolean }>
+    /** 卸载时是否清除本机配置数据（默认 false，即保留） */
+    getUninstallPreference: () => Promise<boolean>
+    /** 写入卸载偏好；实际落到 userData 的标记文件，卸载器据此决定弹窗默认按钮 */
+    setUninstallPreference: (enabled: boolean) => Promise<{ success: boolean }>
     /** 把导入失败的底层原因追加到 userData/logs/import-error.log，便于离线排查 */
     logImportError: (payload: {
       phase: string

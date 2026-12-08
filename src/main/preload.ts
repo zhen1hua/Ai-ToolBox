@@ -365,6 +365,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     getDismissedVersion: () => ipcRenderer.invoke('app:get-dismissed-version'),
     dismissUpdate: (version: string) => ipcRenderer.invoke('app:dismiss-update', version),
+    getUninstallPreference: () => ipcRenderer.invoke('app:get-uninstall-preference'),
+    setUninstallPreference: (enabled: boolean) => ipcRenderer.invoke('app:set-uninstall-preference', enabled),
     logImportError: (payload: { phase: string; message: string; stack?: string; file?: string }) =>
       ipcRenderer.invoke('app:log-import-error', payload),
   },

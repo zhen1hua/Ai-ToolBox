@@ -63,7 +63,8 @@
             "from": "resources/agent-scanner",
             "to": "agent-scanner",
             "filter": [
-                "**/*"
+                "**/*.py",
+                "bin/**"
             ]
         },
         {

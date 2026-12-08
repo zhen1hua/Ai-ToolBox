@@ -138,6 +138,85 @@ function cleanDir(dir) {
 // 清理构建目录
 cleanDir(Path.join(__dirname, '..', 'build'));
 
+/**
+ * 打包前的敏感信息扫描。
+ *
+ * 安装包要分发给所有人，一旦把开发机的路径、令牌或密钥带进去就收不回来。
+ * 只扫「会进包」的两处：build/（应用代码）和 resources/（随包资源）。
+ * 命中就中止构建，让人先确认是不是自己的数据混进来了。
+ */
+const SENSITIVE_PATTERNS = [
+    { label: 'GitHub 令牌', pattern: /gh[pousr]_[A-Za-z0-9]{30,}/ },
+    { label: 'OpenAI 风格密钥', pattern: /sk-[A-Za-z0-9]{32,}/ },
+    { label: '私钥', pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
+    // 系统自带的公共账号目录不算隐私，只有真实用户名才可能是开发机残留
+    { label: '本机用户目录', pattern: /[A-Za-z]:\\Users\\(?!Public|Default|Default User|All Users)[A-Za-z0-9._-]+\\/i }
+];
+
+const SCAN_EXTENSIONS = new Set([
+    '.js', '.cjs', '.mjs', '.ts', '.json', '.md', '.txt',
+    '.py', '.csv', '.html', '.css', '.yml', '.yaml', '.sh'
+]);
+
+/** 扫描器自己的产物：已在 .gitignore 且打包 filter 里排除，不参与扫描 */
+const SCAN_SKIP_FILES = new Set([
+    'agent_projects.csv',
+    'agent_projects.json',
+    'agent_projects_report.md'
+]);
+
+function* walkScanFiles(dir) {
+    let entries;
+    try {
+        entries = FileSystem.readdirSync(dir, { withFileTypes: true });
+    } catch {
+        return;
+    }
+    for (const entry of entries) {
+        if (entry.name === 'node_modules' || entry.name === '.git') continue;
+        const full = Path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+            yield* walkScanFiles(full);
+        } else if (SCAN_EXTENSIONS.has(Path.extname(entry.name).toLowerCase()) && !SCAN_SKIP_FILES.has(entry.name)) {
+            yield full;
+        }
+    }
+}
+
+function scanForSensitiveContent() {
+    const roots = [
+        Path.join(__dirname, '..', 'build'),
+        Path.join(__dirname, '..', 'resources')
+    ];
+    const hits = [];
+
+    for (const root of roots) {
+        for (const file of walkScanFiles(root)) {
+            let content;
+            try {
+                content = FileSystem.readFileSync(file, 'utf8');
+            } catch {
+                continue;
+            }
+            for (const { label, pattern } of SENSITIVE_PATTERNS) {
+                const match = pattern.exec(content);
+                if (!match) continue;
+                hits.push({ file: Path.relative(Path.join(__dirname, '..'), file), label, sample: match[0].slice(0, 24) });
+                break;
+            }
+        }
+    }
+
+    if (hits.length === 0) return true;
+
+    console.error(Chalk.redBright('\n发现可能不该随包分发的内容，构建已中止：'));
+    for (const hit of hits) {
+        console.error(Chalk.redBright(`  ${hit.file}  [${hit.label}]  ${hit.sample}…`));
+    }
+    console.error(Chalk.yellow('确认无误后清理这些文件，或把它们加进 SCAN_SKIP_FILES。\n'));
+    return false;
+}
+
 console.log(Chalk.blueBright('开始构建应用程序...'));
 
 // 并行构建渲染进程和主进程
@@ -154,7 +233,12 @@ Promise.all([
 
         // 复制主进程依赖的渲染器运行时资源
         copyRendererRuntimeResources();
-        
+
+        // 分发前最后一道闸：别把本机路径、令牌、密钥带进安装包
+        if (!scanForSensitiveContent()) {
+            process.exit(1);
+        }
+
         console.log(Chalk.greenBright('构建成功完成！'));
         console.log(Chalk.greenBright('可以使用 electron-builder 进行打包。'));
     })
