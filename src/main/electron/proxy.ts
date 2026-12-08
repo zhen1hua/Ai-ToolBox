@@ -24,7 +24,10 @@ export interface ProxyConfig {
 /** 连接代理、等隧道建立的上限：代理没起时不要拖着下载一起卡住 */
 const PROXY_CONNECT_TIMEOUT_MS = 8000;
 
-let cached: { value: ProxyConfig | null } | null = null;
+let cached: { value: ProxyConfig | null; at: number } | null = null;
+
+/** 没探测到代理时的重试间隔：用户中途打开代理客户端，不必重启应用就能恢复 */
+const NULL_RETRY_MS = 60_000;
 
 function parseProxyValue(raw: string): ProxyConfig | null {
   const text = String(raw ?? '').trim();
@@ -112,13 +115,17 @@ function fromWindowsRegistry(): Promise<ProxyConfig | null> {
   });
 }
 
-/** 当前要用的代理；结果缓存，避免每次下载都重新解析一遍 */
+/** 当前要用的代理；找到就缓存，没找到只缓存一小段时间以免代理晚启动后永久直连 */
 export async function getSystemProxy(targetUrl = 'https://api.github.com'): Promise<ProxyConfig | null> {
-  if (cached) return cached.value;
+  const now = Date.now();
+  if (cached) {
+    if (cached.value) return cached.value;
+    if (now - cached.at < NULL_RETRY_MS) return null;
+  }
 
   const env = fromEnv();
   const value = env ?? (await fromSystem(targetUrl).catch(() => null));
-  cached = { value };
+  cached = { value, at: now };
   return value;
 }
 
@@ -196,13 +203,27 @@ function shouldBypassProxy(target: URL): boolean {
 export interface CreateRequestOptions {
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /**
+   * 强制直连。代理出口 IP 被 GitHub 限流（403）或代理本身不可用时，
+   * 调用方用它在不走代理的情况下重试一次。
+   */
+  direct?: boolean;
+}
+
+/**
+ * GET 没有请求体，必须显式 end()——只挂监听不调用 end()，Node 永远不会把请求行写出去，
+ * 调用方只能等到自己的超时，表现成「连不上服务器」。这里统一收口，避免每个调用点各漏一次。
+ */
+function dispatch(request: http.ClientRequest): http.ClientRequest {
+  request.end();
+  return request;
 }
 
 /**
  * 发起一个 GET 请求，自动经系统代理（如果有）。
  *
- * 返回的 ClientRequest 已经处于「即将收到响应」的状态：https 目标的隧道在这个 Promise
- * 里就建好了，调用方接上 response 处理即可。
+ * 返回的 ClientRequest 已经**发出**：https 目标的隧道在这个 Promise 里建好，请求也已
+ * 通过 dispatch 落盘。调用方拿到后直接监听 'response' 即可，不要再调用 end()。
  */
 export async function createProxyAwareGet(
   rawUrl: string,
@@ -210,7 +231,7 @@ export async function createProxyAwareGet(
 ): Promise<http.ClientRequest> {
   const target = new URL(rawUrl);
   const isTls = target.protocol === 'https:';
-  const proxy = shouldBypassProxy(target) ? null : await getSystemProxy(rawUrl);
+  const proxy = options.direct || shouldBypassProxy(target) ? null : await getSystemProxy(rawUrl);
 
   if (proxy) {
     const authority = `${target.hostname}:${target.port || (isTls ? 443 : 80)}`;
@@ -228,23 +249,23 @@ export async function createProxyAwareGet(
       const agent = new https.Agent({ keepAlive: false, maxSockets: 1 });
       agent.createConnection = () => secure;
 
-      return https.request(rawUrl, {
+      return dispatch(https.request(rawUrl, {
         method: 'GET',
         headers: options.headers,
         agent
-      });
+      }));
     }
 
     // http 目标走正向代理：请求行里放绝对地址
-    return http.request({
+    return dispatch(http.request({
       host: proxy.host,
       port: proxy.port,
       method: 'GET',
       path: rawUrl,
       headers: options.headers
-    });
+    }));
   }
 
   const client = isTls ? https : http;
-  return client.request(rawUrl, { method: 'GET', headers: options.headers } as https.RequestOptions);
+  return dispatch(client.request(rawUrl, { method: 'GET', headers: options.headers } as https.RequestOptions));
 }

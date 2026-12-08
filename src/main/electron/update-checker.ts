@@ -34,14 +34,23 @@ function resolveApiUrl(): string {
   return override && /^https?:\/\//i.test(override) ? override : RELEASES_API;
 }
 
-async function requestJson(url: string): Promise<any> {
+/** 带状态码的错误：用来判断「换直连再试一次」有没有意义 */
+class UpdateRequestError extends Error {
+  constructor(message: string, readonly statusCode = 0) {
+    super(message);
+    this.name = 'UpdateRequestError';
+  }
+}
+
+async function requestJson(url: string, options: { direct?: boolean } = {}): Promise<any> {
   // 和下载走同一套代理判定：国内直连 GitHub API 常常直接超时
   const request = await createProxyAwareGet(url, {
     headers: {
       // GitHub API 必须带 User-Agent，缺了直接 403
       'User-Agent': `xiaoma-guohe-toolbox/${app.getVersion() || '0'}`,
       Accept: 'application/vnd.github+json'
-    }
+    },
+    direct: options.direct
   });
 
   return new Promise((resolve, reject) => {
@@ -58,17 +67,28 @@ async function requestJson(url: string): Promise<any> {
         const code = response.statusCode ?? 0;
         if (code < 200 || code >= 300) {
           // 404 常见于仓库还没发布过 Release
-          reject(new Error(code === 404 ? '还没有发布过版本' : `HTTP ${code}`));
+          reject(new UpdateRequestError(code === 404 ? '还没有发布过版本' : `HTTP ${code}`, code));
           return;
         }
         try {
           resolve(JSON.parse(text));
         } catch {
-          reject(new Error('更新服务器返回的不是合法 JSON'));
+          reject(new UpdateRequestError('更新服务器返回的不是合法 JSON', code));
         }
       });
     });
   });
+}
+
+/**
+ * 这些失败值得换直连再试一次。
+ *
+ * 代理节点是共享出口，GitHub 对单个 IP 的匿名配额只有 60 次/小时，
+ * 用的人一多就 403；此时直连反而经常是通的。404 之类是确定性结果，重试没意义。
+ */
+function shouldRetryDirect(error: unknown): boolean {
+  const status = (error as { statusCode?: number } | null)?.statusCode ?? 0;
+  return status === 0 || status === 403 || status === 429 || status >= 500;
 }
 
 /** 被用户点过「稍后再说」的版本，记在本地，避免每次启动都提示同一个版本 */
@@ -191,7 +211,15 @@ export function getDownloadUrlOptions(): { allowInsecure: boolean; extraHosts: s
  */
 export async function checkForUpdate(currentVersion: string): Promise<UpdateCheckResult> {
   try {
-    const release = await requestJson(resolveApiUrl());
+    const api = resolveApiUrl();
+    let release: any;
+    try {
+      release = await requestJson(api);
+    } catch (error) {
+      if (!shouldRetryDirect(error)) throw error;
+      // 代理出口被限流或代理不可用：直连再试一次，别让「网络明明通」的用户看到失败
+      release = await requestJson(api, { direct: true });
+    }
     const result = buildUpdateResult(release, currentVersion);
     // 缓存给下载器用：渲染进程只能要求「下载最新版」，不能自己指定下载地址
     lastAvailable = result.status === 'update-available' ? result : null;
