@@ -9,6 +9,7 @@
  * 也不写 .bat —— 路径里有中文时批处理会按本地代码页解析成乱码。
  */
 import { spawn, type ChildProcess } from 'child_process';
+import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import * as path from 'path';
 
@@ -22,13 +23,16 @@ import {
 } from '@shared/update-install';
 
 import { resolvePendingInstall, setPendingInstall } from './update-checker';
-import { getUpdateProgress, isInsideUpdatesDir } from './update-downloader';
+import { getUpdateProgress, isInsideUpdatesDir, updatesDir } from './update-downloader';
 
 /** 应用退出留给界面收尾（关窗口、落盘）的时间，之后中继才会开始安装 */
 const QUIT_DELAY_MS = 600;
 
-/** 启动后多久确认中继还活着：活不下来就换一种启动方式重试 */
-const RELAY_HEALTHCHECK_MS = 1200;
+/**
+ * 等中继「报平安」的上限：PowerShell 首次启动要一两秒，给足；
+ * 超时仍没有日志就认为这条路走不通，换非分离模式重试。
+ */
+const RELAY_HEALTHCHECK_MS = 6000;
 
 export interface InstallResult {
   started: boolean;
@@ -61,24 +65,39 @@ function spawnRelay(script: string, detached: boolean): ChildProcess {
 }
 
 /**
- * 启动中继并确认它真的活着。
+ * 启动中继并确认它真的在干活。
  *
- * 分离模式（detached）是首选：应用退出时不会把它带走。但在个别受限环境里新进程组会被
- * 直接掐掉，所以启动 1.2 秒后回查一次——没活下来就退回非分离模式重试。
- * 两种方式都不行就返回 false，绝不quit：宁可让用户手动装，也不能关掉应用却没人装更新。
+ * 光看「进程还活着」不够：受限环境里新进程组会被立刻掐掉，而掐掉的瞬间进程可能还没退干净，
+ * 这里就会误判成启动成功，接着应用退出、更新却没人装——用户看到的是应用自己关了。
+ * 所以中继脚本一启动就先往日志里写一行，只有看到这一行才算数。
+ *
+ * 分离模式（detached）是首选，因为应用退出时不会把它带走；没有证据就退回非分离模式再试一次。
+ * 两种方式都不行就返回 false，绝不 quit：宁可让用户手动装，也不能关掉应用却没人装更新。
  */
-function launchRelay(script: string): Promise<boolean> {
+function launchRelay(script: string, logPath: string, startedAt: number): Promise<boolean> {
   const attempt = (detached: boolean): Promise<boolean> =>
     new Promise((resolve) => {
       let exited = false;
       let settled = false;
+
+      const settle = (ok: boolean): void => {
+        if (settled) return;
+        settled = true;
+        clearInterval(timer);
+        if (ok) {
+          resolve(true);
+          return;
+        }
+        // 分离模式没跑起来，换非分离再试一次
+        resolve(detached ? attempt(false) : false);
+      };
 
       let child: ChildProcess;
       try {
         child = spawnRelay(script, detached);
       } catch (error) {
         console.error('启动更新中继失败', error);
-        resolve(detached ? attempt(false) : false);
+        settle(false);
         return;
       }
 
@@ -91,19 +110,45 @@ function launchRelay(script: string): Promise<boolean> {
       });
       child.unref();
 
-      setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        if (!exited) {
-          resolve(true);
+      const timer = setInterval(() => {
+        if (relayHasStarted(logPath, startedAt)) {
+          settle(true);
           return;
         }
-        // 分离模式没活下来，换非分离再试一次
-        resolve(detached ? attempt(false) : false);
-      }, RELAY_HEALTHCHECK_MS);
+        // 进程已经退了又没留下证据，直接换方式；还在跑就再给点时间（PowerShell 首次启动偏慢）
+        if (exited) settle(false);
+      }, 200);
+
+      setTimeout(() => settle(false), RELAY_HEALTHCHECK_MS);
     });
 
   return attempt(true);
+}
+
+/** 中继脚本一启动就会写这一行，用文件时间判断它确实执行了 */
+function relayHasStarted(logPath: string, startedAt: number): boolean {
+  try {
+    return fs.statSync(logPath).mtimeMs >= startedAt;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 能不能自己覆盖安装目录里的文件。
+ *
+ * 装到 Program Files（管理员安装）时普通权限改不了 exe，静默安装会卡在看不见的 UAC 上：
+ * 应用退出、安装没发生、用户以为更新把软件弄坏了。与其那样，不如提前说清楚让人手动装。
+ */
+async function canReplaceAppFiles(): Promise<boolean> {
+  const probe = path.join(path.dirname(process.execPath), `.update-write-probe-${Date.now()}`);
+  try {
+    await fsp.writeFile(probe, '');
+    await fsp.rm(probe, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -156,6 +201,15 @@ export async function installDownloadedUpdate(): Promise<InstallResult> {
     return { started: false, error: '安装包不存在，请重新下载' };
   }
 
+  // 装到管理员目录时静默安装会卡在看不见的 UAC 上：先探一下能不能写自己的目录，
+  // 不能就明确告诉用户手动装，别把应用关掉了却没装成
+  if (!(await canReplaceAppFiles())) {
+    return {
+      started: false,
+      error: '当前安装位置需要管理员权限才能自动更新，请点「打开安装包所在文件夹」手动运行安装包'
+    };
+  }
+
   // 先落一行记录：万一安装没跑完，下次启动能提示用户手动处理
   setPendingInstall({
     version,
@@ -163,13 +217,16 @@ export async function installDownloadedUpdate(): Promise<InstallResult> {
     at: new Date().toISOString()
   });
 
+  const logPath = path.join(updatesDir(), 'install-relay.log');
+  const startedAt = Date.now() - 1000;
   const script = buildInstallerRelayScript({
     installerPath: filePath,
     appPath: process.execPath,
-    appPid: process.pid
+    appPid: process.pid,
+    logPath
   });
 
-  const relayed = await launchRelay(script);
+  const relayed = await launchRelay(script, logPath, startedAt);
   if (!relayed) {
     return { started: false, error: '没能启动安装程序，请手动运行安装包' };
   }

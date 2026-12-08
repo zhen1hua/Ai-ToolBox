@@ -28,6 +28,7 @@ import {
 import type { UpdateCheckResult } from '@shared/types/electron-api';
 
 import { getDownloadUrlOptions, getLastUpdateTarget } from './update-checker';
+import { createProxyAwareGet } from './proxy';
 
 /** 进度推送节流：100MB 的包按 chunk 推会打爆 IPC，120ms 一次足够顺滑 */
 const PROGRESS_THROTTLE_MS = 120;
@@ -45,6 +46,14 @@ let currentTask: Promise<UpdateDownloadResult> | null = null;
 
 /** 当前请求句柄，取消时直接 destroy */
 let activeRequest: http.ClientRequest | null = null;
+
+/**
+ * 用户主动取消的标记。
+ *
+ * 断流会自动重试一次，但用户点「取消」不能又被拉起来接着下——两者在 catch 里表现一样，
+ * 只能靠这个标记区分。
+ */
+let cancelRequested = false;
 
 /** 下载目录：userData/updates，和用户数据放一起，卸载时随之清理 */
 export function updatesDir(): string {
@@ -99,84 +108,82 @@ interface OpenedStream {
   startAt?: number;
 }
 
-function requestStream(rawUrl: string, redirects = 0, resumeFrom = 0): Promise<OpenedStream> {
-  return new Promise((resolve, reject) => {
-    if (redirects > MAX_REDIRECTS) {
-      reject(new Error('安装包地址重定向次数过多'));
-      return;
+async function requestStream(rawUrl: string, redirects = 0, resumeFrom = 0): Promise<OpenedStream> {
+  if (redirects > MAX_REDIRECTS) {
+    throw new Error('安装包地址重定向次数过多');
+  }
+
+  // 走系统代理（有的话）：GitHub 直连常常只有几十 KB/s
+  const request = await createProxyAwareGet(rawUrl, {
+    headers: {
+      // GitHub 对缺 User-Agent 的请求会 403
+      'User-Agent': `xiaoma-guohe-toolbox/${app.getVersion() || '0'}`,
+      Accept: 'application/octet-stream',
+      // 有半截文件就试着续传：国内拉 GitHub 资产常常几十 KB/s，重头下 100MB 太伤
+      ...(resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {})
     }
+  });
 
-    const client = rawUrl.startsWith('http://') ? http : https;
-    const request = client.get(
-      rawUrl,
-      {
-        headers: {
-          // GitHub 对缺 User-Agent 的请求会 403
-          'User-Agent': `xiaoma-guohe-toolbox/${app.getVersion() || '0'}`,
-          Accept: 'application/octet-stream',
-          // 有半截文件就试着续传：国内拉 GitHub 资产常常几十 KB/s，重头下 100MB 太伤
-          ...(resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {})
-        }
-      },
-      (response) => {
-        const status = response.statusCode ?? 0;
-        const location = response.headers.location;
+  activeRequest = request;
 
-        if (status >= 300 && status < 400 && location) {
-          const next = new URL(location, rawUrl).toString();
-          response.resume();
-          // 重定向目标同样要过白名单，否则一个伪造的 Location 就能把包换成别的程序
-          if (!isAllowedDownloadUrl(next, getDownloadUrlOptions())) {
-            reject(new Error('安装包地址被重定向到了不允许的域名'));
-            return;
-          }
-          requestStream(next, redirects + 1, resumeFrom).then(resolve, reject);
-          return;
-        }
-
-        if (status === 404) {
-          response.resume();
-          reject(new Error('安装包已不存在（404），可能被发布者替换了'));
-          return;
-        }
-
-        const length = Number(response.headers['content-length']);
-
-        // 206：服务端认了 Range，从 resumeFrom 接着给；Total 要从 Content-Range 里取
-        if (status === 206 && resumeFrom > 0) {
-          const contentRange = String(response.headers['content-range'] ?? '');
-          const totalFromRange = Number(/\/\s*(\d+)\s*$/.exec(contentRange)?.[1]);
-          resolve({
-            stream: response,
-            total: Number.isFinite(totalFromRange) && totalFromRange > 0
-              ? totalFromRange
-              : (Number.isFinite(length) && length > 0 ? resumeFrom + length : undefined),
-            ranged: true,
-            startAt: resumeFrom
-          });
-          return;
-        }
-
-        if (status !== 200) {
-          response.resume();
-          reject(new Error(`下载失败：HTTP ${status}`));
-          return;
-        }
-
-        // 200 表示服务端忽略了 Range，只能整段重下
-        resolve({
-          stream: response,
-          total: Number.isFinite(length) && length > 0 ? length : undefined,
-          ranged: false
-        });
-      }
-    );
-
-    activeRequest = request;
+  return new Promise<OpenedStream>((resolve, reject) => {
     request.setTimeout(REQUEST_IDLE_TIMEOUT_MS, () => {
       request.destroy(new Error('下载超时，网络可能不稳定'));
     });
     request.on('error', reject);
+
+    request.on('response', (response) => {
+      const status = response.statusCode ?? 0;
+      const location = response.headers.location;
+
+      if (status >= 300 && status < 400 && location) {
+        const next = new URL(location, rawUrl).toString();
+        response.resume();
+        // 重定向目标同样要过白名单，否则一个伪造的 Location 就能把包换成别的程序
+        if (!isAllowedDownloadUrl(next, getDownloadUrlOptions())) {
+          reject(new Error('安装包地址被重定向到了不允许的域名'));
+          return;
+        }
+        requestStream(next, redirects + 1, resumeFrom).then(resolve, reject);
+        return;
+      }
+
+      if (status === 404) {
+        response.resume();
+        reject(new Error('安装包已不存在（404），可能被发布者替换了'));
+        return;
+      }
+
+      const length = Number(response.headers['content-length']);
+
+      // 206：服务端认了 Range，从 resumeFrom 接着给；Total 要从 Content-Range 里取
+      if (status === 206 && resumeFrom > 0) {
+        const contentRange = String(response.headers['content-range'] ?? '');
+        const totalFromRange = Number(/\/\s*(\d+)\s*$/.exec(contentRange)?.[1]);
+        resolve({
+          stream: response,
+          total: Number.isFinite(totalFromRange) && totalFromRange > 0
+            ? totalFromRange
+            : (Number.isFinite(length) && length > 0 ? resumeFrom + length : undefined),
+          ranged: true,
+          startAt: resumeFrom
+        });
+        return;
+      }
+
+      if (status !== 200) {
+        response.resume();
+        reject(new Error(`下载失败：HTTP ${status}`));
+        return;
+      }
+
+      // 200 表示服务端忽略了 Range，只能整段重下
+      resolve({
+        stream: response,
+        total: Number.isFinite(length) && length > 0 ? length : undefined,
+        ranged: false
+      });
+    });
   });
 }
 
@@ -352,6 +359,7 @@ async function runDownload(target: UpdateCheckResult): Promise<UpdateDownloadRes
   const dir = updatesDir();
   const filePath = path.join(dir, sanitizeInstallerFileName(target.downloadName, version));
 
+  cancelRequested = false;
   await fsp.mkdir(dir, { recursive: true });
 
   if (await tryReuseExisting(filePath, target)) {
@@ -392,8 +400,16 @@ async function runDownload(target: UpdateCheckResult): Promise<UpdateDownloadRes
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
       await removeQuietly(filePath);
+
+      // 用户点了取消：半截 .part 留着（下次进来接着下），但不能再自动重试
+      if (cancelRequested) {
+        cancelRequested = false;
+        return fail('已取消下载');
+      }
+
       if (attempt < 2) {
-        emit({ phase: 'downloading', error: undefined, percent: 0, receivedBytes: 0 });
+        // 半截文件还在，下一次传输会带 Range 从断点继续，进度也从那里接着走
+        emit({ phase: 'downloading', error: undefined });
       }
     }
   }
@@ -418,8 +434,9 @@ export async function downloadUpdate(): Promise<UpdateDownloadResult> {
   return currentTask;
 }
 
-/** 取消正在进行的下载，删掉半截文件；已下载好的包不受影响 */
+/** 取消正在进行的下载，不删已下的部分；已下载好的包不受影响 */
 export function cancelUpdateDownload(): void {
+  cancelRequested = true;
   activeRequest?.destroy(new Error('已取消下载'));
   activeRequest = null;
 }

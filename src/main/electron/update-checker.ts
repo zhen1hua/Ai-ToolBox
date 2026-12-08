@@ -8,8 +8,6 @@
  * 版本比较、安装包挑选这些纯逻辑在 `@shared/update-check`。
  */
 import * as fs from 'fs';
-import * as http from 'http';
-import * as https from 'https';
 import * as path from 'path';
 
 import { app } from 'electron';
@@ -17,6 +15,8 @@ import { app } from 'electron';
 import { buildUpdateResult, compareVersions } from '@shared/update-check';
 import type { UpdateCheckResult } from '@shared/types/electron-api';
 import type { PendingInstall } from '@shared/update-install';
+
+import { createProxyAwareGet } from './proxy';
 
 const OWNER = 'zhen1hua';
 const REPO = 'Ai-ToolBox';
@@ -34,43 +34,40 @@ function resolveApiUrl(): string {
   return override && /^https?:\/\//i.test(override) ? override : RELEASES_API;
 }
 
-function requestJson(url: string): Promise<any> {
-  return new Promise((resolve, reject) => {
-    // 正式地址是 https；开发环境的本地假数据走 http，这里按协议选模块
-    const client = url.startsWith('http://') ? http : https;
-    const request = client.get(
-      url,
-      {
-        headers: {
-          // GitHub API 必须带 User-Agent，缺了直接 403
-          'User-Agent': `xiaoma-guohe-toolbox/${app.getVersion() || '0'}`,
-          Accept: 'application/vnd.github+json'
-        }
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk) => chunks.push(chunk as Buffer));
-        response.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
-          const code = response.statusCode ?? 0;
-          if (code < 200 || code >= 300) {
-            // 404 常见于仓库还没发布过 Release
-            reject(new Error(code === 404 ? '还没有发布过版本' : `HTTP ${code}`));
-            return;
-          }
-          try {
-            resolve(JSON.parse(text));
-          } catch {
-            reject(new Error('更新服务器返回的不是合法 JSON'));
-          }
-        });
-      }
-    );
+async function requestJson(url: string): Promise<any> {
+  // 和下载走同一套代理判定：国内直连 GitHub API 常常直接超时
+  const request = await createProxyAwareGet(url, {
+    headers: {
+      // GitHub API 必须带 User-Agent，缺了直接 403
+      'User-Agent': `xiaoma-guohe-toolbox/${app.getVersion() || '0'}`,
+      Accept: 'application/vnd.github+json'
+    }
+  });
 
+  return new Promise((resolve, reject) => {
     request.setTimeout(REQUEST_TIMEOUT_MS, () => {
       request.destroy(new Error('请求超时'));
     });
     request.on('error', reject);
+
+    request.on('response', (response) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk) => chunks.push(chunk as Buffer));
+      response.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        const code = response.statusCode ?? 0;
+        if (code < 200 || code >= 300) {
+          // 404 常见于仓库还没发布过 Release
+          reject(new Error(code === 404 ? '还没有发布过版本' : `HTTP ${code}`));
+          return;
+        }
+        try {
+          resolve(JSON.parse(text));
+        } catch {
+          reject(new Error('更新服务器返回的不是合法 JSON'));
+        }
+      });
+    });
   });
 }
 

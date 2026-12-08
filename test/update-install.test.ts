@@ -148,13 +148,28 @@ describe('buildInstallerRelayScript / encodePowerShellCommand', () => {
   });
 
   it('等应用退出后才安装，装完拉起新版', () => {
-    const lines = script.split('\r\n');
-    expect(lines[1]).toContain('AddSeconds(30)');
-    expect(lines[2]).toContain('Get-Process -Id 4321');
-    expect(lines[3]).toContain("'/S','--updated'");
-    expect(lines[4]).toContain("'--updated'");
+    expect(script).toContain('AddSeconds(30)');
+    expect(script).toContain('Get-Process -Id 4321');
+    expect(script).toContain("'/S','--updated'");
+    expect(script).toContain("'--updated'");
     // 安装那一步必须在等待之后：顺序错了就会覆盖正在运行的 exe
-    expect(script.indexOf('Start-Process -FilePath')).toBeGreaterThan(script.indexOf('Get-Process -Id 4321'));
+    expect(script.indexOf("Start-Process -FilePath")).toBeGreaterThan(script.indexOf('Get-Process -Id 4321'));
+    // 拉起新版要在安装之后
+    expect(script.lastIndexOf("Start-Process -FilePath")).toBeGreaterThan(script.indexOf("'/S','--updated'"));
+  });
+
+  it('给了日志路径就先写一行，供主进程判断中继是否真的起来了', () => {
+    const withLog = buildInstallerRelayScript({
+      installerPath: 'D:\\a.exe',
+      appPath: 'D:\\b.exe',
+      appPid: 7,
+      logPath: "C:\\Users\\张 三\\AppData\\Roaming\\xiaoma-guohe\\updates\\install-relay.log"
+    });
+    expect(withLog).toContain('Set-Content -LiteralPath');
+    expect(withLog).toContain('install-relay.log');
+    expect(withLog).toContain('LogRelay "relaunched app"');
+    // 没有日志路径时不写文件，脚本保持纯安装逻辑
+    expect(script).not.toContain('Set-Content');
   });
 
   it('中文路径按单引号包起来，单引号自身转义', () => {

@@ -240,6 +240,8 @@ export interface RelayScriptParams {
   appPid: number;
   /** 等待应用退出的上限，超时也照装（用户可能卡在退出确认里） */
   waitTimeoutMs?: number;
+  /** 中继日志：装完之后应用已经退出，出问题时全靠这个文件定位 */
+  logPath?: string;
 }
 
 /**
@@ -254,13 +256,29 @@ export function buildInstallerRelayScript(params: RelayScriptParams): string {
   const quote = (value: string): string => `'${String(value ?? '').replace(/'/g, "''")}'`;
   const waitSeconds = Math.max(5, Math.round((params.waitTimeoutMs ?? 60000) / 1000));
 
-  return [
-    '$ErrorActionPreference = "SilentlyContinue"',
+  const lines = ['$ErrorActionPreference = "SilentlyContinue"'];
+
+  if (params.logPath) {
+    // 中继跑在应用退出之后，stdout 没人接，只能写文件；每次安装覆盖，避免越攒越大
+    lines.push(
+      `Set-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] start " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " appPid=${params.appPid}") -Encoding utf8`,
+      `function LogRelay($m) { Add-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] " + $m) -Encoding utf8 }`
+    );
+  } else {
+    lines.push('function LogRelay($m) { }');
+  }
+
+  lines.push(
     `$deadline = (Get-Date).AddSeconds(${waitSeconds})`,
     `while ((Get-Date) -lt $deadline -and (Get-Process -Id ${params.appPid} -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 400 }`,
-    `Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -Wait`,
-    `Start-Process -FilePath ${quote(params.appPath)} -ArgumentList '--updated'`
-  ].join('\r\n');
+    `LogRelay "app exited, installer exists = $(Test-Path -LiteralPath ${quote(params.installerPath)})"`,
+    `$p = Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -Wait -PassThru`,
+    `LogRelay "installer exit code = $($p.ExitCode)"`,
+    `Start-Process -FilePath ${quote(params.appPath)} -ArgumentList '--updated'`,
+    `LogRelay "relaunched app"`
+  );
+
+  return lines.join('\r\n');
 }
 
 /**
