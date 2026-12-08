@@ -93,9 +93,13 @@ interface OpenedStream {
   stream: NodeJS.ReadableStream;
   /** 响应头里的 content-length，拿不到就是 undefined */
   total?: number;
+  /** 服务端是否按 Range 从中间续传（206），false 表示只能从头下 */
+  ranged?: boolean;
+  /** 续传时这次从第几个字节开始 */
+  startAt?: number;
 }
 
-function requestStream(rawUrl: string, redirects = 0): Promise<OpenedStream> {
+function requestStream(rawUrl: string, redirects = 0, resumeFrom = 0): Promise<OpenedStream> {
   return new Promise((resolve, reject) => {
     if (redirects > MAX_REDIRECTS) {
       reject(new Error('安装包地址重定向次数过多'));
@@ -109,7 +113,9 @@ function requestStream(rawUrl: string, redirects = 0): Promise<OpenedStream> {
         headers: {
           // GitHub 对缺 User-Agent 的请求会 403
           'User-Agent': `xiaoma-guohe-toolbox/${app.getVersion() || '0'}`,
-          Accept: 'application/octet-stream'
+          Accept: 'application/octet-stream',
+          // 有半截文件就试着续传：国内拉 GitHub 资产常常几十 KB/s，重头下 100MB 太伤
+          ...(resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {})
         }
       },
       (response) => {
@@ -124,7 +130,7 @@ function requestStream(rawUrl: string, redirects = 0): Promise<OpenedStream> {
             reject(new Error('安装包地址被重定向到了不允许的域名'));
             return;
           }
-          requestStream(next, redirects + 1).then(resolve, reject);
+          requestStream(next, redirects + 1, resumeFrom).then(resolve, reject);
           return;
         }
 
@@ -133,14 +139,36 @@ function requestStream(rawUrl: string, redirects = 0): Promise<OpenedStream> {
           reject(new Error('安装包已不存在（404），可能被发布者替换了'));
           return;
         }
+
+        const length = Number(response.headers['content-length']);
+
+        // 206：服务端认了 Range，从 resumeFrom 接着给；Total 要从 Content-Range 里取
+        if (status === 206 && resumeFrom > 0) {
+          const contentRange = String(response.headers['content-range'] ?? '');
+          const totalFromRange = Number(/\/\s*(\d+)\s*$/.exec(contentRange)?.[1]);
+          resolve({
+            stream: response,
+            total: Number.isFinite(totalFromRange) && totalFromRange > 0
+              ? totalFromRange
+              : (Number.isFinite(length) && length > 0 ? resumeFrom + length : undefined),
+            ranged: true,
+            startAt: resumeFrom
+          });
+          return;
+        }
+
         if (status !== 200) {
           response.resume();
           reject(new Error(`下载失败：HTTP ${status}`));
           return;
         }
 
-        const length = Number(response.headers['content-length']);
-        resolve({ stream: response, total: Number.isFinite(length) && length > 0 ? length : undefined });
+        // 200 表示服务端忽略了 Range，只能整段重下
+        resolve({
+          stream: response,
+          total: Number.isFinite(length) && length > 0 ? length : undefined,
+          ranged: false
+        });
       }
     );
 
@@ -152,30 +180,78 @@ function requestStream(rawUrl: string, redirects = 0): Promise<OpenedStream> {
   });
 }
 
+/** 把已有半截文件的字节喂进摘要，续传后才能对整份文件算 SHA-256 */
+async function feedExistingInto(hash: ReturnType<typeof createHash>, filePath: string): Promise<number> {
+  let size = 0;
+  await new Promise<void>((resolve, reject) => {
+    const input = fs.createReadStream(filePath);
+    input.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      hash.update(chunk);
+    });
+    input.on('error', reject);
+    input.on('end', resolve);
+  });
+  return size;
+}
+
 /**
  * 一次完整的传输：写 `.part` 临时文件，成功后才改名成正式文件名。
- * 中途断掉时留下的 `.part` 不会出现在「已就绪」的路径上。
+ *
+ * 有半截 `.part` 时先试着带 Range 续传——国内拉 GitHub 资产常只有几十 KB/s，
+ * 100MB 的包重头下两三次基本没人等得住。服务端不认 Range（回 200）就直接覆盖重下。
  */
 async function transferOnce(
   url: string,
   filePath: string,
-  target: UpdateCheckResult
+  target: UpdateCheckResult,
+  attempt = 0
 ): Promise<{ received: number; digest: string }> {
-  const { stream, total: headerTotal } = await requestStream(url);
-  const expectedTotal = target.downloadSize ?? headerTotal;
   const partPath = `${filePath}.part`;
 
+  // 上次留下的半截文件，能续就续；已经够长或长度对不上就丢掉
+  let resumeFrom = 0;
+  try {
+    const stat = await fsp.stat(partPath);
+    if (stat.isFile() && stat.size > 0) {
+      if (target.downloadSize && stat.size >= target.downloadSize) {
+        await removeQuietly(partPath);
+      } else {
+        resumeFrom = stat.size;
+      }
+    }
+  } catch {
+    resumeFrom = 0;
+  }
+
+  const opened = await requestStream(url, 0, resumeFrom);
+  const stream = opened.stream;
+  const resumed = Boolean(opened.ranged) && resumeFrom > 0;
+  const startAt = resumed ? resumeFrom : 0;
+  // 206 的 content-length 只是剩余部分，整份大小优先用发布里写的 size
+  const expectedTotal = target.downloadSize ?? opened.total;
+
   const hash = createHash('sha256');
-  const output = fs.createWriteStream(partPath);
-  let received = 0;
+  if (startAt > 0) {
+    const existing = await feedExistingInto(hash, partPath);
+    if (existing !== startAt) {
+      // 文件在两次读取之间被动过，续传没意义，从头来一次
+      await removeQuietly(partPath);
+      if (attempt < 1) return transferOnce(url, filePath, target, attempt + 1);
+      throw new Error('本地半截文件已损坏，请重新下载');
+    }
+  }
+
+  const output = fs.createWriteStream(partPath, { flags: startAt > 0 ? 'a' : 'w' });
+  let received = startAt;
   let lastEmitAt = 0;
 
   emit({
     phase: 'downloading',
     version: target.latestVersion,
-    receivedBytes: 0,
+    receivedBytes: received,
     totalBytes: expectedTotal,
-    percent: computePercent(0, expectedTotal),
+    percent: computePercent(received, expectedTotal),
     filePath: undefined,
     error: undefined
   });
@@ -201,7 +277,7 @@ async function transferOnce(
     stream.pipe(output);
   }).catch(async (error) => {
     output.destroy();
-    await removeQuietly(partPath);
+    // 半截文件留着：下次点重试能从这里接着下，校验那一步会兜住内容对不对
     throw error;
   });
 
