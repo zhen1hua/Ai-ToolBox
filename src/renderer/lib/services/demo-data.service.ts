@@ -77,6 +77,60 @@ export async function hasDemoData(): Promise<boolean> {
   }
 }
 
+const SEEDED_FLAG = 'xiaoma-demo:seeded';
+
+/** 是否已经配过云备份：配过说明不像全新环境，等云端数据比塞示例更合适 */
+async function hasCloudStorageConfigured(): Promise<boolean> {
+  try {
+    const { CloudBackupAPI } = await import('@/lib/api/cloud-backup.api');
+    const configs = await CloudBackupAPI.getStorageConfigs();
+    return Array.isArray(configs) && configs.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 首次启动自动铺一份示例数据，让用户装上打开就有东西可看。
+ *
+ * 两个前提同时满足才铺：这台机器从没铺过（localStorage 标记），且库里一条分类和
+ * 提示词都没有。标记在导入成功后写，所以用户清掉示例数据之后，下次启动不会被塞回来。
+ */
+export async function seedDemoDataOnFirstRun(): Promise<boolean> {
+  try {
+    if (localStorage.getItem(SEEDED_FLAG) === '1') return false;
+
+    if (await hasCloudStorageConfigured()) {
+      localStorage.setItem(SEEDED_FLAG, '1');
+      return false;
+    }
+
+    const db = await openReadyDb();
+    let empty = false;
+    try {
+      const categories = await req(db.transaction('categories').objectStore('categories').count());
+      const prompts = await req(db.transaction('prompts').objectStore('prompts').count());
+      empty = categories === 0 && prompts === 0;
+    } finally {
+      db.close();
+    }
+
+    // 已经有数据的是老用户，记一笔以后不再尝试
+    if (!empty) {
+      localStorage.setItem(SEEDED_FLAG, '1');
+      return false;
+    }
+
+    await importDemoData();
+    localStorage.setItem(SEEDED_FLAG, '1');
+    return true;
+  } catch (error) {
+    // 铺不进去不影响使用，下次启动会再试
+    console.warn('[demo] 首次启动导入示例数据失败:', error);
+    return false;
+  }
+}
+
 export interface DemoImportSummary {
   categories: number;
   prompts: number;

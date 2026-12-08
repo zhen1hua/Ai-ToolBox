@@ -1093,7 +1093,7 @@ let lastAutoBackupAt: string | undefined;
 
 // 初始化
 // ── 示例数据 ───────────────────────────────────────────────────────────
-// 数据随包内置（文本，不含配图），但只有用户点「导入」才写库；
+// 数据随包内置（文本，不含配图），首次启动且库为空时自动导入；这里管手动重导与清除。
 // 清除只删 uuid 以 demo- 开头的记录
 const demoBusy = ref(false);
 const demoPresent = ref(false);

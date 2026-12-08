@@ -273,6 +273,16 @@ async function startApp() {
     };
     console.log('数据库服务已暴露到 window.databaseAPI');
 
+    // 全新环境先铺一份示例数据，用户装上打开就有东西可看（懒加载，不拖慢首屏解析）
+    if (!isLauncherSurface) {
+      try {
+        const { seedDemoDataOnFirstRun } = await import('./lib/services/demo-data.service');
+        if (await seedDemoDataOnFirstRun()) console.log('[demo] 首次启动已导入示例数据');
+      } catch (error) {
+        console.warn('[demo] 首次启动导入示例数据失败（不影响使用）:', error);
+      }
+    }
+
     app = createApp(App);
     app.use(i18n);
     await setupMobileShell(app);
