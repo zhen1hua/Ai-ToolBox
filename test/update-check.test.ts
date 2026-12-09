@@ -113,4 +113,46 @@ describe('buildUpdateResult', () => {
     expect(buildUpdateResult({ tag_name: 'latest' }, '3.2.20').status).toBe('error')
     expect(buildUpdateResult(null, '3.2.20').status).toBe('error')
   })
+
+  it('兼容 Gitee Release：download_url 当下载直链，url 当发布页，created_at 当发布时间', () => {
+    const giteeRelease = {
+      tag_name: '3.2.35',
+      name: '3.2.35',
+      url: 'https://gitee.com/zhen1hua/Ai-ToolBox/releases/tag/3.2.35',
+      created_at: '2026-12-09T06:00:00+08:00',
+      assets: [
+        {
+          name: 'Ai-ToolBox-3.2.35-Windows-Setup.exe',
+          size: 95000000,
+          download_url: 'https://gitee.com/zhen1hua/Ai-ToolBox/releases/download/3.2.35/Ai-ToolBox-3.2.35-Windows-Setup.exe'
+        }
+      ]
+    }
+    const result = buildUpdateResult(giteeRelease, '3.2.34')
+    expect(result.status).toBe('update-available')
+    expect(result.latestVersion).toBe('3.2.35')
+    expect(result.downloadUrl).toBe(giteeRelease.assets[0].download_url)
+    expect(result.releaseUrl).toBe(giteeRelease.url)
+    expect(result.publishedAt).toBe(giteeRelease.created_at)
+  })
+
+  it('Gitee 资产只有 url 字段时也能拿到下载直链', () => {
+    const result = buildUpdateResult({
+      tag_name: '3.2.35',
+      assets: [{ name: 'Ai-ToolBox-3.2.35-Windows-Setup.exe', url: 'https://gitee.com/x/setup.exe' }]
+    }, '3.2.34')
+    expect(result.downloadUrl).toBe('https://gitee.com/x/setup.exe')
+  })
+
+  it('GitHub 的 browser_download_url 仍然优先，不被 Gitee 字段覆盖', () => {
+    const result = buildUpdateResult({
+      tag_name: '3.2.35',
+      assets: [{
+        name: 'Ai-ToolBox-3.2.35-Windows-Setup.exe',
+        browser_download_url: 'https://github.com/x/setup.exe',
+        download_url: 'https://gitee.com/x/setup.exe'
+      }]
+    }, '3.2.34')
+    expect(result.downloadUrl).toBe('https://github.com/x/setup.exe')
+  })
 })

@@ -1,11 +1,12 @@
 /**
  * 应用更新检查
  *
- * 负责「查」和「比」：拉 GitHub Releases 的最新发布，与当前版本比较。
+ * 负责「查」和「比」：按 GitHub → Gitee 的顺序拉最新发布，与当前版本比较。
+ * GitHub 在国内经常超时或限流，Gitee 作为备用源；任一源成功就停止，不再打扰另一个。
  * 发现新版本后不再直接扔给浏览器，而是把结果缓存下来交给下载器
  * （`update-downloader.ts`）自动下载，装不装由渲染进程决定。
  *
- * 版本比较、安装包挑选这些纯逻辑在 `@shared/update-check`。
+ * 版本比较、安装包挑选、两家 release 字段兼容这些纯逻辑在 `@shared/update-check`。
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -20,18 +21,44 @@ import { createProxyAwareGet } from './proxy';
 
 const OWNER = 'zhen1hua';
 const REPO = 'Ai-ToolBox';
-const RELEASES_API = `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`;
 
-/** GitHub 在部分网络下会长时间无响应，超过这个时间直接判失败，避免「检查中」卡死 */
+interface ReleaseSource {
+  name: string;
+  apiUrl: string;
+  /** Gitee 不强制 GitHub 那套 Accept，但带着也无妨；UA 两家都建议带 */
+  headers: Record<string, string>;
+}
+
+/**
+ * 源的顺序就是优先级：GitHub 是主源（已有 sha256 强校验），
+ * Gitee 只在国内访问 GitHub 失败时兜底。两家仓库路径一致，用户都是 zhen1hua。
+ */
+const RELEASE_SOURCES: ReleaseSource[] = [
+  {
+    name: 'GitHub',
+    apiUrl: `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`,
+    headers: { 'User-Agent': `xiaoma-guohe-toolbox`, Accept: 'application/vnd.github+json' }
+  },
+  {
+    name: 'Gitee',
+    apiUrl: `https://gitee.com/api/v5/repos/${OWNER}/${REPO}/releases/latest`,
+    headers: { 'User-Agent': `xiaoma-guohe-toolbox`, Accept: 'application/json' }
+  }
+];
+
+/** 每个源最多试两次（代理、直连），单个请求超时 8 秒，避免「检查中」长时间卡死 */
 const REQUEST_TIMEOUT_MS = 8000;
 
 /**
  * 开发环境允许把检查地址指向本地假数据（`XIAOMA_UPDATE_API`），
  * 用来验证「发现新版本」这条界面路径，生产构建下该变量无效。
  */
-function resolveApiUrl(): string {
+function resolveSources(): ReleaseSource[] {
   const override = process.env.NODE_ENV === 'development' ? process.env.XIAOMA_UPDATE_API : '';
-  return override && /^https?:\/\//i.test(override) ? override : RELEASES_API;
+  if (override && /^https?:\/\//i.test(override)) {
+    return [{ name: '本地模拟源', apiUrl: override, headers: { 'User-Agent': 'xiaoma-guohe-toolbox', Accept: 'application/json' } }];
+  }
+  return RELEASE_SOURCES;
 }
 
 /** 带状态码的错误：用来判断「换直连再试一次」有没有意义 */
@@ -42,14 +69,10 @@ class UpdateRequestError extends Error {
   }
 }
 
-async function requestJson(url: string, options: { direct?: boolean } = {}): Promise<any> {
+async function requestJson(source: ReleaseSource, options: { direct?: boolean } = {}): Promise<any> {
   // 和下载走同一套代理判定：国内直连 GitHub API 常常直接超时
-  const request = await createProxyAwareGet(url, {
-    headers: {
-      // GitHub API 必须带 User-Agent，缺了直接 403
-      'User-Agent': `xiaoma-guohe-toolbox/${app.getVersion() || '0'}`,
-      Accept: 'application/vnd.github+json'
-    },
+  const request = await createProxyAwareGet(source.apiUrl, {
+    headers: source.headers,
     direct: options.direct
   });
 
@@ -206,30 +229,49 @@ export function getDownloadUrlOptions(): { allowInsecure: boolean; extraHosts: s
 }
 
 /**
+/**
+ * 从单个源取发布信息。代理失败会换直连重试一次；确定性失败（404）不重试。
+ */
+async function requestRelease(source: ReleaseSource): Promise<any> {
+  try {
+    return await requestJson(source);
+  } catch (error) {
+    if (!shouldRetryDirect(error)) throw error;
+    // 代理出口被限流或代理不可用：直连再试一次，别让「网络明明通」的用户看到失败
+    return requestJson(source, { direct: true });
+  }
+}
+
+/**
  * 检查是否有新版本。任何异常都收敛成 status: 'error'，不向上抛，
  * 因为更新检查失败不该影响应用其他功能。
+ *
+ * GitHub 失败（超时、限流、服务异常、无合法发布）才会试 Gitee；
+ * 拿到「已是最新」也是有效结果，不会为了试备用源再发一次请求。
  */
 export async function checkForUpdate(currentVersion: string): Promise<UpdateCheckResult> {
-  try {
-    const api = resolveApiUrl();
-    let release: any;
+  const failures: string[] = [];
+  for (const source of resolveSources()) {
     try {
-      release = await requestJson(api);
+      const release = await requestRelease(source);
+      const result = buildUpdateResult(release, currentVersion);
+      if (result.status === 'error') {
+        // 请求成功但返回内容不可用（例如 Gitee 仓库还没建 Release）：换下一个源
+        failures.push(`${source.name}: ${result.error}`);
+        continue;
+      }
+      // 缓存给下载器用：渲染进程只能要求「下载最新版」，不能自己指定下载地址
+      lastAvailable = result.status === 'update-available' ? result : null;
+      return result;
     } catch (error) {
-      if (!shouldRetryDirect(error)) throw error;
-      // 代理出口被限流或代理不可用：直连再试一次，别让「网络明明通」的用户看到失败
-      release = await requestJson(api, { direct: true });
+      failures.push(`${source.name}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    const result = buildUpdateResult(release, currentVersion);
-    // 缓存给下载器用：渲染进程只能要求「下载最新版」，不能自己指定下载地址
-    lastAvailable = result.status === 'update-available' ? result : null;
-    return result;
-  } catch (error) {
-    lastAvailable = null;
-    return {
-      status: 'error',
-      currentVersion,
-      error: error instanceof Error ? error.message : String(error)
-    };
   }
+
+  lastAvailable = null;
+  return {
+    status: 'error',
+    currentVersion,
+    error: failures.join('；') || '更新检查失败'
+  };
 }

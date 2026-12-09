@@ -114,6 +114,12 @@ describe('isAllowedDownloadUrl', () => {
     expect(isAllowedDownloadUrl('https://objects.githubusercontent.com/x?a=1')).toBe(true);
   });
 
+  it('允许 Gitee 备用源及其子域', () => {
+    expect(isAllowedDownloadUrl('https://gitee.com/zhen1hua/Ai-ToolBox/releases/download/3.2.35/a.exe')).toBe(true);
+    expect(isAllowedDownloadUrl('https://cdn.gitee.com/x/a.exe')).toBe(true);
+    expect(isAllowedDownloadUrl('https://gitee.com.evil.tld/a.exe')).toBe(false);
+  });
+
   it('拒绝非 https、伪造后缀与带凭据的地址', () => {
     expect(isAllowedDownloadUrl('http://github.com/a.exe')).toBe(false);
     expect(isAllowedDownloadUrl('https://github.com.evil.tld/a.exe')).toBe(false);

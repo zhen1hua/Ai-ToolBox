@@ -170,13 +170,16 @@ export function verifyDownloadedFile(input: DownloadVerificationInput): Download
  * 下载地址安全
  * ------------------------------------------------------------------ */
 
-/** GitHub 发布资源实际会落到这几个域；重定向后仍要在这份白名单里 */
+/** 两家发布资源实际会落到的域；重定向后仍要在这份白名单里 */
 const DEFAULT_ALLOWED_HOSTS = [
+  // GitHub 主源
   'github.com',
   'objects.githubusercontent.com',
   'github-releases.githubusercontent.com',
   'release-assets.githubusercontent.com',
-  'api.github.com'
+  'api.github.com',
+  // Gitee 备用源：发布资产走 gitee.com 本体，CDN 是其子域（后缀匹配已覆盖）
+  'gitee.com'
 ];
 
 export interface DownloadUrlOptions {

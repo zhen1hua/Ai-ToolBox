@@ -1,6 +1,8 @@
 {
     "appId": "com.xiaoma.guohe",
     "productName": "小马过河Ai-ToolBox",
+    "compression": "maximum",
+    "afterPack": "scripts/trim-locales.js",
     "directories": {
         "output": "dist",
         "buildResources": "resources"

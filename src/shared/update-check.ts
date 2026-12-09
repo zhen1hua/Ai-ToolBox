@@ -81,16 +81,45 @@ export function pickInstaller(assets: ReleaseAsset[]): ReleaseAsset | null {
 }
 
 /**
- * 把 GitHub 的 release 响应换算成检查结果。
+ * 把 GitHub / Gitee 的 release 响应归一成同一结构。
+ *
+ * 两家的 releases/latest 大体同构，但资产下载直链的字段名不同：
+ * GitHub 是 `browser_download_url`，Gitee 用 `download_url`（个别仓库只给 `url`）。
+ * 这里补齐成 `browser_download_url`，让后面的挑选逻辑不必关心来自哪个源。
+ */
+function normalizeRelease(release: any): any {
+  if (!release || typeof release !== 'object') return release;
+  const assets = Array.isArray(release.assets) ? release.assets : [];
+  return {
+    ...release,
+    assets: assets.map((asset: any) => {
+      if (!asset || typeof asset !== 'object' || typeof asset.browser_download_url === 'string') return asset;
+      const url = typeof asset.download_url === 'string'
+        ? asset.download_url
+        : typeof asset.url === 'string'
+          ? asset.url
+          : '';
+      return url ? { ...asset, browser_download_url: url } : asset;
+    })
+  };
+}
+
+/**
+ * 把 GitHub / Gitee 的 release 响应换算成检查结果。
  * 拆成纯函数是为了能直接对着真实响应结构写测试，不必模拟网络。
  */
-export function buildUpdateResult(release: any, currentVersion: string): UpdateCheckResult {
+export function buildUpdateResult(rawRelease: any, currentVersion: string): UpdateCheckResult {
+  const release = normalizeRelease(rawRelease);
   const latestVersion = String(release?.tag_name ?? '').trim().replace(/^v/i, '');
   if (!latestVersion || !parseVersion(latestVersion)) {
     return { status: 'error', currentVersion, error: '发布信息里没有可识别的版本号' };
   }
 
-  const releaseUrl = typeof release?.html_url === 'string' ? release.html_url : '';
+  const releaseUrl = typeof release?.html_url === 'string'
+    ? release.html_url
+    : typeof release?.url === 'string'
+      ? release.url
+      : '';
   const installer = pickInstaller(release?.assets ?? []);
 
   if (compareVersions(latestVersion, currentVersion) <= 0) {
@@ -107,6 +136,10 @@ export function buildUpdateResult(release: any, currentVersion: string): UpdateC
     downloadName: installer?.name ?? '',
     downloadSize: typeof installer?.size === 'number' ? installer.size : undefined,
     downloadDigest: typeof installer?.digest === 'string' ? installer.digest : undefined,
-    publishedAt: typeof release?.published_at === 'string' ? release.published_at : undefined
+    publishedAt: typeof release?.published_at === 'string'
+      ? release.published_at
+      : typeof release?.created_at === 'string'
+        ? release.created_at
+        : undefined
   };
 }
