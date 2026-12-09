@@ -100,9 +100,21 @@ jobs:
               continue
             fi
             echo "upload $name ($(stat -c '%s' "$f") bytes)"
-            resp=$(curl -sS --max-time 900 -X POST \
-              -H 'User-Agent: xiaoma-guohe-sync' \
-              -F "file=@${f}" \
-              "https://gitee.com/api/v5/repos/${repo}/releases/${RELEASE_ID}/attach_files?access_token=${GITEE_TOKEN}")
-            echo "$resp" | jq -c '{name: (.name // .asset_name // empty), size: (.size // empty), url: (.browser_download_url // .url // empty)}'
+            # GitHub runner 到 Gitee 的上传带宽很小，92MB 可能要几十分钟：
+            # 超时放宽到 1 小时，失败最多重试 3 次
+            ok=0
+            for attempt in 1 2 3; do
+              echo "attempt $attempt"
+              if resp=$(curl -sS --max-time 3600 --connect-timeout 30 -X POST \
+                  -H 'User-Agent: xiaoma-guohe-sync' \
+                  -F "file=@${f}" \
+                  "https://gitee.com/api/v5/repos/${repo}/releases/${RELEASE_ID}/attach_files?access_token=${GITEE_TOKEN}"); then
+                echo "$resp" | jq -c '{name: (.name // .asset_name // empty), size: (.size // empty), url: (.browser_download_url // .url // empty)}'
+                ok=1
+                break
+              fi
+              echo "attempt $attempt curl exit=$?" >&2
+              sleep 20
+            done
+            [ "$ok" = "1" ] || { echo "upload $name failed after 3 attempts" >&2; exit 1; }
           done
