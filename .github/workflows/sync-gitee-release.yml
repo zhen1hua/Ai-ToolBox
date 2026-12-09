@@ -95,6 +95,11 @@ jobs:
           shopt -s nullglob
           for f in assets/*; do
             name=$(basename "$f")
+            size=$(stat -c '%s' "$f")
+            if [ "$size" -gt 104857600 ]; then
+              echo "skip $name (${size} bytes exceeds Gitee 100MB per-attachment limit; GitHub-only asset)"
+              continue
+            fi
             if printf '%s' "$existing" | jq -e --arg n "$name" 'any(.assets[]?; .name == $n)' > /dev/null; then
               echo "skip $name (already on Gitee)"
               continue
