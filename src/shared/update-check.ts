@@ -115,12 +115,19 @@ export function buildUpdateResult(rawRelease: any, currentVersion: string): Upda
     return { status: 'error', currentVersion, error: '发布信息里没有可识别的版本号' };
   }
 
-  const releaseUrl = typeof release?.html_url === 'string'
-    ? release.html_url
-    : typeof release?.url === 'string'
-      ? release.url
-      : '';
+  // Gitee 的 releases/latest 不返回任何页面 URL 字段，只能从资产直链反推：
+  // https://gitee.com/{owner}/{repo}/releases/download/{tag}/xxx → .../releases/tag/{tag}
+  const deriveReleaseUrl = (url: string): string => {
+    const m = url.match(/^(https?:\/\/[^/]+\/[^/]+\/[^/]+)\/releases\/download\/([^/]+)\/.+/);
+    return m ? `${m[1]}/releases/tag/${m[2]}` : '';
+  };
   const installer = pickInstaller(release?.assets ?? []);
+  const assetUrl = typeof installer?.browser_download_url === 'string' ? installer.browser_download_url : '';
+  const releaseUrl = typeof release?.html_url === 'string' && release.html_url
+    ? release.html_url
+    : typeof release?.url === 'string' && release.url
+      ? release.url
+      : deriveReleaseUrl(assetUrl);
 
   if (compareVersions(latestVersion, currentVersion) <= 0) {
     return { status: 'up-to-date', currentVersion, latestVersion, releaseUrl };

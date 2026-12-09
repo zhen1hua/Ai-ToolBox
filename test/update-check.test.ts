@@ -155,4 +155,22 @@ describe('buildUpdateResult', () => {
     }, '3.2.34')
     expect(result.downloadUrl).toBe('https://github.com/x/setup.exe')
   })
+
+  it('Gitee latest 接口没有任何页面 URL 字段时，从资产直链反推发布页', () => {
+    // Gitee /releases/latest 实测只有 id/tag_name/target_commitish/prerelease/name/body/author/created_at/assets
+    const result = buildUpdateResult({
+      tag_name: '3.2.35',
+      name: '3.2.35',
+      created_at: '2026-12-09T06:00:00+08:00',
+      assets: [{
+        name: '小马过河Ai-ToolBox-3.2.35-Windows-Setup.exe',
+        size: 92761929,
+        browser_download_url: 'https://gitee.com/zhen1hua/Ai-ToolBox/releases/download/3.2.35/%E5%B0%8F%E9%A9%AC%E8%BF%87%E6%B2%B3Ai-ToolBox-3.2.35-Windows-Setup.exe'
+      }]
+    }, '3.2.34')
+    expect(result.status).toBe('update-available')
+    expect(result.releaseUrl).toBe('https://gitee.com/zhen1hua/Ai-ToolBox/releases/tag/3.2.35')
+    expect(result.downloadName).toBe('小马过河Ai-ToolBox-3.2.35-Windows-Setup.exe')
+    expect(result.downloadSize).toBe(92761929)
+  })
 })
