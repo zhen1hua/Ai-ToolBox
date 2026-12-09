@@ -1,0 +1,95 @@
+# GitHub Release 发布后，自动把标签、发布信息和全部安装包同步到 Gitee。
+#
+# 为什么要在默认分支上：GitHub 的 release 事件只会从默认分支读取本工作流，
+# 仓库默认分支是 release，改分支名时要同步确认这个前提仍然成立。
+#
+# 依赖仓库密钥 GITEE_ACCESS_TOKEN（Gitee 私人令牌，需要 projects 权限）。
+name: Sync release to Gitee
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: tags/${{ github.event.release.tag_name }}
+          fetch-depth: 0
+
+      - name: Push tag to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          # 用 credential helper 传令牌，避免令牌出现在命令行或错误日志里
+          git config credential.helper '!f() { echo "username=zhen1hua"; echo "password=${GITEE_TOKEN}"; }; f'
+          git push --force gitee "refs/tags/${TAG}:refs/tags/${TAG}"
+
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir assets
+
+      - name: Create or reuse Gitee release
+        id: gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          set -euo pipefail
+          repo="zhen1hua/Ai-ToolBox"
+          existing=$(curl -sS "https://gitee.com/api/v5/repos/${repo}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}")
+          release_id=$(printf '%s' "$existing" | jq -r '.id // empty')
+          if [ -z "$release_id" ]; then
+            payload=$(jq -n --arg tag "$TAG" --arg name "${RELEASE_NAME:-$TAG}" --arg body "$RELEASE_BODY" \
+              '{tag_name: $tag, name: $name, body: $body, prerelease: false}')
+            resp=$(curl -sS -X POST \
+              -H 'Content-Type: application/json' \
+              -H 'User-Agent: xiaoma-guohe-sync' \
+              -d "$payload" \
+              "https://gitee.com/api/v5/repos/${repo}/releases?access_token=${GITEE_TOKEN}")
+            release_id=$(printf '%s' "$resp" | jq -r '.id // empty')
+            if [ -z "$release_id" ]; then
+              echo "create Gitee release failed: $resp" >&2
+              exit 1
+            fi
+          fi
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+
+      - name: Upload assets to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+          RELEASE_ID: ${{ steps.gitee.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          repo="zhen1hua/Ai-ToolBox"
+          existing=$(curl -sS "https://gitee.com/api/v5/repos/${repo}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}")
+          shopt -s nullglob
+          for f in assets/*; do
+            name=$(basename "$f")
+            if printf '%s' "$existing" | jq -e --arg n "$name" 'any(.assets[]?; .name == $n)' > /dev/null; then
+              echo "skip $name (already on Gitee)"
+              continue
+            fi
+            echo "upload $name ($(stat -c '%s' "$f") bytes)"
+            resp=$(curl -sS --max-time 900 -X POST \
+              -H 'User-Agent: xiaoma-guohe-sync' \
+              -F "file=@${f}" \
+              "https://gitee.com/api/v5/repos/${repo}/releases/${RELEASE_ID}/attach_files?access_token=${GITEE_TOKEN}")
+            echo "$resp" | jq -c '{name: (.name // .asset_name // empty), size: (.size // empty), url: (.browser_download_url // .url // empty)}'
+          done
