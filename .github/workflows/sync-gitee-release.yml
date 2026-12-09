@@ -39,6 +39,7 @@ jobs:
           set -euo pipefail
           # 用 credential helper 传令牌，避免令牌出现在命令行或错误日志里
           git config credential.helper '!f() { echo "username=zhen1hua"; echo "password=${GITEE_TOKEN}"; }; f'
+          git remote add gitee "https://gitee.com/zhen1hua/Ai-ToolBox.git"
           git push --force gitee "refs/tags/${TAG}:refs/tags/${TAG}"
 
       - name: Download release assets
