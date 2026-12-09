@@ -242,6 +242,11 @@ export interface RelayScriptParams {
   waitTimeoutMs?: number;
   /** 中继日志：装完之后应用已经退出，出问题时全靠这个文件定位 */
   logPath?: string;
+  /**
+   * 中继是被谁拉起来的。写进日志是为了让主进程确认「它确实生在别人的进程树上」——
+   * 否则父进程一退出它就被一起收走，应用关了却没人装。
+   */
+  launchedVia?: 'wmi';
 }
 
 /**
@@ -261,7 +266,7 @@ export function buildInstallerRelayScript(params: RelayScriptParams): string {
   if (params.logPath) {
     // 中继跑在应用退出之后，stdout 没人接，只能写文件；每次安装覆盖，避免越攒越大
     lines.push(
-      `Set-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] start " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " appPid=${params.appPid}") -Encoding utf8`,
+      `Set-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] start " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " appPid=${params.appPid} via=${params.launchedVia ?? 'direct'}") -Encoding utf8`,
       `function LogRelay($m) { Add-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] " + $m) -Encoding utf8 }`
     );
   } else {
@@ -279,6 +284,34 @@ export function buildInstallerRelayScript(params: RelayScriptParams): string {
   );
 
   return lines.join('\r\n');
+}
+
+/**
+ * 生成「通过 WMI 把中继拉起来」的引导脚本。
+ *
+ * 为什么非绕这一圈：Chromium 把主进程放进了「关闭即杀」的作业对象，应用一退出，
+ * 它直接 spawn 出来的子进程会被一起收走（脚本刚写完日志就没了，安装自然没发生）。
+ * 改由 WMI 的 Win32_Process.Create 创建，中继的父进程是 WmiPrvSE，不在那个作业里，
+ * 实测能活到应用退出之后，并且仍在当前用户会话内（装完拉起来的新版能正常显示窗口）。
+ */
+export function buildWmiRelayLauncher(params: RelayLauncherParams): string {
+  const quote = (value: string): string => `'${String(value ?? '').replace(/'/g, "''")}'`;
+  // 整条命令行交给 WMI；base64 里没有引号和空格，不用再转义
+  const inner = `"${params.powershellPath}" -NoProfile -NoLogo -NonInteractive -WindowStyle Hidden -EncodedCommand ${encodePowerShellCommand(params.relayScript)}`;
+
+  return [
+    '$ErrorActionPreference = "SilentlyContinue"',
+    `$cmd = ${quote(inner)}`,
+    '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }',
+    'exit $r.ReturnValue'
+  ].join('\r\n');
+}
+
+export interface RelayLauncherParams {
+  /** 中继脚本全文，会被编码后作为 -EncodedCommand 传下去 */
+  relayScript: string;
+  /** powershell.exe 的绝对路径：WMI 创建进程时不保证按 PATH 找到它 */
+  powershellPath: string;
 }
 
 /**

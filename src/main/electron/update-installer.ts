@@ -2,8 +2,15 @@
  * 安装已下载的更新包
  *
  * 难点是「谁负责重启」：安装器要覆盖正在运行的 exe，必须先等应用退出；
- * 应用一退出就没人能把新版拉起来了。所以这里把这两步交给一个独立于应用的
- * PowerShell 中继进程：等本进程退出 → 静默安装 → 拉起新版。
+ * 应用一退出就没人能把新版拉起来了。所以这两步交给一个独立于应用的 PowerShell 中继：
+ * 等本进程退出 → 静默安装 → 拉起新版。
+ *
+ * 关键坑：直接 spawn 出来的子进程会被 Chromium 主进程所在的「关闭即杀」作业对象一起收走，
+ * 应用一退出中继就没了，日志停在第一行、安装没发生。实测两条结论：
+ *   - detached + windowsHide 启动 PowerShell 反而根本起不来（一行都写不出）；
+ *   - 通过 WMI 的 Win32_Process.Create 创建（父进程 WmiPrvSE）能活过应用退出，
+ *     且仍在当前用户会话里（装完拉起来的新版能正常显示窗口）。
+ * 所以中继一律走 WMI，并且要求日志里带 via=wmi 才算启动成功。
  *
  * 不依赖安装器自身的自动重启行为（`--force-run` 那套在 NSIS 模板里的行为不稳定），
  * 也不写 .bat —— 路径里有中文时批处理会按本地代码页解析成乱码。
@@ -17,6 +24,7 @@ import { app } from 'electron';
 
 import {
   buildInstallerRelayScript,
+  buildWmiRelayLauncher,
   encodePowerShellCommand,
   resolveInstallMode,
   type UpdateInstallMode
@@ -29,10 +37,10 @@ import { getUpdateProgress, isInsideUpdatesDir, updatesDir } from './update-down
 const QUIT_DELAY_MS = 600;
 
 /**
- * 等中继「报平安」的上限：PowerShell 首次启动要一两秒，给足；
- * 超时仍没有日志就认为这条路走不通，换非分离模式重试。
+ * 等中继「报平安」的上限：PowerShell 首次启动要一两秒，再多一跳 WMI 创建进程，给足；
+ * 超时仍没有日志就认为这条路走不通，不退出应用，让用户手动装。
  */
-const RELAY_HEALTHCHECK_MS = 6000;
+const RELAY_HEALTHCHECK_MS = 8000;
 
 export interface InstallResult {
   started: boolean;
@@ -48,7 +56,7 @@ export function currentInstallMode(): UpdateInstallMode {
   });
 }
 
-function spawnRelay(script: string, detached: boolean): ChildProcess {
+function spawnHiddenPowerShell(script: string): ChildProcess {
   return spawn('powershell.exe', [
     '-NoProfile',
     '-NoLogo',
@@ -58,80 +66,68 @@ function spawnRelay(script: string, detached: boolean): ChildProcess {
     '-EncodedCommand',
     encodePowerShellCommand(script)
   ], {
-    detached,
     stdio: 'ignore',
     windowsHide: true
   });
 }
 
-/**
- * 启动中继并确认它真的在干活。
- *
- * 光看「进程还活着」不够：受限环境里新进程组会被立刻掐掉，而掐掉的瞬间进程可能还没退干净，
- * 这里就会误判成启动成功，接着应用退出、更新却没人装——用户看到的是应用自己关了。
- * 所以中继脚本一启动就先往日志里写一行，只有看到这一行才算数。
- *
- * 分离模式（detached）是首选，因为应用退出时不会把它带走；没有证据就退回非分离模式再试一次。
- * 两种方式都不行就返回 false，绝不 quit：宁可让用户手动装，也不能关掉应用却没人装更新。
- */
-function launchRelay(script: string, logPath: string, startedAt: number): Promise<boolean> {
-  const attempt = (detached: boolean): Promise<boolean> =>
-    new Promise((resolve) => {
-      let exited = false;
-      let settled = false;
-
-      const settle = (ok: boolean): void => {
-        if (settled) return;
-        settled = true;
-        clearInterval(timer);
-        if (ok) {
-          resolve(true);
-          return;
-        }
-        // 分离模式没跑起来，换非分离再试一次
-        resolve(detached ? attempt(false) : false);
-      };
-
-      let child: ChildProcess;
-      try {
-        child = spawnRelay(script, detached);
-      } catch (error) {
-        console.error('启动更新中继失败', error);
-        settle(false);
-        return;
-      }
-
-      child.on('error', (error) => {
-        exited = true;
-        console.error('更新中继出错', error);
-      });
-      child.on('exit', () => {
-        exited = true;
-      });
-      child.unref();
-
-      const timer = setInterval(() => {
-        if (relayHasStarted(logPath, startedAt)) {
-          settle(true);
-          return;
-        }
-        // 进程已经退了又没留下证据，直接换方式；还在跑就再给点时间（PowerShell 首次启动偏慢）
-        if (exited) settle(false);
-      }, 200);
-
-      setTimeout(() => settle(false), RELAY_HEALTHCHECK_MS);
-    });
-
-  return attempt(true);
+/** 系统自带的 Windows PowerShell，用绝对路径，不让 WMI 去猜 PATH */
+function resolvePowerShellPath(): string {
+  const root = process.env.SystemRoot || 'C:\\Windows';
+  return path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
-/** 中继脚本一启动就会写这一行，用文件时间判断它确实执行了 */
-function relayHasStarted(logPath: string, startedAt: number): boolean {
+/** 中继是否已经起来了，且确实是在应用进程树之外（via=wmi） */
+function relayStartedVia(logPath: string, startedAt: number, via: string): boolean {
   try {
-    return fs.statSync(logPath).mtimeMs >= startedAt;
+    // 上次失败的旧日志不算数：只认这次启动之后被重写过的
+    if (fs.statSync(logPath).mtimeMs < startedAt) return false;
+    return fs.readFileSync(logPath, 'utf8').includes(`via=${via}`);
   } catch {
     return false;
   }
+}
+
+function waitForRelayStart(logPath: string, startedAt: number, via: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const deadline = Date.now() + RELAY_HEALTHCHECK_MS;
+    const tick = (): void => {
+      if (relayStartedVia(logPath, startedAt, via)) {
+        resolve(true);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        resolve(false);
+        return;
+      }
+      setTimeout(tick, 200);
+    };
+    setTimeout(tick, 200);
+  });
+}
+
+/**
+ * 启动中继，并确认它落在了应用进程树之外。
+ *
+ * 只看「有没有写日志」不够：直接 spawn 的子进程也会写日志，但 Chromium 的主进程被放在
+ * 「关闭即杀」的作业对象里，应用一退出，连同中继一起被收走——日志停在第一行，安装却没发生。
+ * 所以走 WMI 的 Win32_Process.Create，让中继的父进程变成 WmiPrvSE，并要求日志里写明 via=wmi，
+ * 拿不到这个证据就不退出应用，宁可提示用户手动装。
+ */
+async function launchRelay(relayScript: string, logPath: string, startedAt: number): Promise<boolean> {
+  const launcher = buildWmiRelayLauncher({
+    relayScript,
+    powershellPath: resolvePowerShellPath()
+  });
+
+  try {
+    spawnHiddenPowerShell(launcher).unref();
+  } catch (error) {
+    console.error('启动更新中继失败', error);
+    return false;
+  }
+
+  return waitForRelayStart(logPath, startedAt, 'wmi');
 }
 
 /**
@@ -223,7 +219,8 @@ export async function installDownloadedUpdate(): Promise<InstallResult> {
     installerPath: filePath,
     appPath: process.execPath,
     appPid: process.pid,
-    logPath
+    logPath,
+    launchedVia: 'wmi'
   });
 
   const relayed = await launchRelay(script, logPath, startedAt);

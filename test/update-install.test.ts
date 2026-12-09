@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildInstallerRelayScript,
+  buildWmiRelayLauncher,
   computePercent,
   encodePowerShellCommand,
   isAllowedDownloadUrl,
@@ -172,6 +173,21 @@ describe('buildInstallerRelayScript / encodePowerShellCommand', () => {
     expect(script).not.toContain('Set-Content');
   });
 
+  it('日志里写明是被 WMI 拉起来的，主进程据此确认它不在应用进程树内', () => {
+    const viaWmi = buildInstallerRelayScript({
+      installerPath: 'D:\\a.exe',
+      appPath: 'D:\\b.exe',
+      appPid: 9,
+      logPath: 'D:\\relay.log',
+      launchedVia: 'wmi'
+    });
+    expect(viaWmi).toContain('via=wmi');
+    // 不传时退回 direct，旧日志不会被误认成 WMI 拉起来的
+    expect(
+      buildInstallerRelayScript({ installerPath: 'D:\\a.exe', appPath: 'D:\\b.exe', appPid: 9, logPath: 'D:\\relay.log' })
+    ).toContain('via=direct');
+  });
+
   it('中文路径按单引号包起来，单引号自身转义', () => {
     expect(script).toContain("'C:\\Users\\张三\\AppData\\Local\\Programs\\小马过河\\小马过河Ai-ToolBox.exe'");
     const quoted = buildInstallerRelayScript({ installerPath: "D:\\it's\\a.exe", appPath: 'D:\\b.exe', appPid: 1 });
@@ -182,5 +198,31 @@ describe('buildInstallerRelayScript / encodePowerShellCommand', () => {
     const encoded = encodePowerShellCommand(script);
     expect(Buffer.from(encoded, 'base64').toString('utf16le')).toBe(script);
     expect(encoded).not.toContain('\n');
+  });
+});
+
+describe('buildWmiRelayLauncher', () => {
+  const relay = buildInstallerRelayScript({
+    installerPath: 'D:\\a.exe',
+    appPath: 'D:\\b.exe',
+    appPid: 4321,
+    logPath: 'D:\\relay.log',
+    launchedVia: 'wmi'
+  });
+  const launcher = buildWmiRelayLauncher({
+    relayScript: relay,
+    powershellPath: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+  });
+
+  it('通过 WMI 创建进程，父进程才是 WmiPrvSE 而不是本应用', () => {
+    expect(launcher).toContain('Invoke-CimMethod -ClassName Win32_Process -MethodName Create');
+    expect(launcher).toContain('exit $r.ReturnValue');
+  });
+
+  it('中继脚本整体编码后传给 WMI，路径里有中文也不经过命令行代码页', () => {
+    expect(launcher).toContain(encodePowerShellCommand(relay));
+    expect(launcher).toContain('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"');
+    // 命令行里不许出现裸换行，否则 WMI 只会执行第一行
+    expect(launcher.split('\r\n').length).toBeLessThan(6);
   });
 });
