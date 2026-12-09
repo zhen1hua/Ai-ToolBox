@@ -56,15 +56,20 @@ jobs:
         id: gitee
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
-          RELEASE_NAME: ${{ github.event.release.name }}
-          RELEASE_BODY: ${{ github.event.release.body }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           repo="zhen1hua/Ai-ToolBox"
+          # 名称与说明从 GitHub Release 取，事件触发和手动补同步都适用；
+          # Gitee 要求两者都不能为空，取不到时给兜底值
+          name=$(gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" --json name --jq '.name // ""')
+          [ -z "$name" ] && name="$TAG"
+          body=$(gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body // ""')
+          [ -z "$body" ] && body="Release $TAG"
           existing=$(curl -sS "https://gitee.com/api/v5/repos/${repo}/releases/tags/${TAG}?access_token=${GITEE_TOKEN}")
           release_id=$(printf '%s' "$existing" | jq -r '.id // empty')
           if [ -z "$release_id" ]; then
-            payload=$(jq -n --arg tag "$TAG" --arg name "${RELEASE_NAME:-$TAG}" --arg body "$RELEASE_BODY" --arg branch 'main' \
+            payload=$(jq -n --arg tag "$TAG" --arg name "$name" --arg body "$body" --arg branch 'main' \
               '{tag_name: $tag, name: $name, body: $body, target_commitish: $branch, prerelease: false}')
             resp=$(curl -sS -X POST \
               -H 'Content-Type: application/json' \
