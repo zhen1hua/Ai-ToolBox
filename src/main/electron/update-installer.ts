@@ -24,7 +24,9 @@ import { app } from 'electron';
 
 import {
   buildInstallerRelayScript,
+  buildRelayVbs,
   buildWmiRelayLauncher,
+  buildWmiVbsLauncher,
   encodePowerShellCommand,
   resolveInstallMode,
   type UpdateInstallMode
@@ -80,6 +82,12 @@ function resolvePowerShellPath(): string {
   return path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
+/** wscript.exe 同样是系统组件；GUI 子系统，不会像 PowerShell 那样闪出控制台 */
+function resolveWscriptPath(): string {
+  const root = process.env.SystemRoot || 'C:\\Windows';
+  return path.join(root, 'System32', 'wscript.exe');
+}
+
 /** 中继是否已经起来了，且确实是在应用进程树之外（via=wmi） */
 function relayStartedVia(logPath: string, startedAt: number, via: string): boolean {
   try {
@@ -109,6 +117,13 @@ function waitForRelayStart(logPath: string, startedAt: number, via: string): Pro
   });
 }
 
+interface RelayScripts {
+  /** 新链路：WMI 创建 wscript.exe，再由它隐藏启动 PowerShell，不会闪黑色控制台 */
+  vbs: string;
+  /** 旧链路：WMI 直接创建 PowerShell，作为 wscript 被禁用时的回退 */
+  fallback: string;
+}
+
 /**
  * 启动中继，并确认它落在了应用进程树之外。
  *
@@ -116,14 +131,26 @@ function waitForRelayStart(logPath: string, startedAt: number, via: string): Pro
  * 「关闭即杀」的作业对象里，应用一退出，连同中继一起被收走——日志停在第一行，安装却没发生。
  * 所以走 WMI 的 Win32_Process.Create，让中继的父进程变成 WmiPrvSE，并要求日志里写明 via=wmi，
  * 拿不到这个证据就不退出应用，宁可提示用户手动装。
+ *
+ * 外层先用 wscript.exe：它是 GUI 子系统，没有控制台，能避开 PowerShell 被 WMI 创建时
+ * 先闪一下黑框的问题。若系统禁用 wscript，回退到原来的 PowerShell 直连，保证更新不中断。
  */
-async function launchRelay(relayScript: string, logPath: string, startedAt: number): Promise<boolean> {
-  const launcher = buildWmiRelayLauncher({
-    relayScript,
-    powershellPath: resolvePowerShellPath()
-  });
+async function launchRelay(scripts: RelayScripts, logPath: string, startedAt: number): Promise<boolean> {
+  const powershellPath = resolvePowerShellPath();
+  const vbsPath = path.join(updatesDir(), 'install-relay-launch.vbs');
 
   try {
+    await fsp.writeFile(vbsPath, buildRelayVbs({ powershellPath, relayScript: scripts.vbs }), 'ascii');
+    const launcher = buildWmiVbsLauncher({ vbsPath, wscriptPath: resolveWscriptPath() });
+    spawnHiddenPowerShell(launcher).unref();
+    if (await waitForRelayStart(logPath, startedAt, 'wmi')) return true;
+    console.warn('VBS 中继启动超时，回退到 PowerShell 直连');
+  } catch (error) {
+    console.error('通过 VBS 启动更新中继失败，回退到 PowerShell 直连', error);
+  }
+
+  try {
+    const launcher = buildWmiRelayLauncher({ relayScript: scripts.fallback, powershellPath });
     spawnHiddenPowerShell(launcher).unref();
   } catch (error) {
     console.error('启动更新中继失败', error);
@@ -242,16 +269,19 @@ export async function installDownloadedUpdate(): Promise<InstallResult> {
 
   const logPath = path.join(updatesDir(), 'install-relay.log');
   const startedAt = Date.now() - 1000;
-  const script = buildInstallerRelayScript({
+  const relayParams = {
     installerPath: filePath,
     appPath: process.execPath,
     appPid: process.pid,
     logPath,
-    launchedVia: 'wmi',
+    launchedVia: 'wmi' as const,
     elevate: needsElevation
-  });
+  };
+  // 两条脚本只在「外面套了什么壳」上不同；安装/拉起逻辑必须完全一致
+  const vbsScript = buildInstallerRelayScript({ ...relayParams, wrapper: 'vbs' });
+  const fallbackScript = buildInstallerRelayScript(relayParams);
 
-  const relayed = await launchRelay(script, logPath, startedAt);
+  const relayed = await launchRelay({ vbs: vbsScript, fallback: fallbackScript }, logPath, startedAt);
   if (!relayed) {
     return { started: false, error: '没能启动安装程序，请手动运行安装包' };
   }

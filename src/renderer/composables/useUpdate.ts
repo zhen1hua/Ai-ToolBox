@@ -10,6 +10,14 @@ import { ref, readonly, computed } from 'vue';
 import type { UpdateCheckResult } from '@shared/types/electron-api';
 import type { PendingInstall, UpdateDownloadResult, UpdateProgress } from '@shared/update-install';
 
+/** 安装/提权失败统一交给一个弹窗处理，避免各处各写一套提示 */
+export interface UpdateFailure {
+  reason: 'pending' | 'install';
+  error?: string;
+  version?: string;
+  at: string;
+}
+
 // 放在模块里：状态栏、关于页读同一份，避免各自查一次、各自订阅一次
 const currentVersion = ref('');
 const checking = ref(false);
@@ -20,6 +28,8 @@ const pendingInstall = ref<PendingInstall | null>(null);
 const installMode = ref<'install' | 'download-only'>('install');
 /** 装在 Program Files 这类目录时，点安装后会弹系统授权窗口 */
 const needsElevation = ref(false);
+/** 点击安装时主进程直接拒绝/中继没起来；成功启动安装时清掉 */
+const installFailure = ref<UpdateFailure | null>(null);
 
 /** 进度订阅只挂一次，重复挂会收到多份同样的推送 */
 let subscribed = false;
@@ -190,23 +200,38 @@ export function useUpdate() {
     }
   };
 
+  /** 主进程没给原因时的通用文案，由界面的 i18n 提供 */
+  const tFallbackInstallError = (): string => '自动更新失败，请打开下载页面手动安装';
+
   /**
    * 静默安装：调用成功后应用会自己退出并重启，所以不要等它返回再跳转页面。
+   * 失败时不在这里弹提示，统一由 updateFailure 驱动的兜底弹窗处理。
    */
   const installNow = async (): Promise<{ started: boolean; error?: string; needsElevation?: boolean }> => {
     if (!isElectronAvailable()) {
-      return { started: false, error: '当前环境不支持自动安装' };
+      const failure: UpdateFailure = { reason: 'install', error: '当前环境不支持自动安装', at: new Date().toISOString() };
+      installFailure.value = failure;
+      return { started: false, error: failure.error };
     }
     try {
       const result = await window.electronAPI.app.installUpdate();
       if (result?.started) {
+        installFailure.value = null;
         progress.value = { ...progress.value, phase: 'installing' };
-      } else if (result?.error) {
-        progress.value = { ...progress.value, phase: 'error', error: result.error };
+      } else {
+        const error = result?.error || tFallbackInstallError();
+        installFailure.value = {
+          reason: 'install',
+          error,
+          version: progress.value.version || '',
+          at: new Date().toISOString()
+        };
+        progress.value = { ...progress.value, phase: 'error', error };
       }
       return result ?? { started: false };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      installFailure.value = { reason: 'install', error: message, at: new Date().toISOString() };
       progress.value = { ...progress.value, phase: 'error', error: message };
       return { started: false, error: message };
     }
@@ -238,6 +263,18 @@ export function useUpdate() {
   /** 下载失败 */
   const downloadFailed = computed(() => progress.value.phase === 'error');
 
+  /**
+   * 需要统一兜底弹窗的失败：优先显示本次点击安装的失败，
+   * 否则显示上次安装没生效（UAC 被取消、安装器被拦截等，只能等重启后从记录里发现）。
+   */
+  const updateFailure = computed<UpdateFailure | null>(() => {
+    if (installFailure.value) return installFailure.value;
+    if (pendingInstall.value) {
+      return { reason: 'pending', version: pendingInstall.value.version, at: pendingInstall.value.at };
+    }
+    return null;
+  });
+
   const progressPercent = computed(() => progress.value.percent);
 
   return {
@@ -250,6 +287,7 @@ export function useUpdate() {
     pendingInstall: readonly(pendingInstall),
     installMode: readonly(installMode),
     needsElevation: readonly(needsElevation),
+    updateFailure,
     downloading,
     readyToInstall,
     downloadFailed,

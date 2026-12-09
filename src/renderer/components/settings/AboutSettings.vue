@@ -190,14 +190,11 @@ const handleCancelDownload = async () => {
     await cancelDownload();
 };
 
-// 静默安装：成功后应用会退出重启，这里不等待结果，只把失败原因显示出来
+// 静默安装：成功后应用会退出重启；失败由统一兜底弹窗处理，这里不再重复弹轻提示
 const handleInstall = async () => {
     installing.value = true;
     try {
-        const result = await installNow();
-        if (!result.started) {
-            message.error(result.error || t('about.updateDownloadFailedDesc'));
-        }
+        await installNow();
     } finally {
         installing.value = false;
     }

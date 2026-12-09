@@ -64,6 +64,15 @@
     </button>
 
     <span v-if="currentVersion" class="app-status-bar__version">v{{ currentVersion }}</span>
+
+    <!-- 安装/提权等失败统一走这个兜底弹窗，主按钮打开发布页手动下载 -->
+    <UpdateFailureDialog
+      :show="showFailureDialog"
+      :reason="failureInfo?.reason ?? 'install'"
+      :error="failureInfo?.error"
+      :download-url="failureDownloadUrl"
+      @close="closeFailureDialog"
+    />
   </footer>
 </template>
 
@@ -72,6 +81,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NTooltip } from 'naive-ui'
 import CloudSyncStatusIndicator from '~/components/common/CloudSyncStatusIndicator.vue'
+import UpdateFailureDialog from '~/components/common/UpdateFailureDialog.vue'
 import { useLauncherShortcut } from '~/composables/useLauncherShortcut'
 import { useStatusBarFeed } from '~/composables/useStatusBarFeed'
 import { useUpdate } from '~/composables/useUpdate'
@@ -80,6 +90,8 @@ const emit = defineEmits<{
   'open-settings': [section: string]
   'navigate': [view: string]
 }>()
+
+const REPO_URL = 'https://github.com/zhen1hua/Ai-ToolBox'
 
 const { t } = useI18n()
 const launcher = useLauncherShortcut()
@@ -92,6 +104,7 @@ const {
   readyToInstall,
   downloadFailed,
   progressPercent,
+  updateFailure,
   initVersion,
   checkOnStartup,
   startDownload,
@@ -100,6 +113,23 @@ const {
 } = useUpdate()
 const cliRunning = ref(false)
 const feed = useStatusBarFeed()
+
+/** 关掉的失败不再反复弹：用 reason + 版本 + 时间区分同一次失败 */
+const dismissedFailureKey = ref('')
+const failureKey = (failure: { reason: string; version?: string; at: string }): string =>
+  `${failure.reason}|${failure.version ?? ''}|${failure.at}`
+const failureInfo = computed(() => {
+  const failure = updateFailure.value
+  if (!failure || dismissedFailureKey.value === failureKey(failure)) return null
+  return failure
+})
+const showFailureDialog = computed(() => !!failureInfo.value)
+const failureDownloadUrl = computed(
+  () => lastResult.value?.downloadUrl || lastResult.value?.releaseUrl || `${REPO_URL}/releases/latest`
+)
+const closeFailureDialog = (): void => {
+  if (updateFailure.value) dismissedFailureKey.value = failureKey(updateFailure.value)
+}
 
 /** 启动后延迟检查更新：等首屏渲染完再发请求，别和启动时的其他网络请求抢带宽 */
 const STARTUP_CHECK_DELAY_MS = 6000

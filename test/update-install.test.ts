@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildInstallerRelayScript,
+  buildRelayVbs,
   buildWmiRelayLauncher,
+  buildWmiVbsLauncher,
   computePercent,
   encodePowerShellCommand,
   isAllowedDownloadUrl,
@@ -249,5 +251,49 @@ describe('buildWmiRelayLauncher', () => {
     expect(launcher).toContain('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"');
     // 命令行里不许出现裸换行，否则 WMI 只会执行第一行
     expect(launcher.split('\r\n').length).toBeLessThan(6);
+  });
+});
+
+describe('buildRelayVbs / buildWmiVbsLauncher', () => {
+  const powershellPath = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const relay = buildInstallerRelayScript({
+    installerPath: 'D:\\a.exe',
+    appPath: 'D:\\b.exe',
+    appPid: 4321,
+    logPath: 'D:\\relay.log',
+    launchedVia: 'wmi',
+    wrapper: 'vbs',
+    elevate: true
+  });
+  const vbs = buildRelayVbs({ powershellPath, relayScript: relay });
+  const launcher = buildWmiVbsLauncher({
+    vbsPath: 'C:\\Users\\Zhang San\\AppData\\Roaming\\xiaoma-guohe\\updates\\install-relay-launch.vbs',
+    wscriptPath: 'C:\\Windows\\System32\\wscript.exe'
+  });
+
+  it('VBS 用隐藏窗口转启 PowerShell，不再闪黑色控制台', () => {
+    expect(vbs).toContain('CreateObject("WScript.Shell")');
+    expect(vbs).toContain('sh.Run cmd, 0, True');
+    expect(vbs).toContain('-WindowStyle Hidden');
+    expect(vbs).toContain(encodePowerShellCommand(relay));
+    // VBS 文件必须纯 ASCII，中文路径只能藏在 base64 里，避免本地代码页乱码
+    expect(vbs).toMatch(/^[\x20-\x7E\r\n]*$/);
+  });
+
+  it('WMI 创建的是 wscript.exe，而不是会闪黑框的 PowerShell', () => {
+    expect(launcher).toContain('Invoke-CimMethod -ClassName Win32_Process -MethodName Create');
+    expect(launcher).toContain('"C:\\Windows\\System32\\wscript.exe" //B //Nologo');
+    expect(launcher).not.toContain('powershell.exe');
+    expect(launcher.split('\r\n').length).toBeLessThan(6);
+  });
+
+  it('日志里记下 wrap=vbs，真机一眼能看出走了新链路', () => {
+    expect(relay).toContain('via=wmi');
+    expect(relay).toContain('wrap=vbs');
+    expect(relay).toContain('elevate=true');
+    // 旧脚本不带 wrap，回退链路不会被误判成 VBS
+    expect(
+      buildInstallerRelayScript({ installerPath: 'D:\\a.exe', appPath: 'D:\\b.exe', appPid: 1, logPath: 'D:\\r.log' })
+    ).toContain('wrap=direct');
   });
 });

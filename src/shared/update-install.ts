@@ -248,6 +248,11 @@ export interface RelayScriptParams {
    */
   launchedVia?: 'wmi';
   /**
+   * 中继外层用了什么壳。WMI 直接创建 PowerShell 时 `-WindowStyle Hidden`
+   * 是进程起来后才生效，会闪一下黑色控制台；改由 wscript.exe 转启时记 `vbs`。
+   */
+  wrapper?: 'vbs';
+  /**
    * 安装目录不允许当前用户覆写时为 true：改用 `-Verb RunAs` 启动安装器，
    * 由系统弹一次 UAC 授权。装在 `Program Files` 这类受保护目录时，
    * 静默安装必然失败（Users 只有读取和新建权限，没有覆写、删除），只能走这条路。
@@ -272,7 +277,7 @@ export function buildInstallerRelayScript(params: RelayScriptParams): string {
   if (params.logPath) {
     // 中继跑在应用退出之后，stdout 没人接，只能写文件；每次安装覆盖，避免越攒越大
     lines.push(
-      `Set-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] start " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " appPid=${params.appPid} via=${params.launchedVia ?? 'direct'} elevate=${params.elevate ? 'true' : 'false'}") -Encoding utf8`,
+      `Set-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] start " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " appPid=${params.appPid} via=${params.launchedVia ?? 'direct'} wrap=${params.wrapper ?? 'direct'} elevate=${params.elevate ? 'true' : 'false'}") -Encoding utf8`,
       `function LogRelay($m) { Add-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] " + $m) -Encoding utf8 }`
     );
   } else {
@@ -330,6 +335,57 @@ export interface RelayLauncherParams {
   relayScript: string;
   /** powershell.exe 的绝对路径：WMI 创建进程时不保证按 PATH 找到它 */
   powershellPath: string;
+}
+
+export interface RelayVbsParams {
+  /** powershell.exe 的绝对路径 */
+  powershellPath: string;
+  /** 中继脚本全文，仍走 base64，不把中文路径写进 VBS */
+  relayScript: string;
+}
+
+/**
+ * 生成转启 PowerShell 的 VBScript。
+ *
+ * WMI 直接创建 powershell.exe 时，`-WindowStyle Hidden` 要等进程起来、解析完参数才生效，
+ * 用户会看到黑色控制台闪一下。`wscript.exe` 是 GUI 子系统进程，本身没有控制台；
+ * 再由 `WScript.Shell.Run(cmd, 0, True)` 以隐藏窗口启动 PowerShell，就能从创建时藏住黑框。
+ *
+ * 文件内容保持纯 ASCII：只有绝对路径和 base64，中文路径不经过本地代码页。
+ */
+export function buildRelayVbs(params: RelayVbsParams): string {
+  const vbsQuote = (value: string): string => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const encoded = encodePowerShellCommand(params.relayScript);
+  const suffix = ' -NoProfile -NoLogo -NonInteractive -WindowStyle Hidden -EncodedCommand ' + encoded;
+  return [
+    'Option Explicit',
+    'Dim sh, cmd',
+    'Set sh = CreateObject("WScript.Shell")',
+    `cmd = ${vbsQuote(params.powershellPath)} & ${vbsQuote(suffix)}`,
+    'sh.Run cmd, 0, True'
+  ].join('\r\n');
+}
+
+export interface WmiVbsLauncherParams {
+  /** install-relay-launch.vbs 的绝对路径 */
+  vbsPath: string;
+  /** wscript.exe 的绝对路径 */
+  wscriptPath: string;
+}
+
+/**
+ * 用 WMI 创建 wscript.exe 而不是 PowerShell：前者没有控制台，自然不会闪黑框。
+ * `//B //Nologo` 关掉脚本宿主自己的弹窗和横幅。
+ */
+export function buildWmiVbsLauncher(params: WmiVbsLauncherParams): string {
+  const quote = (value: string): string => `'${String(value ?? '').replace(/'/g, "''")}'`;
+  const inner = `"${params.wscriptPath}" //B //Nologo "${params.vbsPath}"`;
+  return [
+    '$ErrorActionPreference = "SilentlyContinue"',
+    `$cmd = ${quote(inner)}`,
+    '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }',
+    'exit $r.ReturnValue'
+  ].join('\r\n');
 }
 
 /**
