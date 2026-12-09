@@ -197,6 +197,12 @@ export function resolvePendingInstall(currentVersion: string): PendingInstall | 
     clearPendingInstall();
     return null;
   }
+  // 安装包文件已经不在了（被用户删掉、被清理工具清掉），「双击手动装一次」
+  // 无从谈起，这条记录只剩吓唬人的作用——视为失效并清掉
+  if (pending.filePath && !fs.existsSync(pending.filePath)) {
+    clearPendingInstall();
+    return null;
+  }
   return pending;
 }
 
