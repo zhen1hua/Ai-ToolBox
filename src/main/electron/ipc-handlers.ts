@@ -12,7 +12,7 @@ import { aiServiceManager } from '../ai/ai-service-manager';
 import { updateManager } from './update-manager';
 import { checkForUpdate, dismissVersion, getDismissedVersion, resolvePendingInstall } from './update-checker';
 import { cancelUpdateDownload, downloadUpdate, getUpdateProgress } from './update-downloader';
-import { currentInstallMode, installDownloadedUpdate } from './update-installer';
+import { currentInstallMode, installDownloadedUpdate, needsElevationForInstall } from './update-installer';
 import { isClearDataOnUninstall, setClearDataOnUninstall } from './uninstall-preference';
 import { dataManagementService, fsService, backupPasswordService } from '../data';
 import { NetworkProxyManager } from './network-proxy';
@@ -308,11 +308,13 @@ class IpcHandlers {
     ipcMain.handle('app:update-install', async () => installDownloadedUpdate());
 
     // 界面挂载时拉一次：当前进度 + 上次安装是否失败（版本号对不上说明没装上）
-    ipcMain.handle('app:update-state', () => ({
+    ipcMain.handle('app:update-state', async () => ({
       progress: getUpdateProgress(),
       pendingInstall: resolvePendingInstall(updateManager.getCurrentVersion()),
       // 便携版/开发态只能下载不能装，界面据此换文案
-      installMode: currentInstallMode()
+      installMode: currentInstallMode(),
+      // 装在受保护目录时要提权：界面在点按钮前就把这件事写出来
+      needsElevation: await needsElevationForInstall()
     }));
 
     // 用户点过「稍后再说」的版本，下次启动不再自动提示同一版

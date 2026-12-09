@@ -47,6 +47,8 @@
                         <NButton type="primary" size="small" :loading="installing" @click="handleInstall">
                             {{ t('about.restartToInstall', { version: `v${latestVersion}` }) }}
                         </NButton>
+                        <!-- 应用一退出就看不到界面提示了，授权说明必须在点按钮之前就摆在这里 -->
+                        <span v-if="needsElevation" class="about__secondary">{{ t('about.updateNeedsElevation') }}</span>
                     </template>
 
                     <!-- 便携版等内容：只能给下载入口 -->
@@ -135,6 +137,7 @@ const {
     downloadFailed,
     progressPercent,
     canAutoInstall,
+    needsElevation,
     initVersion,
     checkForUpdate,
     startDownload,

@@ -247,6 +247,12 @@ export interface RelayScriptParams {
    * 否则父进程一退出它就被一起收走，应用关了却没人装。
    */
   launchedVia?: 'wmi';
+  /**
+   * 安装目录不允许当前用户覆写时为 true：改用 `-Verb RunAs` 启动安装器，
+   * 由系统弹一次 UAC 授权。装在 `Program Files` 这类受保护目录时，
+   * 静默安装必然失败（Users 只有读取和新建权限，没有覆写、删除），只能走这条路。
+   */
+  elevate?: boolean;
 }
 
 /**
@@ -266,19 +272,31 @@ export function buildInstallerRelayScript(params: RelayScriptParams): string {
   if (params.logPath) {
     // 中继跑在应用退出之后，stdout 没人接，只能写文件；每次安装覆盖，避免越攒越大
     lines.push(
-      `Set-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] start " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " appPid=${params.appPid} via=${params.launchedVia ?? 'direct'}") -Encoding utf8`,
+      `Set-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] start " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " appPid=${params.appPid} via=${params.launchedVia ?? 'direct'} elevate=${params.elevate ? 'true' : 'false'}") -Encoding utf8`,
       `function LogRelay($m) { Add-Content -LiteralPath ${quote(params.logPath)} -Value ("[relay] " + $m) -Encoding utf8 }`
     );
   } else {
     lines.push('function LogRelay($m) { }');
   }
 
+  const installLine = params.elevate
+    ? [
+        // 受保护目录：交给系统提权。取消 UAC 时这里会抛异常，日志要留下痕迹，
+        // 后面的「拉起应用」照常执行，用户不会只剩下一个被关掉的窗口
+        'try {',
+        `  $p = Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -Verb RunAs -Wait -PassThru -ErrorAction Stop`,
+        '  LogRelay "installer exit code = $($p.ExitCode)"',
+        '} catch {',
+        '  LogRelay "installer failed = $($_.Exception.Message)"',
+        '}'
+      ]
+    : [`$p = Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -Wait -PassThru`, 'LogRelay "installer exit code = $($p.ExitCode)"'];
+
   lines.push(
     `$deadline = (Get-Date).AddSeconds(${waitSeconds})`,
     `while ((Get-Date) -lt $deadline -and (Get-Process -Id ${params.appPid} -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 400 }`,
     `LogRelay "app exited, installer exists = $(Test-Path -LiteralPath ${quote(params.installerPath)})"`,
-    `$p = Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -Wait -PassThru`,
-    `LogRelay "installer exit code = $($p.ExitCode)"`,
+    ...installLine,
     `Start-Process -FilePath ${quote(params.appPath)} -ArgumentList '--updated'`,
     `LogRelay "relaunched app"`
   );

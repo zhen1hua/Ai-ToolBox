@@ -18,6 +18,8 @@ const dismissedVersion = ref('');
 const progress = ref<UpdateProgress>({ phase: 'idle' });
 const pendingInstall = ref<PendingInstall | null>(null);
 const installMode = ref<'install' | 'download-only'>('install');
+/** 装在 Program Files 这类目录时，点安装后会弹系统授权窗口 */
+const needsElevation = ref(false);
 
 /** 进度订阅只挂一次，重复挂会收到多份同样的推送 */
 let subscribed = false;
@@ -100,6 +102,7 @@ export function useUpdate() {
       progress.value = state?.progress ?? IDLE_PROGRESS;
       pendingInstall.value = state?.pendingInstall ?? null;
       installMode.value = state?.installMode ?? 'install';
+      needsElevation.value = state?.needsElevation ?? false;
     } catch (error) {
       console.error('读取更新状态失败:', error);
     }
@@ -190,7 +193,7 @@ export function useUpdate() {
   /**
    * 静默安装：调用成功后应用会自己退出并重启，所以不要等它返回再跳转页面。
    */
-  const installNow = async (): Promise<{ started: boolean; error?: string }> => {
+  const installNow = async (): Promise<{ started: boolean; error?: string; needsElevation?: boolean }> => {
     if (!isElectronAvailable()) {
       return { started: false, error: '当前环境不支持自动安装' };
     }
@@ -246,6 +249,7 @@ export function useUpdate() {
     progress: readonly(progress),
     pendingInstall: readonly(pendingInstall),
     installMode: readonly(installMode),
+    needsElevation: readonly(needsElevation),
     downloading,
     readyToInstall,
     downloadFailed,

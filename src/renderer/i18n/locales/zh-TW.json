@@ -14,6 +14,7 @@
     "pendingInstallFailedDesc": "安裝包已下載到本機，應用程式還是舊版本。雙擊安裝包手動安裝一次即可。",
     "runInstaller": "重新安裝",
     "portableNoAutoInstall": "免安裝版不支援自動安裝，請下載新版免安裝包替換",
+    "updateNeedsElevation": "安裝時應用程式會重新啟動，隨後跳出系統授權視窗，請點「是」完成安裝",
     "cancelDownload": "取消下載",
     "wechat": "微信",
     "appDescription": "本機優先的 AI 提示詞管理工具",

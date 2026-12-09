@@ -14,6 +14,7 @@
     "pendingInstallFailedDesc": "Il programma di installazione è scaricato ma l'app è ancora alla versione precedente. Fai doppio clic sul programma di installazione per completare manualmente.",
     "runInstaller": "Reinstalla",
     "portableNoAutoInstall": "La versione portable non supporta l'installazione automatica; scarica il nuovo pacchetto portable",
+    "updateNeedsElevation": "Durante l'installazione l'app si riavvierà e Windows chiederà l'autorizzazione. Fai clic su Sì per completare.",
     "cancelDownload": "Annulla download",
     "wechat": "WeChat",
     "appDescription": "Strumento local-first per gestire i prompt AI",

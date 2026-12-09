@@ -432,13 +432,15 @@ export default interface ElectronApi {
     /** 取消正在进行的下载（已下载完成的包保留） */
     cancelUpdate: () => Promise<{ success: boolean }>
     /** 静默安装已下载的安装包：先退出应用，装完自动拉起新版 */
-    installUpdate: () => Promise<{ started: boolean; error?: string }>
+    installUpdate: () => Promise<{ started: boolean; error?: string; needsElevation?: boolean }>
     /** 当前下载进度 + 上次安装是否失败（界面挂载时拉一次） */
     getUpdateState: () => Promise<{
       progress: UpdateProgress
       pendingInstall: PendingInstall | null
       /** install 表示下完能自己装；download-only 表示只能下载（便携版/开发态/非 Windows） */
       installMode: 'install' | 'download-only'
+      /** 装在 Program Files 这类目录时为 true：安装前要先说清楚会弹系统授权窗口 */
+      needsElevation: boolean
     }>
     /** 下载进度推送，返回取消订阅的函数 */
     onUpdateProgress: (callback: (progress: UpdateProgress) => void) => () => void

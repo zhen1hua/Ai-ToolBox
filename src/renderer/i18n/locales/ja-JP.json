@@ -14,6 +14,7 @@
     "pendingInstallFailedDesc": "インストーラーはダウンロード済みですが、アプリは古いバージョンのままです。インストーラーをダブルクリックして手動で完了してください。",
     "runInstaller": "再インストール",
     "portableNoAutoInstall": "ポータブル版は自動インストールに対応していません。新しいポータブル版をダウンロードしてください",
+    "updateNeedsElevation": "インストール中にアプリが再起動し、Windows の許可ダイアログが表示されます。「はい」を選んでください。",
     "cancelDownload": "ダウンロードをキャンセル",
     "wechat": "WeChat",
     "appDescription": "ローカルファーストの AI プロンプト管理ツール",

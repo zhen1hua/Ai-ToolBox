@@ -182,6 +182,8 @@ describe('buildInstallerRelayScript / encodePowerShellCommand', () => {
       launchedVia: 'wmi'
     });
     expect(viaWmi).toContain('via=wmi');
+    // 日志里同时记下是否提权，真机验证时一眼就能看出走的是哪条安装分支
+    expect(viaWmi).toContain('elevate=false');
     // 不传时退回 direct，旧日志不会被误认成 WMI 拉起来的
     expect(
       buildInstallerRelayScript({ installerPath: 'D:\\a.exe', appPath: 'D:\\b.exe', appPid: 9, logPath: 'D:\\relay.log' })
@@ -192,6 +194,29 @@ describe('buildInstallerRelayScript / encodePowerShellCommand', () => {
     expect(script).toContain("'C:\\Users\\张三\\AppData\\Local\\Programs\\小马过河\\小马过河Ai-ToolBox.exe'");
     const quoted = buildInstallerRelayScript({ installerPath: "D:\\it's\\a.exe", appPath: 'D:\\b.exe', appPid: 1 });
     expect(quoted).toContain("'D:\\it''s\\a.exe'");
+  });
+
+  it('装在受保护目录时用 RunAs 提权安装，且失败也会把应用拉起来', () => {
+    const elevated = buildInstallerRelayScript({
+      installerPath: 'D:\\a.exe',
+      appPath: 'D:\\b.exe',
+      appPid: 11,
+      logPath: 'D:\\relay.log',
+      elevate: true
+    });
+    expect(elevated).toContain('-Verb RunAs');
+    expect(elevated).toContain('elevate=true');
+    // 取消 UAC 会抛异常，必须有 try/catch 兜住并留日志
+    expect(elevated).toContain('try {');
+    expect(elevated).toContain('catch {');
+    expect(elevated).toContain('installer failed');
+    // 无论装成没装成，最后都要拉起应用，别让用户只剩一个空桌面
+    expect(elevated.indexOf("Start-Process -FilePath 'D:\\b.exe'")).toBeGreaterThan(
+      elevated.indexOf('installer failed')
+    );
+
+    // 默认（不需要提权）不出现 RunAs，保持原来的静默安装
+    expect(script).not.toContain('-Verb RunAs');
   });
 
   it('base64 解回来是 UTF-16LE 原文（中文不乱码）', () => {

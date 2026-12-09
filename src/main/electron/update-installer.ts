@@ -32,6 +32,7 @@ import {
 
 import { resolvePendingInstall, setPendingInstall } from './update-checker';
 import { getUpdateProgress, isInsideUpdatesDir, updatesDir } from './update-downloader';
+import { updateManager } from './update-manager';
 
 /** 应用退出留给界面收尾（关窗口、落盘）的时间，之后中继才会开始安装 */
 const QUIT_DELAY_MS = 600;
@@ -45,6 +46,8 @@ const RELAY_HEALTHCHECK_MS = 8000;
 export interface InstallResult {
   started: boolean;
   error?: string;
+  /** 需要系统弹一次管理员授权才能装下去，界面要提前告诉用户 */
+  needsElevation?: boolean;
 }
 
 /** 当前这套环境允不允许自己装：便携版/开发态/非 Windows 只能下载 */
@@ -133,18 +136,46 @@ async function launchRelay(relayScript: string, logPath: string, startedAt: numb
 /**
  * 能不能自己覆盖安装目录里的文件。
  *
- * 装到 Program Files（管理员安装）时普通权限改不了 exe，静默安装会卡在看不见的 UAC 上：
- * 应用退出、安装没发生、用户以为更新把软件弄坏了。与其那样，不如提前说清楚让人手动装。
+ * 关键：覆盖安装要做的是「覆写已有文件 + 删掉旧文件」，不是「新建一个文件」。
+ * `Program Files` 这类目录给普通用户的权限通常只有「读取 + 新建」（Users 组的
+ * CreateFiles / AppendData），没有 WriteData、没有 Delete——只测新建会得出「可以装」的
+ * 错误结论，应用退出后安装器静默失败，用户看到的就是「关了却没装」。
+ *
+ * 所以这里按真实需求三步都测：新建 → 覆写 → 删除，任一失败就说明必须提权。
  */
 async function canReplaceAppFiles(): Promise<boolean> {
   const probe = path.join(path.dirname(process.execPath), `.update-write-probe-${Date.now()}`);
   try {
-    await fsp.writeFile(probe, '');
+    await fsp.writeFile(probe, 'a');
+    // 覆写同一个文件：这一步才需要 WriteData
+    await fsp.writeFile(probe, 'bb');
+    // 删除：需要 Delete / DeleteChild
     await fsp.rm(probe, { force: true });
     return true;
   } catch {
+    // 探测文件可能已经建出来但删不掉，尽力清一下；删不掉也无所谓，下次启动同样会失败
+    await fsp.rm(probe, { force: true }).catch(() => undefined);
     return false;
   }
+}
+
+/**
+ * 探测结果缓存：安装目录在运行期不会变，没必要每次拉状态都往磁盘写一次探测文件。
+ * `true` 表示必须提权才能装。
+ */
+let elevationProbe: Promise<boolean> | null = null;
+
+/**
+ * 当前安装位置需不需要管理员授权才能覆盖。
+ *
+ * 界面在「重启并安装」按钮旁就要把这件事显示出来：真正安装时应用会立刻退出，
+ * 之后再弹的提示用户根本看不到，只有事先讲清楚，UAC 弹窗才不会让人以为出了故障。
+ */
+export function needsElevationForInstall(): Promise<boolean> {
+  if (!elevationProbe) {
+    elevationProbe = canReplaceAppFiles().then((writable) => !writable);
+  }
+  return elevationProbe;
 }
 
 /**
@@ -171,7 +202,7 @@ export async function installDownloadedUpdate(): Promise<InstallResult> {
 
   // 上次安装没跑完时，记录里还留着安装包路径，允许用户直接再来一次
   if (!filePath) {
-    const pending = resolvePendingInstall(app.getVersion());
+    const pending = resolvePendingInstall(updateManager.getCurrentVersion());
     if (pending) {
       filePath = pending.filePath;
       version = pending.version;
@@ -197,14 +228,10 @@ export async function installDownloadedUpdate(): Promise<InstallResult> {
     return { started: false, error: '安装包不存在，请重新下载' };
   }
 
-  // 装到管理员目录时静默安装会卡在看不见的 UAC 上：先探一下能不能写自己的目录，
-  // 不能就明确告诉用户手动装，别把应用关掉了却没装成
-  if (!(await canReplaceAppFiles())) {
-    return {
-      started: false,
-      error: '当前安装位置需要管理员权限才能自动更新，请点「打开安装包所在文件夹」手动运行安装包'
-    };
-  }
+  // 装到受保护目录（Program Files 等）时，普通权限的静默安装会失败：
+  // 覆写 exe 和不弹窗删除旧文件都需要管理员权限。这种情况改走「弹一次 UAC」，
+  // 由安装器自己提权，而不是把用户推去手动装——手动装同样是弹 UAC，没必要多一步。
+  const needsElevation = await needsElevationForInstall();
 
   // 先落一行记录：万一安装没跑完，下次启动能提示用户手动处理
   setPendingInstall({
@@ -220,7 +247,8 @@ export async function installDownloadedUpdate(): Promise<InstallResult> {
     appPath: process.execPath,
     appPid: process.pid,
     logPath,
-    launchedVia: 'wmi'
+    launchedVia: 'wmi',
+    elevate: needsElevation
   });
 
   const relayed = await launchRelay(script, logPath, startedAt);
@@ -233,5 +261,5 @@ export async function installDownloadedUpdate(): Promise<InstallResult> {
     app.quit();
   }, QUIT_DELAY_MS);
 
-  return { started: true };
+  return { started: true, needsElevation };
 }
