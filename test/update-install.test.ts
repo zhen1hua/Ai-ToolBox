@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildInstallerRelayScript,
-  buildRelayVbs,
+  buildWmiHiddenRelayLauncher,
   buildWmiRelayLauncher,
-  buildWmiVbsLauncher,
   computePercent,
   encodePowerShellCommand,
   isAllowedDownloadUrl,
@@ -260,7 +259,7 @@ describe('buildWmiRelayLauncher', () => {
   });
 });
 
-describe('buildRelayVbs / buildWmiVbsLauncher', () => {
+describe('buildWmiHiddenRelayLauncher', () => {
   const powershellPath = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
   const relay = buildInstallerRelayScript({
     installerPath: 'D:\\a.exe',
@@ -268,38 +267,48 @@ describe('buildRelayVbs / buildWmiVbsLauncher', () => {
     appPid: 4321,
     logPath: 'D:\\relay.log',
     launchedVia: 'wmi',
-    wrapper: 'vbs',
+    wrapper: 'wmi-hide',
     elevate: true
   });
-  const vbs = buildRelayVbs({ powershellPath, relayScript: relay });
-  const launcher = buildWmiVbsLauncher({
-    vbsPath: 'C:\\Users\\Zhang San\\AppData\\Roaming\\xiaoma-guohe\\updates\\install-relay-launch.vbs',
-    wscriptPath: 'C:\\Windows\\System32\\wscript.exe'
+  const launcher = buildWmiHiddenRelayLauncher({
+    ps1Path: 'C:\\Users\\Zhang San\\AppData\\Roaming\\xiaoma-guohe\\updates\\install-relay.ps1',
+    powershellPath
   });
 
-  it('VBS 用隐藏窗口转启 PowerShell，不再闪黑色控制台', () => {
-    expect(vbs).toContain('CreateObject("WScript.Shell")');
-    expect(vbs).toContain('sh.Run cmd, 0, True');
-    expect(vbs).toContain('-WindowStyle Hidden');
-    expect(vbs).toContain(encodePowerShellCommand(relay));
-    // VBS 文件必须纯 ASCII，中文路径只能藏在 base64 里，避免本地代码页乱码
-    expect(vbs).toMatch(/^[\x20-\x7E\r\n]*$/);
-  });
-
-  it('WMI 创建的是 wscript.exe，而不是会闪黑框的 PowerShell', () => {
+  it('WMI 直接隐藏创建 PowerShell，不再经过 wscript/VBS（反杀软）', () => {
     expect(launcher).toContain('Invoke-CimMethod -ClassName Win32_Process -MethodName Create');
-    expect(launcher).toContain('"C:\\Windows\\System32\\wscript.exe" //B //Nologo');
-    expect(launcher).not.toContain('powershell.exe');
-    expect(launcher.split('\r\n').length).toBeLessThan(6);
+    expect(launcher).toContain('Win32_ProcessStartup');
+    expect(launcher).toContain('ShowWindow = [uint16]0');
+    // 杀软拦的就是 wscript：新链路里不许再出现
+    expect(launcher).not.toContain('wscript');
+    expect(launcher).not.toContain('vbs');
+    expect(launcher.split('\r\n').length).toBeLessThan(7);
   });
 
-  it('日志里记下 wrap=vbs，真机一眼能看出走了新链路', () => {
+  it('中继是磁盘上的明文 .ps1，不再有 EncodedCommand base64 blob（可审计）', () => {
+    expect(launcher).toContain('-File "C:\\Users\\Zhang San\\AppData\\Roaming\\xiaoma-guohe\\updates\\install-relay.ps1"');
+    expect(launcher).toContain('-ExecutionPolicy Bypass');
+    expect(launcher).toContain('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"');
+    expect(launcher).not.toContain('-EncodedCommand');
+  });
+
+  it('日志里记下 wrap=wmi-hide，真机一眼能看出走了新链路', () => {
     expect(relay).toContain('via=wmi');
-    expect(relay).toContain('wrap=vbs');
+    expect(relay).toContain('wrap=wmi-hide');
     expect(relay).toContain('elevate=true');
-    // 旧脚本不带 wrap，回退链路不会被误判成 VBS
+    // 旧脚本不带 wrap，回退链路不会被误判成新链路
     expect(
       buildInstallerRelayScript({ installerPath: 'D:\\a.exe', appPath: 'D:\\b.exe', appPid: 1, logPath: 'D:\\r.log' })
     ).toContain('wrap=direct');
+    // 回退链路明确记成 encoded，和新链路区分开
+    expect(
+      buildInstallerRelayScript({
+        installerPath: 'D:\\a.exe',
+        appPath: 'D:\\b.exe',
+        appPid: 1,
+        logPath: 'D:\\r.log',
+        wrapper: 'encoded'
+      })
+    ).toContain('wrap=encoded');
   });
 });

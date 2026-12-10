@@ -65,3 +65,6 @@ build.old-*/
 
 # 演示脚本用的隔离配置目录
 .demo-profile/
+
+# 账号适配工具的本地缓存（官方客户端快照等，属本机数据）
+tools/account-adapter/cache/

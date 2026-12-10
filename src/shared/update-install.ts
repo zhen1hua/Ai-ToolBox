@@ -251,10 +251,11 @@ export interface RelayScriptParams {
    */
   launchedVia?: 'wmi';
   /**
-   * 中继外层用了什么壳。WMI 直接创建 PowerShell 时 `-WindowStyle Hidden`
-   * 是进程起来后才生效，会闪一下黑色控制台；改由 wscript.exe 转启时记 `vbs`。
+   * 中继外层用了什么壳，写进日志便于真机排查。WMI 创建 PowerShell 时控制台会在
+   * 参数生效前闪一下，所以默认链路用 Win32_ProcessStartup.ShowWindow=0 从创建
+   * 那一刻就藏住窗口（记 `wmi-hide`）；它失败时回退到 EncodedCommand 直连（记 `encoded`）。
    */
-  wrapper?: 'vbs';
+  wrapper?: 'wmi-hide' | 'encoded' | 'direct';
   /**
    * 安装目录不允许当前用户覆写时为 true：改用 `-Verb RunAs` 启动安装器，
    * 由系统弹一次 UAC 授权。装在 `Program Files` 这类受保护目录时，
@@ -340,53 +341,33 @@ export interface RelayLauncherParams {
   powershellPath: string;
 }
 
-export interface RelayVbsParams {
-  /** powershell.exe 的绝对路径 */
+export interface WmiHiddenLauncherParams {
+  /** install-relay.ps1 的绝对路径（明文脚本，杀软可审计） */
+  ps1Path: string;
+  /** powershell.exe 的绝对路径：WMI 创建进程时不保证按 PATH 找到它 */
   powershellPath: string;
-  /** 中继脚本全文，仍走 base64，不把中文路径写进 VBS */
-  relayScript: string;
 }
 
 /**
- * 生成转启 PowerShell 的 VBScript。
+ * 生成「通过 WMI 以隐藏窗口拉起明文脚本中继」的引导脚本。
  *
- * WMI 直接创建 powershell.exe 时，`-WindowStyle Hidden` 要等进程起来、解析完参数才生效，
- * 用户会看到黑色控制台闪一下。`wscript.exe` 是 GUI 子系统进程，本身没有控制台；
- * 再由 `WScript.Shell.Run(cmd, 0, True)` 以隐藏窗口启动 PowerShell，就能从创建时藏住黑框。
- *
- * 文件内容保持纯 ASCII：只有绝对路径和 base64，中文路径不经过本地代码页。
+ * 反杀软设计（2026-12）：3.2.34 的 wscript.exe + VBS + EncodedCommand 组合是恶意
+ * 脚本 loaders 的教科书特征，国产管家类杀软会直接拦 wscript。新链路：
+ *   - 不再经过 wscript/VBS，WMI 直接创建 powershell.exe；
+ *   - 不再用 `-EncodedCommand` base64 blob，改跑磁盘上的明文 .ps1（杀软可静态审计）；
+ *   - 隐藏窗口靠 Win32_ProcessStartup.ShowWindow=0（即 STARTF_USESHOWWINDOW|SW_HIDE），
+ *     控制台从创建那一刻就不存在，不需要 wscript 这层 GUI 壳来挡黑框。
+ * 父进程依然是 WmiPrvSE，不在 Chromium「关闭即杀」的作业对象里，存活性不变。
  */
-export function buildRelayVbs(params: RelayVbsParams): string {
-  const vbsQuote = (value: string): string => `"${String(value ?? '').replace(/"/g, '""')}"`;
-  const encoded = encodePowerShellCommand(params.relayScript);
-  const suffix = ' -NoProfile -NoLogo -NonInteractive -WindowStyle Hidden -EncodedCommand ' + encoded;
-  return [
-    'Option Explicit',
-    'Dim sh, cmd',
-    'Set sh = CreateObject("WScript.Shell")',
-    `cmd = ${vbsQuote(params.powershellPath)} & ${vbsQuote(suffix)}`,
-    'sh.Run cmd, 0, True'
-  ].join('\r\n');
-}
-
-export interface WmiVbsLauncherParams {
-  /** install-relay-launch.vbs 的绝对路径 */
-  vbsPath: string;
-  /** wscript.exe 的绝对路径 */
-  wscriptPath: string;
-}
-
-/**
- * 用 WMI 创建 wscript.exe 而不是 PowerShell：前者没有控制台，自然不会闪黑框。
- * `//B //Nologo` 关掉脚本宿主自己的弹窗和横幅。
- */
-export function buildWmiVbsLauncher(params: WmiVbsLauncherParams): string {
+export function buildWmiHiddenRelayLauncher(params: WmiHiddenLauncherParams): string {
   const quote = (value: string): string => `'${String(value ?? '').replace(/'/g, "''")}'`;
-  const inner = `"${params.wscriptPath}" //B //Nologo "${params.vbsPath}"`;
+  const inner = `"${params.powershellPath}" -NoProfile -NoLogo -NonInteractive -ExecutionPolicy Bypass -File "${params.ps1Path}"`;
+
   return [
     '$ErrorActionPreference = "SilentlyContinue"',
     `$cmd = ${quote(inner)}`,
-    '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }',
+    '$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }',
+    '$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; ProcessStartupInformation = $s }',
     'exit $r.ReturnValue'
   ].join('\r\n');
 }
