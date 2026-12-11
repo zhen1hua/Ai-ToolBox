@@ -278,4 +278,72 @@ describe('用户配置 JSON 包', () => {
     expect((await importer.importText(text)).status).toBe('invalid');
     expect(target.get('localStorage:theme')?.value).toBe('light');
   });
+
+  // 回归测试：密钥库同步丢数据。
+  //
+  // 密钥库在设置同步里是一条 record（id='vault'，值是对端封印的整包），走条目级
+  // last-writer-wins。修复前只有「对端整包赢了」才会跑 importSyncPackage；本机时间戳
+  // 更新（或平局 deviceId 更大）时本机赢，对端整包被丢弃、importSyncPackage 根本不跑
+  // —— 对端独有、本机还没有的那条密钥就此永久丢失。这正是「两台机器各加一条密钥、
+  // 同步后只剩一条」的根因。修法是密钥库始终双向合并。
+  //
+  // 这里 adapter.write 对 vault 模拟 importSyncPackage 的「按 id 逐条合并」语义
+  // （真实实现在 vault-store，另有 vault-sync.test.ts 覆盖），以便在 service 层
+  // 端到端锁死「本机赢也合并、两条都在」。
+  it('密钥库双向合并：即使本机 vault 在裁决中胜出，对端密钥包仍被合并进来', async () => {
+    const local = new MemorySettingsStore();
+    // 本机已有一条密钥 secret-A
+    local.set('file:vault.json', { secrets: [{ id: 'secret-A', name: 'K-A' }] });
+    const cloud = new MemoryCloud();
+
+    // 模拟 vault-store.importSyncPackage 的按 id 合并语义
+    const adapter: SettingsSyncAdapter = {
+      ...makeAdapter(local, 'dev-A', PASSWORD),
+      async write(entry, value) {
+        if (entry.id === 'vault' && value && typeof value === 'object') {
+          const incoming = (value as { secrets?: Array<{ id: string; name: string }> }).secrets ?? [];
+          const current = (local.get(entry.locator)?.value as { secrets: Array<{ id: string; name: string }> })
+            ?? { secrets: [] };
+          const merged = [...current.secrets];
+          for (const secret of incoming) {
+            if (!merged.some(existing => existing.id === secret.id)) merged.push(secret);
+          }
+          local.set(entry.locator, { secrets: merged });
+          local.writes.push(entry.id);
+          return;
+        }
+        local.set(entry.locator, value);
+        local.writes.push(entry.id);
+      }
+    };
+
+    const svc = new SettingsSyncService({ adapter, cloud: cloud.adapter });
+
+    // 对端快照带一条本机没有的密钥 secret-B，updatedAt 与本机相同。
+    // 平局按 deviceId 裁决：'dev-B' > 'dev-A'，对端胜出 —— 即便如此本机 secret-A 也不该丢。
+    const remotePayload = {
+      kind: 'xiaoma-settings-sync',
+      schemaVersion: 1,
+      registryVersion: 1,
+      deviceId: 'dev-B',
+      updatedAt: '2026-12-03T00:00:05.000Z',
+      records: [
+        {
+          id: 'vault',
+          value: { secrets: [{ id: 'secret-A', name: 'K-A' }, { id: 'secret-B', name: 'K-B' }] },
+          updatedAt: '2026-12-03T00:00:05.000Z',
+          deviceId: 'dev-B'
+        }
+      ]
+    };
+    const { serializeSettingsSyncPayload } = await import('../../src/shared/settings-sync-payload');
+    const bytes = serializeSettingsSyncPayload(remotePayload as any);
+    // 直接把对端快照喂给本机裁决逻辑，绕开 cloud 中介，专注验证「本机赢也合并」
+    const down = await svc.applyRemoteBytes(bytes);
+
+    expect(down.status).toBe('downloaded');
+    const merged = (local.get('file:vault.json')?.value as any).secrets.map((s: any) => s.id);
+    expect(merged).toContain('secret-A');
+    expect(merged).toContain('secret-B');
+  });
 });

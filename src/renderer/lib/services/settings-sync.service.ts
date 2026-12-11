@@ -35,6 +35,9 @@ export interface SettingsSyncDependencies {
   now?: () => Date;
 }
 
+/** 密钥库在设置同步登记表里的稳定 id（见 settings-sync-registry 的 entry('vault', ...)） */
+const VAULT_SETTINGS_SYNC_ID = 'vault';
+
 export interface SettingsSyncUploadResult {
   status: 'uploaded' | 'no-changes' | 'no-password';
   /** 本次上传的条目数 */
@@ -248,6 +251,25 @@ export class SettingsSyncService {
         const previous = await this.adapter.read(entry);
         await this.adapter.write(entry, record.value);
         written.push({ entry, previous: previous?.value, hadValue: previous !== null });
+      }
+
+      // 密钥库特殊处理：始终双向合并，不受条目级 last-writer-wins 影响。
+      //
+      // 密钥库在设置同步里是一条 record（id='vault'，值是对端封印的整包）。上面那套
+      // 条目级裁决只比整条 record 的 updatedAt：本机时间戳更新时本机「赢」，对端整包被
+      // 判为输、根本不进 appliedIds，importSyncPackage 就不会被调用 —— 对端独有、本机
+      // 还没有的那条密钥就此永久丢失。这正是「两台机器各加一条密钥，同步后只剩一条」的
+      // 根因：谁的时间戳新谁整包赢，输的一方独有的密钥必丢。
+      //
+      // 解法：无论谁赢，都对对端的密钥库包跑一次 importSyncPackage。它是幂等的（按 id
+      // 补缺、按 updatedAt 取新、同名同分类才跳过），始终合并既让两边都拿到对方独有的
+      // 密钥，又不会反复回声 —— 内容没变时主进程的封包缓存命中，不会重新上传。
+      const vaultEntry = byId.get(VAULT_SETTINGS_SYNC_ID);
+      const remoteVault = remotePayload.records.find(r => r.id === VAULT_SETTINGS_SYNC_ID);
+      if (vaultEntry && remoteVault && remoteVault.value) {
+        const previous = await this.adapter.read(vaultEntry);
+        await this.adapter.write(vaultEntry, remoteVault.value);
+        written.push({ entry: vaultEntry, previous: previous?.value, hadValue: previous !== null });
       }
     } catch (error) {
       // 中途失败必须回滚已写入的条目；否则会留下半套配置 + 旧基线，
