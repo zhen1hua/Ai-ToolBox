@@ -9,7 +9,7 @@
 import fs from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { app } from 'electron'
 import {
   PRESET_CATEGORIES,
@@ -760,7 +760,7 @@ export class VaultStore {
    * 对端每轮都判定远端更新而反复覆盖本地。内容哈希没变就复用同一个包，
    * 密文与 checksum 都稳定下来。
    */
-  private syncCache: { contentHash: string; pkg: VaultSyncPackage } | null = null
+  private syncCache: { contentHash: string; passwordHash: string; pkg: VaultSyncPackage } | null = null
 
   /** 组装明文快照（仅主进程内存），按 id 排序保证内容哈希稳定 */
   private async buildSyncSnapshot(): Promise<VaultSyncSnapshot> {
@@ -809,7 +809,18 @@ export class VaultStore {
   private async sealSyncPackage(password: string): Promise<VaultSyncPackage | null> {
     const snapshot = await this.buildSyncSnapshot()
     const contentHash = createStableChecksum(snapshot)
-    if (this.syncCache?.contentHash === contentHash) return this.syncCache.pkg
+    /**
+     * 口令也要参与缓存命中判断。
+     *
+     * 只比内容哈希会漏掉「用户改了备份口令」这一步：vault.json 没变 → 内容哈希没变
+     * → 直接返回上一轮用**旧口令**封的包。对端用新口令解外层 payload 没问题，
+     * 解密钥库内层却永远失败，而本机看 checksum 没变也不会重传，等于卡死。
+     * 存 sha256 而不是原文，避免密码在缓存里多驻留一份。
+     */
+    const passwordHash = createHash('sha256').update(password).digest('hex')
+    if (this.syncCache?.contentHash === contentHash && this.syncCache.passwordHash === passwordHash) {
+      return this.syncCache.pkg
+    }
 
     // 加密器默认只认「字段名精确等于 password/token 等」的字段，且不看后缀规则；
     // 这里用显式判定，把「哪个字段要加密」钉死在代码里，不依赖字段命名习惯。
@@ -823,15 +834,16 @@ export class VaultStore {
       encryption: sealed.encryption,
       sealedValue: sealed.data.plaintextSecret
     }
-    this.syncCache = { contentHash, pkg }
+    this.syncCache = { contentHash, passwordHash, pkg }
     return pkg
   }
 
   /**
    * 导入同步包：解封 → 按 id 合并回本地库 → 用本机主密钥重新加密落盘。
    *
-   * 合并规则（刻意保守，避免把本机改过的设置冲掉）：
-   * - 分类 / 来源：只补本机没有的 id，已存在的保留本机版本（本机可能改过名称、校验接口）
+   * 合并规则：
+   * - 分类 / 来源：按 updatedAt 取新（预置默认值没有时间戳，所以对端的真实修改总会赢）；
+   *   只按 id 补缺会让「两边都有的预置来源」上用户手工填的校验接口永远带不过来
    * - 密钥：id 已存在且远端 updatedAt 更新才覆盖；否则保留本机
    * - 同名同分类冲突（两台设备各建了一条同名不同 id 的密钥）跳过并计入 skipped
    */
@@ -901,7 +913,9 @@ export class VaultStore {
     let skippedSecrets = 0
 
     for (const remote of snapshot.secrets) {
-      if (!remote || typeof remote.id !== 'string' || typeof remote.value !== 'string' || !remote.value) {
+      // 长度上限与剪贴板/正则匹配口径一致：坏包不该把超大字符串塞进 vault.json
+      if (!remote || typeof remote.id !== 'string' || typeof remote.value !== 'string'
+        || !remote.value || remote.value.length > 4096) {
         skippedSecrets++
         continue
       }
@@ -920,7 +934,8 @@ export class VaultStore {
           skippedSecrets++
         }
         continue
-      }      const slot = `${record.categoryId}\u0000${record.name}`
+      }
+      const slot = `${record.categoryId}\u0000${record.name}`
       if (takenNames.has(slot)) {
         skippedSecrets++
         continue

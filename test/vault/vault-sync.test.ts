@@ -135,6 +135,20 @@ describe('密钥库同步包', () => {
     expect(third!.sealedValue).not.toBe(first!.sealedValue)
   })
 
+  it('换了备份口令要重新出包（否则对端永远解不开内层）', async () => {
+    const a = device('A')
+    await a.store.addSecret({ name: 'K', categoryId: 'llm', sourceId: 'openai', value: SECRET_A })
+
+    const oldPkg = await a.store.exportSyncPackage(PASSWORD)
+    // vault.json 一个字节都没变——只比内容哈希的话这里会原样返回旧口令封的包
+    const newPkg = await a.store.exportSyncPackage('another-password')
+    expect(newPkg!.sealedValue).not.toBe(oldPkg!.sealedValue)
+
+    const b = device('B')
+    await expect(b.store.importSyncPackage(newPkg!, PASSWORD)).rejects.toThrow()
+    expect((await b.store.importSyncPackage(newPkg!, 'another-password')).addedSecrets).toBe(1)
+  })
+
   it('同一个包重复导入是幂等的（不会反复重写本地密钥）', async () => {
     const a = device('A')
     await a.store.addSecret({ name: 'K', categoryId: 'llm', sourceId: 'openai', value: SECRET_A })
