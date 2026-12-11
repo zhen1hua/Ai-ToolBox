@@ -1359,6 +1359,10 @@
       "vault-clipboard": {
         "description": "偵測剪貼簿中的新密鑰，提示儲存到密鑰庫",
         "title": "密鑰剪貼簿偵測"
+      },
+      "app-lock": {
+        "title": "應用鎖",
+        "description": "設定大模型後保護應用；未解鎖時停用提示詞與密鑰庫"
       }
     },
     "sections": {
@@ -1377,7 +1381,8 @@
       "mysqlSync": "MySQL 同步",
       "lanClipboard": "區域網路剪貼簿",
       "projectBackup": "專案備份",
-      "vaultClipboard": "密鑰剪貼簿偵測"
+      "vaultClipboard": "密鑰剪貼簿偵測",
+      "appLock": "應用鎖"
     },
     "selectSection": "選擇設定項目",
     "settingsMenu": "設定導覽",
@@ -1476,7 +1481,9 @@
       "accessibility": "自動貼上需要輔助使用權限。授權前只會複製到剪貼簿。",
       "xdotool": "安裝 xdotool 後可以自動貼上，在此之前只會複製到剪貼簿。",
       "copyOnly": "這台電腦不支援自動貼上，只會複製到剪貼簿。"
-    }
+    },
+    "lockAppCommand": "鎖定應用",
+    "lockAppCommandDesc": "一鍵鎖定應用，需要密碼才能繼續使用（需先開啟應用鎖）"
   },
   "startup": {
     "autoStart": "開機自動啟動",
@@ -2173,5 +2180,105 @@
     "alwaysOnTopMs": "置頂維持時長",
     "alwaysOnTopMsTip": "彈窗置頂多久後自動取消。太短可能看不到置頂效果，太長會一直壓在其他視窗之上。預設 1 秒。",
     "secondsUnit": "秒"
+  },
+  "appLock": {
+    "appName": "小馬過河Ai-ToolBox",
+    "setup": {
+      "title": "設定應用鎖密碼",
+      "description": "偵測到本機已設定大模型。為避免他人隨手使用你的模型額度與密鑰，請先設定一個存取密碼。",
+      "passwordPlaceholder": "輸入密碼（至少 6 位）",
+      "confirmPlaceholder": "再次輸入密碼",
+      "submit": "設定密碼",
+      "forcedHint": "設定大模型後必須設定密碼，暫不支援跳過。"
+    },
+    "unlock": {
+      "title": "應用已鎖定",
+      "description": "輸入密碼以繼續使用提示詞與密鑰庫。",
+      "placeholder": "輸入應用鎖密碼",
+      "submit": "解鎖",
+      "forgot": "忘記密碼？",
+      "restricted": "僅使用其它功能",
+      "cooldown": "嘗試次數過多，請在 {seconds} 秒後重試。"
+    },
+    "rules": {
+      "length": "至少 6 位",
+      "kinds": "大寫字母、小寫字母、數字、符號中至少兩類",
+      "match": "兩次輸入一致"
+    },
+    "errors": {
+      "weakPassword": "密碼不符合要求：至少 6 位，且至少包含兩類字元。",
+      "wrongPassword": "密碼不正確。",
+      "invalidRecovery": "恢復碼不正確。",
+      "cooldown": "嘗試次數過多，請稍後再試。",
+      "unknown": "操作失敗，請重試。"
+    },
+    "recoveryCode": {
+      "title": "保存你的恢復碼",
+      "description": "忘記密碼時，這是唯一的找回方式。恢復碼只顯示這一次。",
+      "copy": "複製",
+      "copied": "已複製",
+      "copyFailed": "複製失敗，請手動抄寫",
+      "saveFile": "儲存為檔案",
+      "warning": "不要把恢復碼和密碼放在同一處：拿到恢復碼的人可以重設你的密碼。",
+      "confirmSaved": "我已妥善保存恢復碼",
+      "saved": "我已保存，繼續",
+      "fileTitle": "小馬過河Ai-ToolBox 應用鎖恢復碼",
+      "fileHint": "忘記應用鎖密碼時，用這串恢復碼可以重設密碼。請離線妥善保存。"
+    },
+    "recover": {
+      "title": "用恢復碼找回",
+      "description": "輸入設定密碼時保存的恢復碼，並設定新密碼。完成後舊恢復碼作廢，會產生一串新的。",
+      "codePlaceholder": "輸入恢復碼（如 ABCD-EFGH-…）",
+      "codeRule": "恢復碼為 24 位字母或數字",
+      "newPasswordPlaceholder": "設定新密碼",
+      "submit": "重設密碼",
+      "back": "返回輸入密碼"
+    },
+    "reset": {
+      "entry": "恢復碼也丟了？",
+      "warning": "重設會清空所有模型密鑰和密鑰庫裡的密鑰值（提示詞、分類等保留），且不可撤銷。",
+      "confirmPlaceholder": "輸入 RESET 確認",
+      "submit": "清空密鑰並重設應用鎖",
+      "confirmMismatch": "確認詞不正確，請輸入 RESET。"
+    },
+    "duration": {
+      "restart": "每次啟動都要輸入",
+      "hour": "1 小時",
+      "eightHours": "8 小時",
+      "day": "1 天（預設）",
+      "week": "7 天",
+      "month": "30 天"
+    },
+    "settings": {
+      "title": "應用鎖",
+      "description": "設定大模型後保護應用；未解鎖時停用提示詞與密鑰庫。",
+      "enable": "啟用應用鎖",
+      "enableDesc": "開啟後，提示詞與密鑰庫需解鎖後才能使用",
+      "enableHint": "設定一個密碼。設定大模型後系統也會要求你設定。",
+      "duration": "免輸密碼時長",
+      "durationDesc": "輸入一次密碼後，多長時間內不再要求輸入",
+      "changePassword": "修改密碼",
+      "changePasswordDesc": "需要先驗證目前密碼",
+      "changePasswordAction": "修改",
+      "changeTitle": "修改應用鎖密碼",
+      "changeHint": "請輸入目前密碼，並設定新密碼。",
+      "currentPasswordPlaceholder": "目前密碼",
+      "newPasswordPlaceholder": "新密碼",
+      "recoveryCode": "恢復碼",
+      "recoveryCodeDesc": "重新產生恢復碼，舊碼立即失效",
+      "recoveryCodeAction": "重新產生",
+      "regenerateTitle": "重新產生恢復碼",
+      "regenerateHint": "輸入目前密碼以產生新的恢復碼，請妥善保存。",
+      "lockNow": "立即鎖定",
+      "lockNowDesc": "也可以在快速鍵設定裡為「鎖定應用」指定快速鍵",
+      "lockNowAction": "鎖定",
+      "disableTitle": "關閉應用鎖",
+      "disableHint": "輸入目前密碼以關閉應用鎖。關閉後不會再在設定模型時強制要求設定密碼。",
+      "disablePlaceholder": "目前密碼",
+      "disabled": "應用鎖已關閉",
+      "passwordChanged": "密碼已修改",
+      "scopeNote": "未解鎖時「提示詞」和「密鑰庫」無法使用，其餘功能仍可正常使用。",
+      "recoveryNote": "本應用不收集手機號或電子郵件，忘記密碼只能用恢復碼找回；恢復碼也遺失時，只能重設應用鎖（會清空密鑰）。"
+    }
   }
 }

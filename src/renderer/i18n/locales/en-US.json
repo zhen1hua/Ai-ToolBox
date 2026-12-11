@@ -1359,6 +1359,10 @@
       "vault-clipboard": {
         "description": "Detect new secrets copied to the clipboard and offer to save them",
         "title": "Secret clipboard detection"
+      },
+      "app-lock": {
+        "title": "App lock",
+        "description": "Protects the app once a model is configured; prompts and the vault are blocked while locked"
       }
     },
     "sections": {
@@ -1377,7 +1381,8 @@
       "mysqlSync": "MySQL Sync",
       "lanClipboard": "LAN clipboard",
       "projectBackup": "Project backup",
-      "vaultClipboard": "Secret clipboard detection"
+      "vaultClipboard": "Secret clipboard detection",
+      "appLock": "App lock"
     },
     "selectSection": "Choose a settings section",
     "settingsMenu": "Settings navigation",
@@ -1476,7 +1481,9 @@
       "accessibility": "Auto-paste needs Accessibility access. Until you allow it, text is only copied to the clipboard.",
       "xdotool": "Install xdotool to turn on auto-paste. Until then, text is only copied to the clipboard.",
       "copyOnly": "Auto-paste isn't available on this computer. Text is copied to the clipboard instead."
-    }
+    },
+    "lockAppCommand": "Lock app",
+    "lockAppCommandDesc": "Lock the app instantly; a password is required to continue (app lock must be enabled)"
   },
   "startup": {
     "autoStart": "Launch at startup",
@@ -2173,5 +2180,105 @@
     "alwaysOnTopMs": "Keep on top for",
     "alwaysOnTopMsTip": "How long the popup stays above other windows before the top-most state is released. Too short may be invisible; too long keeps covering other windows. Default 1 second.",
     "secondsUnit": "s"
+  },
+  "appLock": {
+    "appName": "小马过河Ai-ToolBox",
+    "setup": {
+      "title": "Set an app lock password",
+      "description": "A model is configured on this device. Set a password so others cannot quietly use your model credits and keys.",
+      "passwordPlaceholder": "Password (at least 6 characters)",
+      "confirmPlaceholder": "Repeat the password",
+      "submit": "Set password",
+      "forcedHint": "A password is required once a model is configured; this cannot be skipped."
+    },
+    "unlock": {
+      "title": "App locked",
+      "description": "Enter your password to use prompts and the vault.",
+      "placeholder": "App lock password",
+      "submit": "Unlock",
+      "forgot": "Forgot password?",
+      "restricted": "Use other features only",
+      "cooldown": "Too many attempts. Try again in {seconds}s."
+    },
+    "rules": {
+      "length": "At least 6 characters",
+      "kinds": "At least two of: uppercase, lowercase, digits, symbols",
+      "match": "Both entries match"
+    },
+    "errors": {
+      "weakPassword": "Password does not meet the rules: at least 6 characters and two character types.",
+      "wrongPassword": "Incorrect password.",
+      "invalidRecovery": "Incorrect recovery code.",
+      "cooldown": "Too many attempts. Please try again later.",
+      "unknown": "Something went wrong. Please try again."
+    },
+    "recoveryCode": {
+      "title": "Save your recovery code",
+      "description": "This is the only way back in if you forget the password. It is shown once.",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Copy failed, please write it down",
+      "saveFile": "Save as file",
+      "warning": "Do not store the recovery code with your password: whoever holds it can reset the password.",
+      "confirmSaved": "I have stored the recovery code safely",
+      "saved": "Saved, continue",
+      "fileTitle": "小马过河Ai-ToolBox app lock recovery code",
+      "fileHint": "Use this code to reset the app lock password if you forget it. Keep it somewhere safe and offline."
+    },
+    "recover": {
+      "title": "Recover with a code",
+      "description": "Enter the recovery code you saved and choose a new password. The old code stops working and a new one is issued.",
+      "codePlaceholder": "Recovery code (e.g. ABCD-EFGH-…)",
+      "codeRule": "The recovery code is 24 letters or digits",
+      "newPasswordPlaceholder": "New password",
+      "submit": "Reset password",
+      "back": "Back to password"
+    },
+    "reset": {
+      "entry": "Lost the recovery code too?",
+      "warning": "Resetting clears every model key and all vault key values (prompts and categories are kept). This cannot be undone.",
+      "confirmPlaceholder": "Type RESET to confirm",
+      "submit": "Clear keys and reset app lock",
+      "confirmMismatch": "Confirmation word is wrong. Type RESET."
+    },
+    "duration": {
+      "restart": "Every launch",
+      "hour": "1 hour",
+      "eightHours": "8 hours",
+      "day": "1 day (default)",
+      "week": "7 days",
+      "month": "30 days"
+    },
+    "settings": {
+      "title": "App lock",
+      "description": "Protects the app once a model is configured. While locked, prompts and the vault are unavailable.",
+      "enable": "Enable app lock",
+      "enableDesc": "When on, prompts and the vault require unlocking before use",
+      "enableHint": "Choose a password. The app will also require one after a model is configured.",
+      "duration": "Ask for password again after",
+      "durationDesc": "How long one unlock lasts before the password is required again",
+      "changePassword": "Change password",
+      "changePasswordDesc": "Requires the current password",
+      "changePasswordAction": "Change",
+      "changeTitle": "Change app lock password",
+      "changeHint": "Enter the current password and choose a new one.",
+      "currentPasswordPlaceholder": "Current password",
+      "newPasswordPlaceholder": "New password",
+      "recoveryCode": "Recovery code",
+      "recoveryCodeDesc": "Generate a new code; the old one stops working immediately",
+      "recoveryCodeAction": "Regenerate",
+      "regenerateTitle": "Regenerate recovery code",
+      "regenerateHint": "Enter the current password to issue a new recovery code. Store it safely.",
+      "lockNow": "Lock now",
+      "lockNowDesc": "You can also assign a shortcut to “Lock app” in shortcut settings",
+      "lockNowAction": "Lock",
+      "disableTitle": "Turn off app lock",
+      "disableHint": "Enter the current password. After turning it off, the app will no longer require a password when a model is configured.",
+      "disablePlaceholder": "Current password",
+      "disabled": "App lock is off",
+      "passwordChanged": "Password changed",
+      "scopeNote": "While locked, Prompts and Vault are unavailable; other features keep working.",
+      "recoveryNote": "This app collects no phone number or email, so a forgotten password can only be recovered with the recovery code. If that is lost too, the only option is resetting the lock, which clears the keys."
+    }
   }
 }

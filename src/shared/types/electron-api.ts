@@ -41,6 +41,7 @@ import type {
   VaultSyncImportResult,
   VaultSyncPackage
 } from './vault';
+import type { AppLockActionResult, AppLockStatus } from './app-lock';
 import type {
   BackupOutcome,
   BackupVersionEntry,
@@ -869,6 +870,24 @@ export default interface ElectronApi {
     peekClipboardCandidate: () => Promise<VaultClipboardCandidate | null>
     getCalibrationSamples: (sourceId: string) => Promise<{ id: string; name: string; value: string }[]>
     applyCalibration: (input: { sourceId: string; mode: 'source' | 'per-secret'; pattern?: string; perSecret?: { id: string; pattern: string }[] }) => Promise<void>
+    /** 清空所有密钥值（应用锁忘记密码后「重置」用），返回清掉的条数 */
+    clearAllSecrets: () => Promise<number>
+  }
+
+  // 应用锁（本地密码）：密码/恢复码只存哈希，明文不落盘
+  appLock: {
+    status: () => Promise<AppLockStatus>
+    setup: (password: string) => Promise<AppLockActionResult>
+    unlock: (password: string) => Promise<AppLockActionResult>
+    lock: () => Promise<AppLockStatus>
+    /** 输一次密码后多少分钟内免输；0 = 每次启动都要输 */
+    setUnlockDuration: (minutes: number) => Promise<AppLockActionResult>
+    changePassword: (oldPassword: string, newPassword: string) => Promise<AppLockActionResult>
+    recover: (recoveryCode: string, newPassword: string) => Promise<AppLockActionResult>
+    regenerateRecovery: (password: string) => Promise<AppLockActionResult>
+    disable: (password: string) => Promise<AppLockActionResult>
+    reset: (confirmText: string) => Promise<AppLockActionResult>
+    onLocked: (callback: (status: AppLockStatus) => void) => () => void
   }
 }
 

@@ -56,7 +56,7 @@
           :request-result="requestResults[selectedConfig.id!]"
           @toggle="value => toggleConfig(selectedConfig!, value)"
           @preferred="setPreferred(selectedConfig!)"
-          @edit="wizardRef?.openEdit(selectedConfig!)"
+          @edit="openEditConfig(selectedConfig!)"
           @rename="name => renameConfig(selectedConfig!, name)"
           @system-prompt="showSystemPrompt = true"
           @delete="deleteConfig(selectedConfig!)"
@@ -91,6 +91,7 @@ import SystemPromptModal from '@/components/models/SystemPromptModal.vue'
 import UiEmptyState from '@/components/ui/UiEmptyState.vue'
 import type { useAIConfigWorkspace } from '@/composables/ai/useAIConfigWorkspace'
 import { useDatabase } from '@/composables/useDatabase'
+import { useAppLock } from '~/composables/useAppLock'
 
 const { t } = useI18n()
 const { waitForDatabase } = useDatabase()
@@ -113,6 +114,7 @@ const enabledCount = computed(() => configs.value.filter(config => config.enable
 const disabledCount = computed(() => configs.value.length - enabledCount.value)
 
 const wizardRef = ref<InstanceType<typeof ModelConfigWizard>>()
+const appLock = useAppLock()
 const showSystemPrompt = ref(false)
 const savingSystemPrompt = ref(false)
 
@@ -127,6 +129,15 @@ watch(
   },
   { immediate: true }
 )
+
+/** 编辑向导会回填 API Key，锁着时先要求解锁，避免从设置页绕过应用锁 */
+function openEditConfig(config: AIConfig): void {
+    if (appLock.lockActive.value) {
+        appLock.requestUnlock('settings')
+        return
+    }
+    wizardRef.value?.openEdit(config)
+}
 
 const openAddConfigModal = () => wizardRef.value?.openCreate()
 const clearFilters = () => {

@@ -39,6 +39,11 @@ export const defaultPreferences: UserPreferences = {
       showMainWindow: {
         accelerator: '',
         enabled: false
+      },
+      // 快速锁定：默认不占键位，需用户在快捷键设置里指定
+      lockApp: {
+        accelerator: '',
+        enabled: false
       }
     },
     promptBindings: [],
@@ -90,6 +95,10 @@ function mergePreferences(input?: Partial<UserPreferences> | null): UserPreferen
         showMainWindow: {
           ...base.shortcuts!.commands.showMainWindow,
           ...(input.shortcuts?.commands?.showMainWindow || {})
+        },
+        lockApp: {
+          ...base.shortcuts!.commands.lockApp,
+          ...(input.shortcuts?.commands?.lockApp || {})
         }
       },
       promptBindings: input.shortcuts?.promptBindings || base.shortcuts!.promptBindings,

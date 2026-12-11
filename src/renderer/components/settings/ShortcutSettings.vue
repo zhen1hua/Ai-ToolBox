@@ -156,6 +156,13 @@ const commandRows = computed(() => state.value ? [
     binding: state.value.preferences.commands.showMainWindow,
     status: commandStatus('showMainWindow'),
   },
+  {
+    id: 'lockApp' as const,
+    label: t('shortcuts.lockAppCommand'),
+    description: t('shortcuts.lockAppCommandDesc'),
+    binding: state.value.preferences.commands.lockApp,
+    status: commandStatus('lockApp'),
+  },
 ] : []);
 
 async function load(): Promise<void> {
@@ -315,6 +322,7 @@ async function resetAll(): Promise<void> {
       commands: {
         launcher: { accelerator: 'CommandOrControl+Shift+G', enabled: true },
         showMainWindow: { accelerator: '', enabled: false },
+        lockApp: { accelerator: '', enabled: false },
       },
       promptBindings: [],
       recentPromptUUIDs: state.value?.preferences.recentPromptUUIDs || [],

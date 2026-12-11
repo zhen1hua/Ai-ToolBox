@@ -26,6 +26,8 @@ import type {
 import { createShortcutError, type ShortcutErrorCode } from '@shared/shortcut-errors';
 import { preferencesManager } from './preferences-manager';
 import { getMainStrings } from './main-locale';
+import { appLockService } from '../security/app-lock-service';
+import { broadcastAppLockStatus } from './app-lock-broadcast';
 
 type PasteTarget = { platform: NodeJS.Platform; value: string } | null;
 /** 自动粘贴没成功的原因，只用于选择通知文案和写日志 */
@@ -167,6 +169,14 @@ export class ShortcutManager {
       this.registrationStatuses.set('command:showMainWindow', { id: 'command:showMainWindow', accelerator: showMain.accelerator, state: 'disabled' });
     }
 
+    // 快速锁定：没开应用锁时按了也没意义，所以只在有密码时注册
+    const lockApp = shortcuts.commands.lockApp;
+    if (lockApp?.enabled && lockApp.accelerator && appLockService.status().hasPassword) {
+      this.registerBinding('command:lockApp', lockApp.accelerator, () => this.lockApplication());
+    } else {
+      this.registrationStatuses.set('command:lockApp', { id: 'command:lockApp', accelerator: lockApp?.accelerator || '', state: 'disabled' });
+    }
+
     for (const binding of shortcuts.promptBindings) {
       const id = `prompt:${binding.id}`;
       if (!binding.enabled) {
@@ -203,7 +213,7 @@ export class ShortcutManager {
 
   async updateCommand(commandId: ShortcutCommandId, patch: Partial<{ accelerator: string; enabled: boolean }>): Promise<ShortcutState> {
     const prefs = this.getShortcutPreferences();
-    const current = prefs.commands[commandId];
+    const current = prefs.commands[commandId] || { accelerator: '', enabled: false };
     const next = { ...current, ...patch };
     if (next.enabled) {
       const result = await this.canTemporarilyRegister(next.accelerator, `command:${commandId}`);
@@ -322,6 +332,8 @@ export class ShortcutManager {
   }
 
   async openLauncher(invocation: ShortcutInvocation): Promise<void> {
+    // 启动器 = 提示词入口，应用锁锁着时不能绕过锁屏直接取用提示词
+    if (!this.requireUnlockedForPrompts()) return;
     if (!this.launcherWindow?.isVisible()) {
       const pasteCapability = await this.getPasteCapability(false);
       this.pasteTarget = this.mainWindow?.isFocused()
@@ -372,6 +384,29 @@ export class ShortcutManager {
     else this.showMainWindow();
   }
 
+  /**
+   * 提示词入口的主进程兜底：渲染层导航守卫只管窗口内点击，
+   * 全局快捷键 / 托盘入口走的是这里，锁着时必须同样拦截。
+   */
+  private requireUnlockedForPrompts(): boolean {
+    const status = appLockService.status();
+    if (!status.hasPassword || status.unlocked) return true;
+    this.hideLauncherWindow();
+    this.showMainWindow();
+    broadcastAppLockStatus(status);
+    return false;
+  }
+
+  /**
+   * 快捷键锁定：先锁定再显示窗口 —— 用户按下去应该立刻看到锁屏，
+   * 而不是「锁了但窗口藏在托盘里，不知道有没有生效」。
+   */
+  private lockApplication(): void {
+    const status = broadcastAppLockStatus(appLockService.lock());
+    if (!status.hasPassword) return;
+    this.showMainWindow();
+  }
+
   navigateMain(target: 'home' | 'new-prompt' | 'shortcuts', promptUUID?: string): void {
     this.hideLauncherWindow();
     this.showMainWindow();
@@ -379,6 +414,8 @@ export class ShortcutManager {
   }
 
   async executeText(request: ShortcutExecutionRequest): Promise<{ success: boolean; pasted: boolean }> {
+    // 启动器可能在解锁前就已打开，真正取用提示词时再挡一次
+    if (!this.requireUnlockedForPrompts()) return { success: false, pasted: false };
     clipboard.writeText(request.content);
     this.recordRecent(request.promptUUID);
     this.hideLauncherWindow();

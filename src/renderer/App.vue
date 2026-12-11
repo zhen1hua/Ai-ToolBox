@@ -28,6 +28,7 @@ import I18nErrorBanner from '~/components/common/I18nErrorBanner.vue'
 import NotificationHandler from '~/components/common/NotificationHandler.vue'
 import MobileBackButtonHandler from '~/components/mobile/MobileBackButtonHandler.vue'
 import PromptLauncher from '~/components/shortcuts/PromptLauncher.vue'
+import AppLockGate from '~/components/security/AppLockGate.vue'
 import { isNativeTabBarEnabled } from '~/lib/mobile/native-tab-bar'
 
 // 检测运行壳：Web 桌面浏览器使用桌面壳，Web 手机浏览器和原生移动端使用移动壳
@@ -127,6 +128,8 @@ onBeforeUnmount(() => {
                     <NotificationHandler v-if="!isLauncherSurface" />
                     <PromptLauncher v-if="isLauncherSurface" />
                     <MainPage v-else />
+                    <!-- 应用锁：锁屏 / 强制设置密码 / 恢复码找回，盖在整个界面之上 -->
+                    <AppLockGate v-if="!isLauncherSurface" />
                 </AppInitializer>
             </NDialogProvider>
         </NMessageProvider>

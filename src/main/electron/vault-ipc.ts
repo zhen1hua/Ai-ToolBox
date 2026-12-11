@@ -27,6 +27,9 @@ export function registerVaultIpcHandlers(): void {
   ipcMain.handle('vault:secret:reveal', (_event, id: string) => vaultStore.revealSecret(id))
   ipcMain.handle('vault:secret:delete', (_event, id: string) => vaultStore.deleteSecret(id))
 
+  /** 忘记应用锁密码、走「重置」时清空所有密钥值；目录结构保留 */
+  ipcMain.handle('vault:secret:clear-all', () => vaultStore.clearAllSecrets())
+
   /**
    * 渲染进程把密钥写进系统剪贴板后调一下：主进程自己解密算内容指纹并打上敏感标记，
    * 局域网剪贴板那一轮就跳过广播。只传 id，明文不跨 IPC。

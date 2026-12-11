@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { PlatformDetector } from '@shared/platform'
 
 import SettingsPage from './SettingsPage.vue'
@@ -15,6 +15,7 @@ import SyncConflictModal from '~/components/sync/SyncConflictModal.vue'
 import ClipboardCandidateHost from '~/components/vault/ClipboardCandidateHost.vue'
 import type { AppView } from '~/components/layout/types'
 import { useLauncherShortcut } from '~/composables/useLauncherShortcut'
+import { useAppLock } from '~/composables/useAppLock'
 
 const currentView = ref<AppView>('prompts')
 const settingsTargetSection = ref<string>()
@@ -22,6 +23,32 @@ const settingsTargetSection = ref<string>()
 const autoCreateModel = ref(false)
 const capabilities = PlatformDetector.getCapabilities()
 const launcher = useLauncherShortcut()
+const appLock = useAppLock()
+
+/** 未解锁时提示词与密钥库不可用；进入这两页前先弹解锁 */
+const guardNavigation = (view: AppView): boolean => {
+    if (appLock.canNavigate(view)) return true
+    appLock.requestUnlock(view)
+    return false
+}
+
+// 解锁后自动跳到刚才被拦下的视图
+watch(appLock.pendingView, view => {
+    if (!view) return
+    const target = appLock.consumePendingView()
+    if (!target) return
+    settingsTargetSection.value = undefined
+    currentView.value = target as AppView
+})
+
+// 进入「仅使用其它功能」的受限模式时，当前若停在提示词/密钥库页，退出到设置页
+watch(appLock.restricted, restricted => {
+    if (!restricted) return
+    if (!appLock.isProtectedView(currentView.value)) return
+    void canLeave('settings').then(allowed => {
+        if (allowed && appLock.restricted.value) currentView.value = 'settings'
+    })
+})
 
 // 组件引用
 const promptManagementPageRef = ref()
@@ -36,6 +63,7 @@ const canLeave = async (target: AppView) => {
 const returnToPromptsAfterModelSaved = ref(false)
 
 const handleNavigate = async (view: AppView) => {
+    if (!guardNavigation(view)) return
     if (!(await canLeave(view))) return
     currentView.value = view
     returnToPromptsAfterModelSaved.value = false
@@ -46,6 +74,7 @@ const handleNavigate = async (view: AppView) => {
 }
 
 const handleNavigateToAIConfig = async (options?: { returnToPrompts?: boolean }) => {
+    if (!guardNavigation('settings')) return
     if (!(await canLeave('settings'))) return
     // 模型已并入设置：跳设置内的「模型」，并带上 autoCreateModel 直接打开添加向导
     returnToPromptsAfterModelSaved.value = Boolean(options?.returnToPrompts)
@@ -65,6 +94,7 @@ const handleModelConfigSaved = () => {
 }
 
 const handleOpenSettings = async (targetSection?: string) => {
+    if (!guardNavigation('settings')) return
     if (!(await canLeave('settings'))) return
     returnToPromptsAfterModelSaved.value = false
     // 从普通入口进设置时不要自动弹添加模型向导
@@ -95,6 +125,7 @@ onMounted(() => {
             handleOpenSettings('shortcuts')
             return
         }
+        if (!guardNavigation('prompts')) return
         currentView.value = 'prompts'
         await nextTick()
         if (target === 'new-prompt') promptManagementPageRef.value?.createPrompt?.()
@@ -126,7 +157,7 @@ onBeforeUnmount(() => removeShortcutNavigation?.())
                 <VaultPage v-else-if="currentView === 'vault'" />
             </main>
         </div>
-        <AppStatusBar @open-settings="handleOpenSettings" @navigate="handleNavigate" />
+        <AppStatusBar @open-settings="handleOpenSettings" @navigate="(view: string) => handleNavigate(view as AppView)" />
         <SyncConflictModal />
         <!-- 剪贴板密钥候选弹窗：挂在根部，任何页面都能弹 -->
         <ClipboardCandidateHost />

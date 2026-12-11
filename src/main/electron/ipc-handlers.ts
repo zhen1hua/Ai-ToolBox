@@ -29,6 +29,7 @@ import { registerLanClipboardIpcHandlers } from "./lan-clipboard-ipc";
 import { registerProjectBackupIpcHandlers } from "./project-backup-ipc";
 import { registerSpecSyncIpcHandlers } from "../spec-sync/spec-sync-ipc";
 import { registerVaultIpcHandlers } from "./vault-ipc";
+import { registerAppLockIpcHandlers } from "./app-lock-ipc";
 import { projectBackupService } from "../project-backup/service";
 
 /**
@@ -59,6 +60,7 @@ class IpcHandlers {
     registerProjectBackupIpcHandlers();
     registerSpecSyncIpcHandlers();
     registerVaultIpcHandlers();
+    registerAppLockIpcHandlers();
   }
 
   /**

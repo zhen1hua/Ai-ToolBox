@@ -78,6 +78,9 @@
                 <!-- 密钥剪贴板检测 -->
                 <VaultClipboardSettings v-if="activeSettingKey === 'vault-clipboard'" />
 
+                <!-- 安全：应用锁（本地密码、免输时长、恢复码） -->
+                <AppLockSettings v-if="activeSettingKey === 'app-lock'" />
+
                 <!-- 关于页自带带图标的页头 -->
                 <AboutSettings v-if="activeSettingKey === 'about'" />
 
@@ -95,7 +98,7 @@
 import { ref, reactive, onMounted, onBeforeUnmount, computed, nextTick, watch } from "vue";
 import { useI18n } from '~/composables/useI18n'
 import { NScrollbar, NSelect, useMessage } from "naive-ui";
-import { Clipboard, Cloud, Database, Flask, GitBranch, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Server, Settings, Terminal2, Wifi } from "@vicons/tabler";
+import { Clipboard, Cloud, Database, Flask, GitBranch, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Server, Settings, ShieldLock, Terminal2, Wifi } from "@vicons/tabler";
 import LaboratoryPanel from "@/components/example/LaboratoryPanel.vue";
 import ModelsPage from "@/pages/ModelsPage.vue";
 import ModelNavTree from "@/components/models/ModelNavTree.vue";
@@ -105,6 +108,7 @@ import GithubTokenSettings from "@/components/settings/GithubTokenSettings.vue";
 import AppearanceSettings from "@/components/settings/AppearanceSettings.vue";
 import CliBridgeSettings from "@/components/settings/CliBridgeSettings.vue";
 import VaultClipboardSettings from "@/components/settings/VaultClipboardSettings.vue";
+import AppLockSettings from "@/components/settings/AppLockSettings.vue";
 import CloseBehaviorSettings from "@/components/settings/CloseBehaviorSettings.vue";
 import DataManagementSettings from "@/components/settings/DataManagementSettings.vue";
 import DataSyncSettings from "@/components/settings/DataSyncSettings.vue";
@@ -256,6 +260,7 @@ const settingItems = computed(() => {
         { label: t('settings.sections.networkProxy'), key: "network-proxy", icon: Wifi, group: 'system', visible: capabilities.systemProxy },
         { label: t('settings.sections.cliBridge'), key: "cli-bridge", icon: Terminal2, group: 'system', visible: capabilities.cliBridge },
         { label: t('settings.sections.vaultClipboard'), key: "vault-clipboard", icon: Key, group: 'system', visible: true },
+        { label: t('settings.sections.appLock'), key: "app-lock", icon: ShieldLock, group: 'system', visible: true },
         { label: t('settings.sections.github'), key: "github", icon: Key, group: 'other', visible: true },
         { label: t('settings.sections.about'), key: "about", icon: InfoCircle, group: 'other', visible: true },
         ...(isDevelopment ? [{ label: t('settings.sections.laboratory'), key: "laboratory", icon: Flask, group: 'other', visible: true }] : []),

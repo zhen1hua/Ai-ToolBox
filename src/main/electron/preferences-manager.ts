@@ -91,6 +91,11 @@ class PreferencesManager {
           accelerator: '',
           enabled: false,
         },
+        // 快速锁定：默认不占用按键，需要用户在快捷键设置里自己指定
+        lockApp: {
+          accelerator: '',
+          enabled: false,
+        },
       },
       promptBindings: [],
       recentPromptUUIDs: [],
@@ -222,6 +227,10 @@ class PreferencesManager {
             accelerator: input.commands.showMainWindow?.accelerator || '',
             enabled: input.commands.showMainWindow?.enabled ?? false,
           },
+          lockApp: {
+            accelerator: input.commands.lockApp?.accelerator || '',
+            enabled: input.commands.lockApp?.enabled ?? false,
+          },
         },
         promptBindings: Array.isArray(input.promptBindings) ? input.promptBindings : [],
         recentPromptUUIDs: Array.isArray(input.recentPromptUUIDs) ? input.recentPromptUUIDs.slice(0, 20) : [],
@@ -262,6 +271,11 @@ class PreferencesManager {
           enabled: input?.showInterface?.enabled ?? true,
         },
         showMainWindow: {
+          accelerator: '',
+          enabled: false,
+        },
+        // 快速锁定：默认不占用按键，需要用户在快捷键设置里自己指定
+        lockApp: {
           accelerator: '',
           enabled: false,
         },
@@ -338,7 +352,16 @@ class PreferencesManager {
       this.userPrefs.dataSync = { ...this.userPrefs.dataSync, ...newPrefs.dataSync };
     }
     if (newPrefs.shortcuts) {
-      this.userPrefs.shortcuts = { ...this.userPrefs.shortcuts, ...newPrefs.shortcuts };
+      // commands 要按命令深合并：整包替换会让新版本新增的命令（如 lockApp）被旧渲染层的数据抹掉
+      const currentCommands = this.userPrefs.shortcuts?.commands ?? {};
+      this.userPrefs.shortcuts = {
+        ...this.userPrefs.shortcuts,
+        ...newPrefs.shortcuts,
+        commands: {
+          ...currentCommands,
+          ...(newPrefs.shortcuts.commands || {}),
+        },
+      };
     }
     
     // 合并其他属性

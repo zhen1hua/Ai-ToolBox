@@ -1359,6 +1359,10 @@
       "vault-clipboard": {
         "description": "检测剪贴板中的新密钥，提示保存到密钥库",
         "title": "密钥剪贴板检测"
+      },
+      "app-lock": {
+        "title": "应用锁",
+        "description": "配置大模型后保护应用；未解锁时禁用提示词与密钥库"
       }
     },
     "sections": {
@@ -1377,7 +1381,8 @@
       "mysqlSync": "MySQL 同步",
       "lanClipboard": "局域网剪贴板",
       "projectBackup": "项目备份",
-      "vaultClipboard": "密钥剪贴板检测"
+      "vaultClipboard": "密钥剪贴板检测",
+      "appLock": "应用锁"
     },
     "selectSection": "选择设置项",
     "settingsMenu": "设置导航",
@@ -1476,7 +1481,9 @@
       "accessibility": "自动粘贴需要辅助功能权限。授权前只会复制到剪贴板。",
       "xdotool": "安装 xdotool 后可以自动粘贴，在此之前只会复制到剪贴板。",
       "copyOnly": "这台电脑不支持自动粘贴，只会复制到剪贴板。"
-    }
+    },
+    "lockAppCommand": "锁定应用",
+    "lockAppCommandDesc": "一键锁定应用，需要密码才能继续使用（需先开启应用锁）"
   },
   "startup": {
     "autoStart": "开机自动启动",
@@ -2173,5 +2180,105 @@
     "alwaysOnTopMs": "置顶保持时长",
     "alwaysOnTopMsTip": "弹窗置顶持续多久后自动取消。太短可能看不到置顶效果，太长会一直压在其他窗口之上。默认 1 秒。",
     "secondsUnit": "秒"
+  },
+  "appLock": {
+    "appName": "小马过河Ai-ToolBox",
+    "setup": {
+      "title": "设置应用锁密码",
+      "description": "检测到本机已配置大模型。为避免他人随手使用你的模型额度与密钥，请先设置一个访问密码。",
+      "passwordPlaceholder": "输入密码（至少 6 位）",
+      "confirmPlaceholder": "再次输入密码",
+      "submit": "设置密码",
+      "forcedHint": "配置大模型后必须设置密码，暂不支持跳过。"
+    },
+    "unlock": {
+      "title": "应用已锁定",
+      "description": "输入密码以继续使用提示词与密钥库。",
+      "placeholder": "输入应用锁密码",
+      "submit": "解锁",
+      "forgot": "忘记密码？",
+      "restricted": "仅使用其它功能",
+      "cooldown": "尝试次数过多，请在 {seconds} 秒后重试。"
+    },
+    "rules": {
+      "length": "至少 6 位",
+      "kinds": "大写字母、小写字母、数字、符号中至少两类",
+      "match": "两次输入一致"
+    },
+    "errors": {
+      "weakPassword": "密码不符合要求：至少 6 位，且至少包含两类字符。",
+      "wrongPassword": "密码不正确。",
+      "invalidRecovery": "恢复码不正确。",
+      "cooldown": "尝试次数过多，请稍后再试。",
+      "unknown": "操作失败，请重试。"
+    },
+    "recoveryCode": {
+      "title": "保存你的恢复码",
+      "description": "忘记密码时，这是唯一的找回方式。恢复码只显示这一次。",
+      "copy": "复制",
+      "copied": "已复制",
+      "copyFailed": "复制失败，请手动抄写",
+      "saveFile": "保存为文件",
+      "warning": "不要把恢复码和密码放在同一处：拿到恢复码的人可以重置你的密码。",
+      "confirmSaved": "我已妥善保存恢复码",
+      "saved": "我已保存，继续",
+      "fileTitle": "小马过河Ai-ToolBox 应用锁恢复码",
+      "fileHint": "忘记应用锁密码时，用这串恢复码可以重置密码。请离线妥善保存。"
+    },
+    "recover": {
+      "title": "用恢复码找回",
+      "description": "输入设置密码时保存的恢复码，并设置新密码。完成后旧恢复码作废，会生成一串新的。",
+      "codePlaceholder": "输入恢复码（如 ABCD-EFGH-…）",
+      "codeRule": "恢复码为 24 位字母或数字",
+      "newPasswordPlaceholder": "设置新密码",
+      "submit": "重置密码",
+      "back": "返回输入密码"
+    },
+    "reset": {
+      "entry": "恢复码也丢了？",
+      "warning": "重置会清空所有模型密钥和密钥库里的密钥值（提示词、分类等保留），且不可撤销。",
+      "confirmPlaceholder": "输入 RESET 确认",
+      "submit": "清空密钥并重置应用锁",
+      "confirmMismatch": "确认词不正确，请输入 RESET。"
+    },
+    "duration": {
+      "restart": "每次启动都要输入",
+      "hour": "1 小时",
+      "eightHours": "8 小时",
+      "day": "1 天（默认）",
+      "week": "7 天",
+      "month": "30 天"
+    },
+    "settings": {
+      "title": "应用锁",
+      "description": "配置大模型后保护应用；未解锁时禁用提示词与密钥库。",
+      "enable": "启用应用锁",
+      "enableDesc": "打开后，提示词与密钥库需要解锁后才能使用",
+      "enableHint": "设置一个密码。配置大模型后系统也会要求你设置。",
+      "duration": "免输密码时长",
+      "durationDesc": "输入一次密码后，多长时间内不再要求输入",
+      "changePassword": "修改密码",
+      "changePasswordDesc": "需要先验证当前密码",
+      "changePasswordAction": "修改",
+      "changeTitle": "修改应用锁密码",
+      "changeHint": "请输入当前密码，并设置新密码。",
+      "currentPasswordPlaceholder": "当前密码",
+      "newPasswordPlaceholder": "新密码",
+      "recoveryCode": "恢复码",
+      "recoveryCodeDesc": "重新生成恢复码，旧码立即失效",
+      "recoveryCodeAction": "重新生成",
+      "regenerateTitle": "重新生成恢复码",
+      "regenerateHint": "输入当前密码以生成新的恢复码，请妥善保存。",
+      "lockNow": "立即锁定",
+      "lockNowDesc": "也可以在快捷键设置里为「锁定应用」指定快捷键",
+      "lockNowAction": "锁定",
+      "disableTitle": "关闭应用锁",
+      "disableHint": "输入当前密码以关闭应用锁。关闭后不会再在配置模型时强制要求设置密码。",
+      "disablePlaceholder": "当前密码",
+      "disabled": "应用锁已关闭",
+      "passwordChanged": "密码已修改",
+      "scopeNote": "未解锁时「提示词」和「密钥库」不可用，其余功能仍可正常使用。",
+      "recoveryNote": "本应用不收集手机号或邮箱，忘记密码只能用恢复码找回；恢复码也丢失时，只能重置应用锁（会清空密钥）。"
+    }
   }
 }

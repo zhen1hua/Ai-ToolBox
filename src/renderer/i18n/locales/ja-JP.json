@@ -1359,6 +1359,10 @@
       "vault-clipboard": {
         "description": "クリップボードにコピーされた新しいシークレットを検出し、保存を提案します",
         "title": "シークレットクリップボード検出"
+      },
+      "app-lock": {
+        "title": "アプリロック",
+        "description": "モデル設定後にアプリを保護します。ロック中はプロンプトとキー保管庫を利用できません"
       }
     },
     "sections": {
@@ -1377,7 +1381,8 @@
       "mysqlSync": "MySQL 同期",
       "lanClipboard": "LAN クリップボード",
       "projectBackup": "プロジェクトバックアップ",
-      "vaultClipboard": "シークレットクリップボード検出"
+      "vaultClipboard": "シークレットクリップボード検出",
+      "appLock": "アプリロック"
     },
     "selectSection": "設定項目を選択",
     "settingsMenu": "設定ナビゲーション",
@@ -1476,7 +1481,9 @@
       "accessibility": "自動貼り付けにはアクセシビリティの権限が必要です。許可するまではクリップボードへのコピーのみになります。",
       "xdotool": "xdotool をインストールすると自動貼り付けが使えます。それまではクリップボードへのコピーのみになります。",
       "copyOnly": "このコンピュータでは自動貼り付けを使えません。クリップボードへのコピーのみになります。"
-    }
+    },
+    "lockAppCommand": "アプリをロック",
+    "lockAppCommandDesc": "ワンキーでロックし、続けて使うにはパスワードが必要です（アプリロックを有効にする必要があります）"
   },
   "startup": {
     "autoStart": "自動起動",
@@ -2173,5 +2180,105 @@
     "alwaysOnTopMs": "最前面に固定する時間",
     "alwaysOnTopMsTip": "ポップアップを最前面に表示しておく時間です。短すぎると効果が分からず、長すぎると他のウィンドウを覆い続けます。既定は 1 秒です。",
     "secondsUnit": "秒"
+  },
+  "appLock": {
+    "appName": "小马过河Ai-ToolBox",
+    "setup": {
+      "title": "アプリロックのパスワードを設定",
+      "description": "この端末にはモデルが設定されています。他の人にモデルの利用枠やキーを使われないよう、パスワードを設定してください。",
+      "passwordPlaceholder": "パスワード（6 文字以上）",
+      "confirmPlaceholder": "パスワードを再入力",
+      "submit": "パスワードを設定",
+      "forcedHint": "モデルを設定した場合はパスワードが必須です。スキップはできません。"
+    },
+    "unlock": {
+      "title": "アプリはロックされています",
+      "description": "パスワードを入力するとプロンプトとキー保管庫を使えます。",
+      "placeholder": "アプリロックのパスワード",
+      "submit": "ロック解除",
+      "forgot": "パスワードを忘れた場合",
+      "restricted": "他の機能のみ使用",
+      "cooldown": "試行回数が多すぎます。{seconds} 秒後にもう一度お試しください。"
+    },
+    "rules": {
+      "length": "6 文字以上",
+      "kinds": "大文字・小文字・数字・記号のうち 2 種類以上",
+      "match": "2 回の入力が一致"
+    },
+    "errors": {
+      "weakPassword": "パスワードが条件を満たしていません：6 文字以上かつ 2 種類以上の文字が必要です。",
+      "wrongPassword": "パスワードが違います。",
+      "invalidRecovery": "回復コードが違います。",
+      "cooldown": "試行回数が多すぎます。しばらくしてからお試しください。",
+      "unknown": "操作に失敗しました。もう一度お試しください。"
+    },
+    "recoveryCode": {
+      "title": "回復コードを保存してください",
+      "description": "パスワードを忘れたときの唯一の復旧手段です。表示はこの 1 回だけです。",
+      "copy": "コピー",
+      "copied": "コピーしました",
+      "copyFailed": "コピーできませんでした。手書きで控えてください",
+      "saveFile": "ファイルに保存",
+      "warning": "回復コードをパスワードと同じ場所に置かないでください。コードを持つ人はパスワードを再設定できます。",
+      "confirmSaved": "回復コードを安全に保管しました",
+      "saved": "保存しました。続行",
+      "fileTitle": "小马过河Ai-ToolBox アプリロック回復コード",
+      "fileHint": "アプリロックのパスワードを忘れたとき、このコードで再設定できます。オフラインで安全に保管してください。"
+    },
+    "recover": {
+      "title": "回復コードで復旧",
+      "description": "設定時に保存した回復コードを入力し、新しいパスワードを決めてください。古いコードは無効になり、新しいコードが発行されます。",
+      "codePlaceholder": "回復コード（例：ABCD-EFGH-…）",
+      "codeRule": "回復コードは 24 文字の英数字",
+      "newPasswordPlaceholder": "新しいパスワード",
+      "submit": "パスワードを再設定",
+      "back": "パスワード入力に戻る"
+    },
+    "reset": {
+      "entry": "回復コードも失った場合",
+      "warning": "リセットするとすべてのモデルキーとキー保管庫のキー値が消去されます（プロンプトや分類は残ります）。元に戻せません。",
+      "confirmPlaceholder": "RESET と入力して確認",
+      "submit": "キーを消去してアプリロックをリセット",
+      "confirmMismatch": "確認ワードが正しくありません。RESET と入力してください。"
+    },
+    "duration": {
+      "restart": "起動するたびに入力",
+      "hour": "1 時間",
+      "eightHours": "8 時間",
+      "day": "1 日（既定）",
+      "week": "7 日",
+      "month": "30 日"
+    },
+    "settings": {
+      "title": "アプリロック",
+      "description": "モデル設定後にアプリを保護します。ロック中はプロンプトとキー保管庫を利用できません。",
+      "enable": "アプリロックを有効化",
+      "enableDesc": "オンにすると、プロンプトとキー保管庫は解除後しか使えません",
+      "enableHint": "パスワードを設定してください。モデル設定後もシステムが設定を求めます。",
+      "duration": "パスワード再入力までの時間",
+      "durationDesc": "一度入力したパスワードが有効な時間",
+      "changePassword": "パスワードを変更",
+      "changePasswordDesc": "現在のパスワードが必要です",
+      "changePasswordAction": "変更",
+      "changeTitle": "アプリロックのパスワードを変更",
+      "changeHint": "現在のパスワードを入力し、新しいパスワードを設定してください。",
+      "currentPasswordPlaceholder": "現在のパスワード",
+      "newPasswordPlaceholder": "新しいパスワード",
+      "recoveryCode": "回復コード",
+      "recoveryCodeDesc": "回復コードを再発行すると、古いコードは即座に無効になります",
+      "recoveryCodeAction": "再発行",
+      "regenerateTitle": "回復コードを再発行",
+      "regenerateHint": "現在のパスワードを入力すると新しい回復コードが発行されます。安全に保管してください。",
+      "lockNow": "今すぐロック",
+      "lockNowDesc": "ショートカット設定で「アプリをロック」にキーを割り当てることもできます",
+      "lockNowAction": "ロック",
+      "disableTitle": "アプリロックを解除",
+      "disableHint": "現在のパスワードを入力してアプリロックを解除します。解除後はモデル設定時にパスワードを求めません。",
+      "disablePlaceholder": "現在のパスワード",
+      "disabled": "アプリロックを解除しました",
+      "passwordChanged": "パスワードを変更しました",
+      "scopeNote": "ロック中は「プロンプト」と「キー保管庫」は利用できません。他の機能はそのまま使えます。",
+      "recoveryNote": "本アプリは電話番号やメールアドレスを収集しません。パスワードを忘れた場合は回復コードでのみ復旧できます。コードも失った場合はアプリロックをリセットするしかなく、キーは消去されます。"
+    }
   }
 }

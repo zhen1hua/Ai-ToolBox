@@ -494,6 +494,19 @@ export class VaultStore {
     await this.writeFile({ ...file, secrets: file.secrets.filter(item => item.id !== id) })
   }
 
+  /**
+   * 清空所有密钥值（应用锁「忘记密码后重置」用）。
+   * 分类、来源、校验设置都保留，只把密钥本身抹掉 —— 让重置有成本，
+   * 又不至于把用户的目录结构一起毁掉。返回清掉的条数。
+   */
+  async clearAllSecrets(): Promise<number> {
+    const file = await this.readFile()
+    const count = file.secrets.length
+    if (count === 0) return 0
+    await this.writeFile({ ...file, secrets: [] })
+    return count
+  }
+
   async addCategory(name: unknown): Promise<VaultCategory> {
     if (!isNonEmptyName(name)) throw new Error('分类名称不能为空且不能超过 64 字符')
     const trimmed = name.trim()

@@ -9,7 +9,7 @@ export type SupportedLocale = 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'it-IT';
 
 export type ShortcutAction = 'copy' | 'paste';
 
-export type ShortcutCommandId = 'launcher' | 'showMainWindow';
+export type ShortcutCommandId = 'launcher' | 'showMainWindow' | 'lockApp';
 
 export interface ShortcutCommandBinding {
   accelerator: string;

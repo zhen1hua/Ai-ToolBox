@@ -21,8 +21,11 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import type { VaultCategory, VaultClipboardCandidate, VaultSource } from '@shared/types/vault'
 import ClipboardCandidateModal from './ClipboardCandidateModal.vue'
+import { useAppLock } from '~/composables/useAppLock'
 
 const message = useMessage()
+// 应用锁锁着时不接收/保存密钥候选，否则全局监听会绕过密钥库页的拦截
+const { lockActive } = useAppLock()
 const candidate = ref<VaultClipboardCandidate | null>(null)
 const show = ref(false)
 const categories = ref<VaultCategory[]>([])
@@ -60,6 +63,7 @@ onMounted(() => {
   // 提前拉好分类/来源，命中时直接弹窗，不用再等一次 IPC 往返
   void loadCatalog()
   unsubscribe = window.electronAPI.vault.onClipboardCandidate(async next => {
+    if (lockActive.value) return
     // 同一内容已经在弹窗里就不再打断用户
     if (show.value) return
     if (!categories.value.length) await loadCatalog()
@@ -75,7 +79,7 @@ onMounted(() => {
   void (async () => {
     try {
       const pending = await window.electronAPI.vault.peekClipboardCandidate()
-      if (!pending || show.value) return
+      if (lockActive.value || !pending || show.value) return
       if (!categories.value.length) await loadCatalog()
       candidate.value = pending
       show.value = true
@@ -83,6 +87,13 @@ onMounted(() => {
       // 取不到就当没有，不影响正常监听
     }
   })()
+})
+
+// 锁定当下已经弹出的候选框也要收起来
+watch(lockActive, locked => {
+  if (!locked) return
+  show.value = false
+  candidate.value = null
 })
 
 /** 弹窗显示期间按设置临时置顶窗口，关闭后恢复（设置在主进程读取） */

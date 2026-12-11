@@ -1359,6 +1359,10 @@
       "vault-clipboard": {
         "description": "Rileva i nuovi secret copiati negli appunti e propone di salvarli",
         "title": "Rilevamento secret negli appunti"
+      },
+      "app-lock": {
+        "title": "Blocco app",
+        "description": "Protegge l’app dopo la configurazione di un modello; da bloccata prompt e vault non sono disponibili"
       }
     },
     "sections": {
@@ -1377,7 +1381,8 @@
       "mysqlSync": "Sincronizzazione MySQL",
       "lanClipboard": "Appunti LAN",
       "projectBackup": "Backup progetti",
-      "vaultClipboard": "Rilevamento secret negli appunti"
+      "vaultClipboard": "Rilevamento secret negli appunti",
+      "appLock": "Blocco app"
     },
     "selectSection": "Scegli una sezione delle impostazioni",
     "settingsMenu": "Navigazione impostazioni",
@@ -1476,7 +1481,9 @@
       "accessibility": "L'incolla automatico richiede l'accesso Accessibilità. Finché non lo consenti, il testo viene solo copiato negli appunti.",
       "xdotool": "Installa xdotool per attivare l'incolla automatico. Fino ad allora il testo viene solo copiato negli appunti.",
       "copyOnly": "L'incolla automatico non è disponibile su questo computer. Il testo viene copiato negli appunti."
-    }
+    },
+    "lockAppCommand": "Blocca app",
+    "lockAppCommandDesc": "Blocca subito l’app; per continuare serve la password (il blocco app deve essere attivo)"
   },
   "startup": {
     "autoStart": "Avvio automatico all'accensione",
@@ -2173,5 +2180,105 @@
     "alwaysOnTopMs": "Mantieni in primo piano per",
     "alwaysOnTopMsTip": "Per quanto tempo il popup resta sopra le altre finestre prima che il blocco venga rimosso. Troppo breve puo essere invisibile; troppo lungo continua a coprire le altre finestre. Predefinito 1 secondo.",
     "secondsUnit": "s"
+  },
+  "appLock": {
+    "appName": "小马过河Ai-ToolBox",
+    "setup": {
+      "title": "Imposta una password di blocco",
+      "description": "Su questo dispositivo è configurato un modello. Imposta una password così nessuno può usare di nascosto i tuoi crediti e le tue chiavi.",
+      "passwordPlaceholder": "Password (almeno 6 caratteri)",
+      "confirmPlaceholder": "Ripeti la password",
+      "submit": "Imposta password",
+      "forcedHint": "Dopo la configurazione di un modello la password è obbligatoria e non può essere saltata."
+    },
+    "unlock": {
+      "title": "App bloccata",
+      "description": "Inserisci la password per usare prompt e vault.",
+      "placeholder": "Password di blocco",
+      "submit": "Sblocca",
+      "forgot": "Password dimenticata?",
+      "restricted": "Usa solo le altre funzioni",
+      "cooldown": "Troppi tentativi. Riprova tra {seconds} s."
+    },
+    "rules": {
+      "length": "Almeno 6 caratteri",
+      "kinds": "Almeno due tra maiuscole, minuscole, cifre e simboli",
+      "match": "Le due voci coincidono"
+    },
+    "errors": {
+      "weakPassword": "La password non rispetta i requisiti: almeno 6 caratteri e due tipi di caratteri.",
+      "wrongPassword": "Password errata.",
+      "invalidRecovery": "Codice di recupero errato.",
+      "cooldown": "Troppi tentativi. Riprova più tardi.",
+      "unknown": "Operazione non riuscita. Riprova."
+    },
+    "recoveryCode": {
+      "title": "Salva il codice di recupero",
+      "description": "Se dimentichi la password è l’unico modo per rientrare. Viene mostrato una sola volta.",
+      "copy": "Copia",
+      "copied": "Copiato",
+      "copyFailed": "Copia non riuscita, scrivilo a mano",
+      "saveFile": "Salva su file",
+      "warning": "Non conservare il codice insieme alla password: chi lo possiede può reimpostarla.",
+      "confirmSaved": "Ho salvato il codice in un posto sicuro",
+      "saved": "Salvato, continua",
+      "fileTitle": "Codice di recupero blocco app 小马过河Ai-ToolBox",
+      "fileHint": "Usa questo codice per reimpostare la password di blocco se la dimentichi. Conservalo offline in un posto sicuro."
+    },
+    "recover": {
+      "title": "Recupera con il codice",
+      "description": "Inserisci il codice salvato e scegli una nuova password. Il vecchio codice smette di funzionare e ne viene emesso uno nuovo.",
+      "codePlaceholder": "Codice di recupero (es. ABCD-EFGH-…)",
+      "codeRule": "Il codice è di 24 lettere o cifre",
+      "newPasswordPlaceholder": "Nuova password",
+      "submit": "Reimposta password",
+      "back": "Torna alla password"
+    },
+    "reset": {
+      "entry": "Hai perso anche il codice?",
+      "warning": "Il ripristino cancella tutte le chiavi dei modelli e i valori del vault (prompt e categorie restano). Non è reversibile.",
+      "confirmPlaceholder": "Scrivi RESET per confermare",
+      "submit": "Cancella chiavi e reimposta il blocco",
+      "confirmMismatch": "Parola di conferma errata. Scrivi RESET."
+    },
+    "duration": {
+      "restart": "A ogni avvio",
+      "hour": "1 ora",
+      "eightHours": "8 ore",
+      "day": "1 giorno (predefinito)",
+      "week": "7 giorni",
+      "month": "30 giorni"
+    },
+    "settings": {
+      "title": "Blocco app",
+      "description": "Protegge l’app dopo la configurazione di un modello. Da bloccata, prompt e vault non sono disponibili.",
+      "enable": "Attiva blocco app",
+      "enableDesc": "Se attivo, prompt e vault richiedono lo sblocco prima dell’uso",
+      "enableHint": "Scegli una password. L’app la richiederà anche dopo la configurazione di un modello.",
+      "duration": "Richiedi la password dopo",
+      "durationDesc": "Per quanto tempo uno sblocco resta valido",
+      "changePassword": "Cambia password",
+      "changePasswordDesc": "Richiede la password attuale",
+      "changePasswordAction": "Cambia",
+      "changeTitle": "Cambia la password di blocco",
+      "changeHint": "Inserisci la password attuale e scegline una nuova.",
+      "currentPasswordPlaceholder": "Password attuale",
+      "newPasswordPlaceholder": "Nuova password",
+      "recoveryCode": "Codice di recupero",
+      "recoveryCodeDesc": "Genera un nuovo codice; il vecchio smette subito di funzionare",
+      "recoveryCodeAction": "Rigenera",
+      "regenerateTitle": "Rigenera il codice di recupero",
+      "regenerateHint": "Inserisci la password attuale per ottenere un nuovo codice. Conservalo con cura.",
+      "lockNow": "Blocca ora",
+      "lockNowDesc": "Puoi anche assegnare una scorciatoia a «Blocca app» nelle impostazioni delle scorciatoie",
+      "lockNowAction": "Blocca",
+      "disableTitle": "Disattiva blocco app",
+      "disableHint": "Inserisci la password attuale per disattivare il blocco. Dopo la disattivazione non verrà più richiesta al configure di un modello.",
+      "disablePlaceholder": "Password attuale",
+      "disabled": "Blocco app disattivato",
+      "passwordChanged": "Password modificata",
+      "scopeNote": "Da bloccata «Prompt» e «Vault» non sono disponibili; le altre funzioni restano utilizzabili.",
+      "recoveryNote": "Questa app non raccoglie numeri di telefono o email: una password dimenticata si recupera solo con il codice. Se anche quello è perso, resta solo il ripristino del blocco, che cancella le chiavi."
+    }
   }
 }

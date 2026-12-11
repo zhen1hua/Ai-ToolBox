@@ -220,6 +220,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateSecret: (id: string, patch: any) => ipcRenderer.invoke('vault:secret:update', id, patch),
     revealSecret: (id: string) => ipcRenderer.invoke('vault:secret:reveal', id),
     deleteSecret: (id: string) => ipcRenderer.invoke('vault:secret:delete', id),
+    clearAllSecrets: () => ipcRenderer.invoke('vault:secret:clear-all'),
     markSecretCopied: (id: string) => ipcRenderer.invoke('vault:secret:mark-copied', id),
     exportSyncPackage: () => ipcRenderer.invoke('vault:sync:export-package'),
     importSyncPackage: (pkg: any) => ipcRenderer.invoke('vault:sync:import-package', pkg),
@@ -245,6 +246,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     getCalibrationSamples: (sourceId: string) => ipcRenderer.invoke('vault:calibration:samples', sourceId),
     applyCalibration: (input: any) => ipcRenderer.invoke('vault:calibration:apply', input),
+  },
+  // 应用锁（本地密码）
+  appLock: {
+    status: () => ipcRenderer.invoke('app-lock:status'),
+    setup: (password: string) => ipcRenderer.invoke('app-lock:setup', password),
+    unlock: (password: string) => ipcRenderer.invoke('app-lock:unlock', password),
+    lock: () => ipcRenderer.invoke('app-lock:lock'),
+    setUnlockDuration: (minutes: number) => ipcRenderer.invoke('app-lock:set-unlock-duration', minutes),
+    changePassword: (oldPassword: string, newPassword: string) => ipcRenderer.invoke('app-lock:change-password', oldPassword, newPassword),
+    recover: (recoveryCode: string, newPassword: string) => ipcRenderer.invoke('app-lock:recover', recoveryCode, newPassword),
+    regenerateRecovery: (password: string) => ipcRenderer.invoke('app-lock:regenerate-recovery', password),
+    disable: (password: string) => ipcRenderer.invoke('app-lock:disable', password),
+    reset: (confirmText: string) => ipcRenderer.invoke('app-lock:reset', confirmText),
+    onLocked: (callback: (status: any) => void) => {
+      const listener = (_event: any, status: any) => callback(status)
+      ipcRenderer.on('app-lock:locked', listener)
+      return () => ipcRenderer.removeListener('app-lock:locked', listener)
+    },
   },
   // 云端备份功能
   cloud: {
