@@ -30,6 +30,15 @@
         <div class="vault-nav__heading">密钥分类</div>
         <div class="vault-nav__subtitle">按用途分组</div>
         <div
+          class="vault-nav__item"
+          :class="{ 'vault-nav__item--active': isAllActive('category') }"
+          @click="selectAll('category')"
+        >
+          <NIcon :size="15" class="vault-nav__icon"><Folder /></NIcon>
+          <span class="vault-nav__name">全部分类</span>
+          <span class="vault-nav__badge">{{ snapshot.secrets.length }}</span>
+        </div>
+        <div
           v-for="category in visibleCategories"
           :key="category.id"
           class="vault-nav__item"
@@ -45,6 +54,15 @@
           <div class="vault-nav__divider" role="separator" />
           <div class="vault-nav__heading">厂商</div>
           <div class="vault-nav__subtitle">按来源平台</div>
+          <div
+            class="vault-nav__item"
+            :class="{ 'vault-nav__item--active': isAllActive('source') }"
+            @click="selectAll('source')"
+          >
+            <NIcon :size="15" class="vault-nav__icon vault-nav__icon--source"><BuildingStore /></NIcon>
+            <span class="vault-nav__name">全部厂商</span>
+            <span class="vault-nav__badge">{{ snapshot.secrets.length }}</span>
+          </div>
           <div
             v-for="source in visibleSources"
             :key="source.id"
@@ -209,7 +227,13 @@ const catalog = ref<{ categories: VaultCategory[]; sources: VaultSource[] }>({ c
 const status = ref<VaultStatus | null>(null)
 const activeCategoryId = ref('')
 /** 侧边栏选中项：分类和厂商二选一，同一时刻只有一个生效 */
-const activeFilter = ref<{ kind: 'category' | 'source'; id: string }>({ kind: 'category', id: '' })
+/**
+ * 侧边栏选中项。kind=all 表示「全部」，此时 id 记录是从哪一组点的
+ * （'category' / 'source'）——两组合计显示所有密钥，但要各自高亮，
+ * 否则点「全部分类」会把「全部厂商」一起点亮。
+ */
+type VaultFilter = { kind: 'category' | 'source' | 'all'; id: string }
+const activeFilter = ref<VaultFilter>({ kind: 'category', id: '' })
 const search = ref('')
 const showForm = ref(false)
 const showCatalog = ref(false)
@@ -241,6 +265,7 @@ const visibleSources = computed(() =>
 
 const activeCategoryName = computed(() => {
   const { kind, id } = activeFilter.value
+  if (kind === 'all') return '全部密钥'
   if (kind === 'source') {
     return snapshot.value.sources.find(item => item.id === id)?.name ?? '密钥存储'
   }
@@ -250,7 +275,13 @@ const filteredSecrets = computed(() => {
   const keyword = search.value.trim().toLowerCase()
   const { kind, id } = activeFilter.value
   return snapshot.value.secrets.filter(secret => {
-    if (kind === 'source' ? secret.sourceId !== id : secret.categoryId !== id) return false
+    if (kind === 'all') {
+      // 「全部分类」/「全部厂商」都是看全部，只受搜索框约束
+    } else if (kind === 'source') {
+      if (secret.sourceId !== id) return false
+    } else if (secret.categoryId !== id) {
+      return false
+    }
     if (!keyword) return true
     const source = snapshot.value.sources.find(item => item.id === secret.sourceId)?.name ?? ''
     return secret.name.toLowerCase().includes(keyword) || source.toLowerCase().includes(keyword)
@@ -258,7 +289,9 @@ const filteredSecrets = computed(() => {
 })
 
 const emptyHint = computed(() => {
-  if (activeFilter.value.kind === 'source') {
+  const { kind } = activeFilter.value
+  if (kind === 'all') return '还没有任何密钥，点击右上角「新增密钥」添加'
+  if (kind === 'source') {
     return '这个厂商下还没有密钥，点击右上角「新增密钥」添加'
   }
   return '这个分类还没有密钥，点击右上角「新增密钥」添加'
@@ -266,6 +299,13 @@ const emptyHint = computed(() => {
 
 function isActive(kind: 'category' | 'source', id: string): boolean {
   return activeFilter.value.kind === kind && activeFilter.value.id === id
+}
+/** 「全部分类」/「全部厂商」：两者结果相同，但高亮要区分来自哪一组 */
+function isAllActive(scope: 'category' | 'source'): boolean {
+  return activeFilter.value.kind === 'all' && activeFilter.value.id === scope
+}
+function selectAll(scope: 'category' | 'source'): void {
+  activeFilter.value = { kind: 'all', id: scope }
 }
 function select(kind: 'category' | 'source', id: string): void {
   activeFilter.value = { kind, id }
@@ -297,7 +337,9 @@ async function reload() {
     catalog.value = await api.catalog()
     // 选中的分组可能因为把密钥删完而消失，回落到第一个有内容的分类
     const { kind, id } = activeFilter.value
-    const stillVisible = kind === 'source' ? sourceCountOf(id) > 0 : countOf(id) > 0
+    const stillVisible = kind === 'all'
+      ? snapshot.value.secrets.length > 0
+      : (kind === 'source' ? sourceCountOf(id) > 0 : countOf(id) > 0)
     if (!stillVisible && snapshot.value.secrets.length > 0) {
       activeFilter.value = { kind: 'category', id: visibleCategories.value[0]?.id ?? '' }
     }
