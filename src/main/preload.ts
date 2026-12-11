@@ -237,6 +237,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getClipboardModalOnTopMs: () => ipcRenderer.invoke('vault:clipboard:get-on-top-ms'),
     setClipboardModalOnTopMs: (ms: number) => ipcRenderer.invoke('vault:clipboard:set-on-top-ms', ms),
     setClipboardModalVisible: (visible: boolean) => ipcRenderer.send('vault:clipboard:modal-visible', visible),
+    peekClipboardCandidate: () => ipcRenderer.invoke('vault:clipboard-candidate:peek'),
     onClipboardCandidate: (callback: (candidate: any) => void) => {
       const listener = (_event: any, candidate: any) => callback(candidate)
       ipcRenderer.on('vault:clipboard-candidate', listener)

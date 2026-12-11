@@ -66,6 +66,23 @@ onMounted(() => {
     candidate.value = next
     show.value = true
   })
+
+  /**
+   * 补取一次候选：窗口在后台闲置超过 60 秒会被销毁释放内存，
+   * 检测到密钥时需要重建窗口，而重建中的页面还没注册监听器，
+   * 那一瞬间发出来的事件会丢。主进程留了一份，这里挂载后取回来。
+   */
+  void (async () => {
+    try {
+      const pending = await window.electronAPI.vault.peekClipboardCandidate()
+      if (!pending || show.value) return
+      if (!categories.value.length) await loadCatalog()
+      candidate.value = pending
+      show.value = true
+    } catch {
+      // 取不到就当没有，不影响正常监听
+    }
+  })()
 })
 
 /** 弹窗显示期间按设置临时置顶窗口，关闭后恢复（设置在主进程读取） */

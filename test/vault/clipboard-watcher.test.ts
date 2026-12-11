@@ -22,6 +22,8 @@ vi.mock('electron', () => ({
     getAllWindows: () => [{
       webContents: {
         isDestroyed: () => false,
+        // 真实环境里窗口可能正在加载（后台闲置被销毁后重建）；替身按「已加载完」处理
+        isLoading: () => false,
         send: (channel: string, payload: any) => { h.sent.push({ channel, payload }) }
       }
     }]

@@ -98,7 +98,14 @@ class WindowManager {
         contextIsolation: true, // 启用上下文隔离
         devTools: true, // 允许使用开发者工具（生产环境也可用）
         // 拼写检查会拉起字典与检查器，后台也用不上；关掉省一点常驻内存
-        spellcheck: false
+        spellcheck: false,
+        /**
+         * 剪贴板检测到密钥时会先把窗口唤出来再弹窗。窗口在后台/最小化时，
+         * Chromium 默认把渲染节流（rAF 停摆、定时器降到 1 秒一次），
+         * 于是「窗口已经出现」和「弹窗真的画出来」之间会隔好几秒。
+         * 关掉节流后弹窗在唤出的同一帧就能画出来。
+         */
+        backgroundThrottling: false
       }
     });
 

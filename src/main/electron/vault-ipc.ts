@@ -9,6 +9,7 @@ import { clipboardWatcher } from '../vault/clipboard-watcher'
 import { probeSecretValue, type ProbeFetch } from '../vault/secret-probe'
 import { backupPasswordService } from '../data/backup-password-service'
 import { markSensitiveClipboardText } from '../lan-clipboard/sensitive-content'
+import { windowManager } from './window-manager'
 
 /**
  * 走 Electron 的 net.fetch：继承 defaultSession 上配置的代理，
@@ -85,6 +86,12 @@ export function registerVaultIpcHandlers(): void {
   ipcMain.handle('vault:clipboard:set-enabled', (_event, enabled: boolean) => vaultStore.setClipboardWatchEnabled(enabled))
   ipcMain.handle('vault:clipboard:get-always-on-top', () => vaultStore.getClipboardModalAlwaysOnTop())
   ipcMain.handle('vault:clipboard:get-on-top-ms', () => vaultStore.getClipboardModalOnTopMs())
+  /**
+   * 渲染层挂载后主动取一次候选。
+   * 窗口在后台被销毁后重建时，候选事件可能发在监听器注册之前；
+   * 拿到就直接弹窗，拿不到返回 null（正常路径下事件早已送达，这里返回 null）。
+   */
+  ipcMain.handle('vault:clipboard-candidate:peek', () => clipboardWatcher.takePending())
   ipcMain.handle('vault:clipboard:set-on-top-ms', async (_event, ms: number) => {
     const next = await vaultStore.setClipboardModalOnTopMs(ms)
     // 时长改动在弹窗正显示时也立刻生效：按新时长重新计时
@@ -161,6 +168,15 @@ function restorePinnedWindows(): void {
  * 否则窗口在托盘里时用户根本看不到弹窗。
  */
 async function pulseAlwaysOnTop(): Promise<void> {
+  /**
+   * 先同步把窗口拿出来，再去读配置。
+   *
+   * 原实现是「await 读完两个设置项 → 再 show」，窗口出现被推迟了几十毫秒；
+   * 更麻烦的是窗口在托盘里闲置超过 60 秒会被销毁（window-manager.releaseWindow），
+   * 这里不重建的话候选事件根本没人接收，用户就看不到弹窗。
+   */
+  windowManager.showMainWindow()
+
   let enabled = false
   let holdMs = ON_TOP_PULSE_FALLBACK_MS
   try {
@@ -172,7 +188,7 @@ async function pulseAlwaysOnTop(): Promise<void> {
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed()) continue
     if (win.isMinimized()) win.restore()
-    if (!win.isVisible()) win.showInactive()
+    if (!win.isVisible()) win.show()
     if (!enabled) continue
     if (!pinnedWindows.has(win.id)) pinnedWindows.set(win.id, win.isAlwaysOnTop())
     win.setAlwaysOnTop(true, 'screen-saver')

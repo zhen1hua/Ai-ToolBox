@@ -865,6 +865,8 @@ export default interface ElectronApi {
     /** 告知主进程弹窗显示状态，用于按设置临时置顶窗口 */
     setClipboardModalVisible: (visible: boolean) => void
     onClipboardCandidate: (callback: (candidate: VaultClipboardCandidate) => void) => () => void
+    /** 渲染层挂载后取一次「因窗口加载中而没送出去」的候选，没有则 null */
+    peekClipboardCandidate: () => Promise<VaultClipboardCandidate | null>
     getCalibrationSamples: (sourceId: string) => Promise<{ id: string; name: string; value: string }[]>
     applyCalibration: (input: { sourceId: string; mode: 'source' | 'per-secret'; pattern?: string; perSecret?: { id: string; pattern: string }[] }) => Promise<void>
   }
