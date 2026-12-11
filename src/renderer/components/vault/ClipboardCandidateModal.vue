@@ -4,6 +4,10 @@
       剪贴板中似乎复制了一把新密钥，是否保存到密钥库？来源已自动识别，可修改。
     </NAlert>
 
+    <NAlert v-if="alternatives.length" type="warning" :bordered="false" style="margin-bottom: 14px">
+      这种形态的密钥多家平台通用（{{ alternativesText }}），无法自动区分，请在下方确认来源。
+    </NAlert>
+
     <div class="candidate-preview">
       <div class="candidate-preview__label">检测到内容</div>
       <div class="candidate-preview__value ui-mono">{{ maskedValue }}</div>
@@ -56,9 +60,18 @@ const visible = computed({
   set: value => emit('update:show', value)
 })
 const name = ref('')
+/** 上一次自动生成的名称：用户没手动改过名字时，换来源就跟着换名字 */
+const autoName = ref('')
 const categoryId = ref<string | null>(null)
 const sourceId = ref<string | null>(null)
 const saving = ref(false)
+
+const alternatives = computed(() => props.candidate?.alternatives ?? [])
+const alternativesText = computed(() =>
+  [props.candidate?.sourceName, ...alternatives.value.map(item => item.sourceName)]
+    .filter(Boolean)
+    .join(' / ')
+)
 
 const categoryOptions = computed(() =>
   props.categories.map(item => ({ label: item.name, value: item.id }))
@@ -77,9 +90,20 @@ watch(() => props.show, show => {
   if (!show || !props.candidate) return
   const source = props.sources.find(item => item.id === props.candidate?.sourceId)
   // 来源名可能带空格（如 Google Gemini），预填时先整理成合法名称，避免一保存就被校验拒绝
-  name.value = source ? sanitizeSecretName(`${source.name} 密钥`) : '新密钥'
+  autoName.value = source ? sanitizeSecretName(`${source.name} 密钥`) : '新密钥'
+  name.value = autoName.value
   categoryId.value = props.candidate.categoryId || props.categories[0]?.id || null
   sourceId.value = props.candidate.sourceId || props.sources[0]?.id || null
+})
+
+// 用户在弹窗里改选来源时，未手动改过的名称跟着一起变（避免出现「通义千问」下面写着「DeepSeek 密钥」）
+watch(sourceId, value => {
+  if (!visible.value || !value) return
+  if (name.value !== autoName.value) return
+  const source = props.sources.find(item => item.id === value)
+  if (!source) return
+  autoName.value = sanitizeSecretName(`${source.name} 密钥`)
+  name.value = autoName.value
 })
 
 async function save() {

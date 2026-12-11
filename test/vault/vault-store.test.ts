@@ -56,6 +56,30 @@ describe('密钥存储服务', () => {
     expect(snapshot.sources.map(s => s.url)).toContain('https://platform.openai.com/api-keys')
   })
 
+  it('老库里的旧版预置正则自动升级，用户自己配的保留', async () => {
+    await store.addSecret({ name: 'K', categoryId: 'llm', sourceId: 'openai', value: SECRET })
+    const file = path.join(dir, 'vault.json')
+    interface Row {
+      id: string
+      pattern?: string
+    }
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { sources: Row[] }
+    raw.sources.find(item => item.id === 'openai')!.pattern = '^sk-(proj-)?[A-Za-z0-9_-]{16,}$'
+    raw.sources.find(item => item.id === 'stability')!.pattern = '^sk-[A-Za-z0-9]{40,}$'
+    raw.sources.find(item => item.id === 'groq')!.pattern = '^custom_groq_.+$'
+    fs.writeFileSync(file, JSON.stringify(raw))
+
+    const reopened = new VaultStore(dir, electronMock.safeStorage)
+    const snapshot = await reopened.getSnapshot()
+    const patternOf = (id: string) => snapshot.sources.find(item => item.id === id)?.pattern
+    const presetPattern = (id: string) => PRESET_SOURCES.find(item => item.id === id)?.pattern
+    // 还是旧默认值 → 说明没被用户改过，换成新版
+    expect(patternOf('openai')).toBe(presetPattern('openai'))
+    expect(patternOf('stability')).toBe(presetPattern('stability'))
+    // 用户自己配过 → 原样保留
+    expect(patternOf('groq')).toBe('^custom_groq_.+$')
+  })
+
   it('密钥值加密落盘，渲染层拿到的元数据不含值', async () => {
     const record = await store.addSecret({
       name: 'OPENAI_API_KEY',
@@ -206,6 +230,33 @@ describe('密钥存储服务', () => {
     const secret = await store.addSecret({ name: 'K', categoryId: 'llm', sourceId: source.id, value: SECRET })
     await store.setSecretPattern(secret.id, '^special_\\w{8,}$')
     expect(await store.matchSecretPattern('special_abcdefgh')).toMatchObject({ sourceId: source.id, scope: 'secret' })
+  })
+
+  it('弱规则不硬定来源：sk- 形态列出全部候选，前缀唯一的强规则直接认定', async () => {
+    // 32 位随机串：DeepSeek / 通义 / Kimi / 硅基流动 / 百川 都长这样，不能只认一家
+    const generic = await store.matchSecretPattern(`sk-${'a'.repeat(32)}`)
+    expect(generic?.sourceId).toBe('deepseek')
+    expect(generic?.alternatives?.map(item => item.sourceId)).toEqual(
+      expect.arrayContaining(['qwen', 'kimi', 'siliconflow', 'baichuan', 'stability'])
+    )
+
+    // 带独立前缀的强规则命中即认定，不再让用户选
+    expect((await store.matchSecretPattern('sk-proj-abcdefghijklmnopqrstuvwxyz'))?.sourceId).toBe('openai')
+    expect((await store.matchSecretPattern('glpat-abcdefghij1234567890'))?.sourceId).toBe('gitlab')
+    expect((await store.matchSecretPattern('AKIAIOSFODNN7EXAMPLE'))?.sourceId).toBe('aws')
+    expect((await store.matchSecretPattern('hf_abcdefghijklmnopqrstuvwxyz0123456789'))?.sourceId).toBe('huggingface')
+    expect((await store.matchSecretPattern('pplx-abcdefghijklmnopqrstuvwxyz0123456789'))?.sourceId).toBe('perplexity')
+    const proj = await store.matchSecretPattern('sk-proj-abcdefghijklmnopqrstuvwxyz')
+    expect(proj?.alternatives).toBeUndefined()
+  })
+
+  it('预置来源的识别正则全部可编译', () => {
+    const withPattern = PRESET_SOURCES.filter(item => item.pattern)
+    for (const source of withPattern) {
+      expect(() => new RegExp(source.pattern as string), source.id).not.toThrow()
+    }
+    // 有前缀特征的平台至少覆盖到 36 家，防止后续改表时把正则弄丢
+    expect(withPattern.length).toBeGreaterThanOrEqual(36)
   })
 
   it('校正取明文：只返回指定来源的密钥值', async () => {

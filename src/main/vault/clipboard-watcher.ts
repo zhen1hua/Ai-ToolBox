@@ -78,6 +78,7 @@ export class ClipboardWatcher {
         sourceName: match.sourceName,
         categoryId: match.categoryId,
         scope: match.scope,
+        ...(match.alternatives ? { alternatives: match.alternatives } : {}),
         detectedAt: new Date().toISOString()
       }
       // 先把窗口唤出来（最小化/托盘时尤其明显），再推候选事件，

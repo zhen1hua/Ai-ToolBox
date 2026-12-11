@@ -151,6 +151,12 @@ export interface VaultClipboardCandidate {
   sourceName: string
   categoryId: string
   scope: 'source' | 'secret'
+  /**
+   * 形态无法唯一识别的其它候选来源。
+   * 例如 sk- + 随机串同时像 DeepSeek / 通义 / Kimi / 硅基流动，
+   * 此时 sourceId 只是「按顺序排序后的第一个」，用户需在弹窗里确认。
+   */
+  alternatives?: { sourceId: string; sourceName: string }[]
   /** 命中时间（ISO），用于去重 */
   detectedAt: string
 }
@@ -182,7 +188,9 @@ export const PRESET_CATEGORIES: readonly VaultCategory[] = [
  * 这些是"常见密钥形态"的启发式规则，仅用于提示用户，不保证覆盖所有平台；用户可在来源管理里修改。
  */
 export const COMMON_SECRET_PATTERN = {
-  openai: '^sk-(proj-)?[A-Za-z0-9_-]{16,}$',
+  // 新版 OpenAI 密钥带 sk-proj- 前缀，可唯一识别；老版 sk- + 随机串与 DeepSeek、
+  // Stability 等完全同形，归入下面的 genericSk 弱规则，避免把别家密钥认成 OpenAI
+  openai: '^sk-proj-[A-Za-z0-9_-]{16,}$',
   anthropic: '^sk-ant-[A-Za-z0-9_-]{16,}$',
   gemini: '^AIza[A-Za-z0-9_-]{30,}$',
   github: '^(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|gho_[A-Za-z0-9]{36}|ghu_[A-Za-z0-9]{36})$',
@@ -201,9 +209,32 @@ export const COMMON_SECRET_PATTERN = {
   resend: '^re_[A-Za-z0-9]{20,}$',
   sendgrid: '^SG\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}$',
   tavily: '^tvly-[A-Za-z0-9]{20,}$',
+  perplexity: '^pplx-[A-Za-z0-9]{32,}$',
+  nvidia: '^nvapi-[A-Za-z0-9_-]{30,}$',
+  gitlab: '^glpat-[A-Za-z0-9_-]{20,}$',
+  supabase: '^sbp_[a-f0-9]{40}$',
+  airtable: '^pat[A-Za-z0-9]{14}\\.[a-f0-9]{64}$',
+  aws: '^(AKIA|ASIA|ABIA|ACCA|A3T[A-Z0-9])[A-Z0-9]{16}$',
+  aliyun: '^LTAI[A-Za-z0-9]{12,20}$',
+  tencent: '^AKID[A-Za-z0-9]{13,40}$',
+  deepl: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:fx$',
+  fal: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[a-f0-9]{32}$',
+  elevenlabs: '^sk_[a-f0-9]{40,}$',
   deepseek: '^sk-[A-Za-z0-9]{32,}$',
-  stability: '^sk-[A-Za-z0-9]{40,}$'
+  /**
+   * 形似 sk- 的通用密钥：老版 OpenAI、DeepSeek、通义千问、Kimi、硅基流动、
+   * 百川、Stability 等厂商的密钥都是 sk- + 随机串，字面上无法区分。
+   * 归入「弱规则」：命中后不直接定来源，而是在弹窗里列出候选请用户确认。
+   */
+  genericSk: '^sk-[A-Za-z0-9]{32,}$'
 } as const
+
+/** 弱规则：只能说明「这是一把 sk- 形态的密钥」，不足以唯一确定来源 */
+export const WEAK_SECRET_PATTERNS: readonly string[] = [COMMON_SECRET_PATTERN.genericSk]
+
+export function isWeakSecretPattern(pattern: string | undefined): boolean {
+  return typeof pattern === 'string' && WEAK_SECRET_PATTERNS.includes(pattern)
+}
 
 /**
  * 预置来源清单。
@@ -228,19 +259,19 @@ const PRESET_SOURCE_ROWS: readonly PresetSourceRow[] = [
   { id: 'openai', name: 'OpenAI', url: 'https://platform.openai.com/api-keys', probeUrl: 'https://api.openai.com/v1/models', pattern: COMMON_SECRET_PATTERN.openai },
   { id: 'anthropic', name: 'Anthropic', url: 'https://console.anthropic.com/settings/keys', probeUrl: 'https://api.anthropic.com/v1/models', pattern: COMMON_SECRET_PATTERN.anthropic },
   { id: 'gemini', name: 'Google Gemini', url: 'https://aistudio.google.com/apikey', probeUrl: 'https://generativelanguage.googleapis.com/v1beta/models?key={key}', pattern: COMMON_SECRET_PATTERN.gemini },
-  { id: 'deepseek', name: 'DeepSeek', url: 'https://platform.deepseek.com/api_keys', probeUrl: 'https://api.deepseek.com/user/balance', pattern: COMMON_SECRET_PATTERN.deepseek },
+  { id: 'deepseek', name: 'DeepSeek', url: 'https://platform.deepseek.com/api_keys', probeUrl: 'https://api.deepseek.com/user/balance', pattern: COMMON_SECRET_PATTERN.genericSk },
   { id: 'zhipu', name: '智谱 GLM', url: 'https://open.bigmodel.cn/usercenter/apikeys', probeUrl: 'https://open.bigmodel.cn/api/paas/v4/models' },
-  { id: 'qwen', name: '通义千问', url: 'https://dashscope.console.aliyun.com/apiKey', probeUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/models', pattern: COMMON_SECRET_PATTERN.deepseek },
-  { id: 'kimi', name: 'Kimi', url: 'https://platform.moonshot.cn/console/api-keys', probeUrl: 'https://api.moonshot.cn/v1/users/me/balance', pattern: COMMON_SECRET_PATTERN.deepseek },
+  { id: 'qwen', name: '通义千问', url: 'https://dashscope.console.aliyun.com/apiKey', probeUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/models', pattern: COMMON_SECRET_PATTERN.genericSk },
+  { id: 'kimi', name: 'Kimi', url: 'https://platform.moonshot.cn/console/api-keys', probeUrl: 'https://api.moonshot.cn/v1/users/me/balance', pattern: COMMON_SECRET_PATTERN.genericSk },
   { id: 'doubao', name: '豆包 / 火山方舟', url: 'https://console.volcengine.com/ark', probeUrl: 'https://ark.cn-beijing.volces.com/api/v3/models' },
-  { id: 'baichuan', name: '百川智能', url: 'https://platform.baichuan-ai.com/console/apikey', probeUrl: 'https://api.baichuan-ai.com/v1/models' },
+  { id: 'baichuan', name: '百川智能', url: 'https://platform.baichuan-ai.com/console/apikey', probeUrl: 'https://api.baichuan-ai.com/v1/models', pattern: COMMON_SECRET_PATTERN.genericSk },
   { id: 'minimax', name: 'MiniMax', url: 'https://platform.minimaxi.com/user-center/basic-information/interface-key', probeUrl: 'https://api.minimaxi.com/v1/models' },
   { id: 'stepfun', name: '阶跃星辰', url: 'https://platform.stepfun.com/interface-key', probeUrl: 'https://api.stepfun.com/v1/models' },
   { id: 'yi', name: '零一万物', url: 'https://platform.lingyiwanwu.com/apikeys' },
   { id: 'hunyuan', name: '腾讯混元', url: 'https://console.cloud.tencent.com/hunyuan/api-key', probeUrl: 'https://api.hunyuan.cloud.tencent.com/v1/models' },
   { id: 'spark', name: '讯飞星火', url: 'https://console.xfyun.cn/services/bmx1', probeUrl: 'https://spark-api-open.xf-yun.com/v1/models' },
   { id: 'ai360', name: '360 智脑', url: 'https://ai.360.com/platform/apis', probeUrl: 'https://api.360.cn/v1/models' },
-  { id: 'siliconflow', name: '硅基流动', url: 'https://cloud.siliconflow.cn/account/ak', probeUrl: 'https://api.siliconflow.cn/v1/user/info' },
+  { id: 'siliconflow', name: '硅基流动', url: 'https://cloud.siliconflow.cn/account/ak', probeUrl: 'https://api.siliconflow.cn/v1/user/info', pattern: COMMON_SECRET_PATTERN.genericSk },
   { id: 'modelscope', name: '魔搭 ModelScope', url: 'https://modelscope.cn/my/myaccesstoken', probeUrl: 'https://api-inference.modelscope.cn/v1/models' },
   { id: 'sensenova', name: '商汤日日新', url: 'https://platform.sensenova.cn/console/api-key', probeUrl: 'https://api.sensenova.cn/v1/llm/models' },
   { id: 'modelbest', name: '面壁智能 MiniCPM', url: 'https://platform.modelbest.cn', probeUrl: 'https://api.modelbest.cn/v1/models' },
@@ -258,56 +289,57 @@ const PRESET_SOURCE_ROWS: readonly PresetSourceRow[] = [
   { id: 'cohere', name: 'Cohere', url: 'https://dashboard.cohere.com/api-keys', probeUrl: 'https://api.cohere.com/v1/models' },
   { id: 'together', name: 'Together AI', url: 'https://api.together.xyz/settings/api-keys', probeUrl: 'https://api.together.xyz/v1/models' },
   { id: 'fireworks', name: 'Fireworks AI', url: 'https://fireworks.ai/account/api-keys', probeUrl: 'https://api.fireworks.ai/inference/v1/models' },
-  { id: 'perplexity', name: 'Perplexity', url: 'https://www.perplexity.ai/settings/api' },
-  { id: 'nvidia', name: 'NVIDIA NIM', url: 'https://build.nvidia.com', probeUrl: 'https://integrate.api.nvidia.com/v1/models' },
+  { id: 'perplexity', name: 'Perplexity', url: 'https://www.perplexity.ai/settings/api', pattern: COMMON_SECRET_PATTERN.perplexity },
+  { id: 'nvidia', name: 'NVIDIA NIM', url: 'https://build.nvidia.com', probeUrl: 'https://integrate.api.nvidia.com/v1/models', pattern: COMMON_SECRET_PATTERN.nvidia },
+  { id: 'huggingface', name: 'Hugging Face', url: 'https://huggingface.co/settings/tokens', probeUrl: 'https://huggingface.co/api/whoami-v2', pattern: COMMON_SECRET_PATTERN.huggingface },
   { id: 'poe', name: 'Poe', url: 'https://poe.com/api_key', probeUrl: 'https://api.poe.com/v1/models' },
   { id: 'novita', name: 'Novita AI', url: 'https://novita.ai/settings/key-management', probeUrl: 'https://api.novita.ai/v3/openai/models' },
   { id: 'openai-compatible', name: 'OpenAI 兼容 / 自建', note: '中转站或自建服务，可在来源管理里填写校验地址' },
 
   // -------- 生图 / 视频 --------
   { id: 'midjourney', name: 'Midjourney', url: 'https://www.midjourney.com' },
-  { id: 'stability', name: 'Stability AI', url: 'https://platform.stability.ai/account/keys', probeUrl: 'https://api.stability.ai/v1/user/account', pattern: COMMON_SECRET_PATTERN.stability },
+  { id: 'stability', name: 'Stability AI', url: 'https://platform.stability.ai/account/keys', probeUrl: 'https://api.stability.ai/v1/user/account', pattern: COMMON_SECRET_PATTERN.genericSk },
   { id: 'replicate', name: 'Replicate', url: 'https://replicate.com/account/api-tokens', probeUrl: 'https://api.replicate.com/v1/account', pattern: COMMON_SECRET_PATTERN.replicate },
-  { id: 'fal', name: 'fal.ai', url: 'https://fal.ai/dashboard/keys' },
+  { id: 'fal', name: 'fal.ai', url: 'https://fal.ai/dashboard/keys', pattern: COMMON_SECRET_PATTERN.fal },
   { id: 'ideogram', name: 'Ideogram', url: 'https://ideogram.ai/manage-api' },
   { id: 'kling', name: '可灵 Kling', url: 'https://app.klingai.com/cn/dev' },
 
   // -------- 语音 / 音频 --------
-  { id: 'elevenlabs', name: 'ElevenLabs', url: 'https://elevenlabs.io/app/settings/api-keys', probeUrl: 'https://api.elevenlabs.io/v1/user' },
+  { id: 'elevenlabs', name: 'ElevenLabs', url: 'https://elevenlabs.io/app/settings/api-keys', probeUrl: 'https://api.elevenlabs.io/v1/user', pattern: COMMON_SECRET_PATTERN.elevenlabs },
   { id: 'assemblyai', name: 'AssemblyAI', url: 'https://www.assemblyai.com/dashboard/api-keys', probeUrl: 'https://api.assemblyai.com/v2/account' },
   { id: 'azure-speech', name: 'Azure 语音', url: 'https://portal.azure.com' },
 
   // -------- 翻译 --------
-  { id: 'deepl', name: 'DeepL', url: 'https://www.deepl.com/pro-api', probeUrl: 'https://api-free.deepl.com/v2/usage' },
+  { id: 'deepl', name: 'DeepL', url: 'https://www.deepl.com/pro-api', probeUrl: 'https://api-free.deepl.com/v2/usage', pattern: COMMON_SECRET_PATTERN.deepl },
   { id: 'google-translate', name: 'Google 翻译', url: 'https://console.cloud.google.com/apis/credentials' },
   { id: 'youdao', name: '有道翻译', url: 'https://ai.youdao.com/console' },
   { id: 'baidu-translate', name: '百度翻译', url: 'https://console.bce.baidu.com/ai' },
 
   // -------- 搜索 / 检索 --------
-  { id: 'tavily', name: 'Tavily', url: 'https://app.tavily.com/home' },
+  { id: 'tavily', name: 'Tavily', url: 'https://app.tavily.com/home', pattern: COMMON_SECRET_PATTERN.tavily },
   { id: 'serper', name: 'Serper', url: 'https://serper.dev/dashboard' },
   { id: 'exa', name: 'Exa', url: 'https://dashboard.exa.ai/api-keys' },
   { id: 'bocha', name: '博查 Bocha', url: 'https://open.bochaai.com' },
 
   // -------- 云服务 / 开发工具 --------
   { id: 'github', name: 'GitHub', url: 'https://github.com/settings/tokens', probeUrl: 'https://api.github.com/user', pattern: COMMON_SECRET_PATTERN.github },
-  { id: 'gitlab', name: 'GitLab', url: 'https://gitlab.com/-/user_settings/personal_access_tokens', probeUrl: 'https://gitlab.com/api/v4/user' },
+  { id: 'gitlab', name: 'GitLab', url: 'https://gitlab.com/-/user_settings/personal_access_tokens', probeUrl: 'https://gitlab.com/api/v4/user', pattern: COMMON_SECRET_PATTERN.gitlab },
   { id: 'gitee', name: 'Gitee', url: 'https://gitee.com/profile/personal_access_tokens', probeUrl: 'https://gitee.com/api/v5/user?access_token={key}', pattern: COMMON_SECRET_PATTERN.gitee },
   { id: 'bitbucket', name: 'Bitbucket', url: 'https://bitbucket.org/account/settings/app-passwords/', probeUrl: 'https://api.bitbucket.org/2.0/user' },
   { id: 'cloudflare', name: 'Cloudflare', url: 'https://dash.cloudflare.com/profile/api-tokens', probeUrl: 'https://api.cloudflare.com/client/v4/user/tokens/verify' },
   { id: 'vercel', name: 'Vercel', url: 'https://vercel.com/account/tokens', probeUrl: 'https://api.vercel.com/v2/user' },
   { id: 'netlify', name: 'Netlify', url: 'https://app.netlify.com/user/applications', probeUrl: 'https://api.netlify.com/api/v1/user' },
   { id: 'npm', name: 'npm', url: 'https://www.npmjs.com/settings/~/tokens', probeUrl: 'https://registry.npmjs.org/-/whoami', pattern: COMMON_SECRET_PATTERN.npm },
-  { id: 'aliyun', name: '阿里云', url: 'https://ram.console.aliyun.com/manage/ak' },
-  { id: 'tencent-cloud', name: '腾讯云', url: 'https://console.cloud.tencent.com/cam/capi' },
+  { id: 'aliyun', name: '阿里云', url: 'https://ram.console.aliyun.com/manage/ak', pattern: COMMON_SECRET_PATTERN.aliyun },
+  { id: 'tencent-cloud', name: '腾讯云', url: 'https://console.cloud.tencent.com/cam/capi', pattern: COMMON_SECRET_PATTERN.tencent },
   { id: 'huawei-cloud', name: '华为云', url: 'https://console.huaweicloud.com/iam' },
-  { id: 'aws', name: 'AWS', url: 'https://console.aws.amazon.com/iam' },
+  { id: 'aws', name: 'AWS', url: 'https://console.aws.amazon.com/iam', pattern: COMMON_SECRET_PATTERN.aws },
 
   // -------- 数据与协作 --------
   { id: 'notion', name: 'Notion', url: 'https://www.notion.so/my-integrations', probeUrl: 'https://api.notion.com/v1/users/me', pattern: COMMON_SECRET_PATTERN.notion },
-  { id: 'airtable', name: 'Airtable', url: 'https://airtable.com/create/tokens', probeUrl: 'https://api.airtable.com/v0/meta/whoami' },
+  { id: 'airtable', name: 'Airtable', url: 'https://airtable.com/create/tokens', probeUrl: 'https://api.airtable.com/v0/meta/whoami', pattern: COMMON_SECRET_PATTERN.airtable },
   { id: 'figma', name: 'Figma', url: 'https://www.figma.com/developers/api#access-tokens', probeUrl: 'https://api.figma.com/v1/me', pattern: COMMON_SECRET_PATTERN.figma },
-  { id: 'supabase', name: 'Supabase', url: 'https://supabase.com/dashboard/account/tokens' },
+  { id: 'supabase', name: 'Supabase', url: 'https://supabase.com/dashboard/account/tokens', pattern: COMMON_SECRET_PATTERN.supabase },
 
   // -------- 消息与邮件 --------
   { id: 'slack', name: 'Slack', url: 'https://api.slack.com/apps', probeUrl: 'https://slack.com/api/auth.test', pattern: COMMON_SECRET_PATTERN.slack },

@@ -19,6 +19,7 @@ import {
   isValidPattern,
   isValidSecretName,
   isVaultProbeAuth,
+  isWeakSecretPattern,
   type VaultCategory,
   type VaultSecret,
   type VaultSecretCheck,
@@ -101,6 +102,22 @@ function mergePresetCategories(existing: VaultCategory[]): VaultCategory[] {
   return [...merged, ...[...byId.values()].sort((a, b) => a.order - b.order)]
 }
 
+/**
+ * 历史版本的预置识别正则。只用于「老用户 vault.json 里还躺着旧默认值」时换成新值：
+ * 若当前值与旧默认值一致，说明用户没自己改过；否则（例如用大模型校正过）原样保留。
+ */
+const LEGACY_PRESET_PATTERNS: Record<string, readonly string[]> = {
+  // 旧版把老版 OpenAI 的 sk- 泛匹配当成 OpenAI，会把 DeepSeek / 通义等的密钥一起吞掉
+  openai: ['^sk-(proj-)?[A-Za-z0-9_-]{16,}$'],
+  // 旧版把 Stability 的 sk-40 位当强规则，会误认老版 OpenAI 密钥
+  stability: ['^sk-[A-Za-z0-9]{40,}$']
+}
+
+function isLegacyPresetPattern(id: string, pattern: string | undefined): boolean {
+  if (!pattern) return false
+  return (LEGACY_PRESET_PATTERNS[id] ?? []).includes(pattern)
+}
+
 function mergePresetSources(existing: VaultSource[]): VaultSource[] {
   const byId = new Map(existing.map(item => [item.id, item]))
   const merged = PRESET_SOURCES.map(preset => {
@@ -113,7 +130,9 @@ function mergePresetSources(existing: VaultSource[]): VaultSource[] {
       hidden: current.hidden,
       url: current.url ?? preset.url,
       note: current.note ?? preset.note,
-      pattern: current.pattern ?? preset.pattern,
+      pattern: isLegacyPresetPattern(preset.id, current.pattern)
+        ? preset.pattern
+        : (current.pattern ?? preset.pattern),
       probeUrl: current.probeUrl ?? preset.probeUrl,
       probeAuth: current.probeAuth ?? preset.probeAuth,
       probeHeader: current.probeHeader ?? preset.probeHeader,
@@ -608,8 +627,18 @@ export class VaultStore {
   /**
    * B：正则识别。返回命中的来源建议（仅 id/name/categoryId），供弹窗预填。
    * 顺序：密钥级 pattern 优先（更具体），再来源级 pattern（更通用）。
+   *
+   * 区分「强规则」与「弱规则」：sk- + 随机串这类形态多家共用，谁先声明就归谁
+   * 会造成误判（Qwen 的密钥被标成 DeepSeek）。因此把这类共用形态交给
+   * alternatives 列表，弹窗里让用户确认，而不是静默地选一个。
    */
-  async matchSecretPattern(candidate: string): Promise<{ sourceId: string; sourceName: string; categoryId: string; scope: 'source' | 'secret' } | null> {
+  async matchSecretPattern(candidate: string): Promise<{
+    sourceId: string
+    sourceName: string
+    categoryId: string
+    scope: 'source' | 'secret'
+    alternatives?: { sourceId: string; sourceName: string }[]
+  } | null> {
     if (typeof candidate !== 'string' || candidate.length < 16 || candidate.length > 4096) return null
     const file = await this.readFile()
     // 先按密钥级规则匹配：需要知道每条密钥对应的来源/分类
@@ -624,23 +653,34 @@ export class VaultStore {
         // 非法正则跳过（写入时已校验，这里是防御）
       }
     }
-    // 再按来源级规则匹配
+    // 再按来源级规则匹配：先收集全部命中，再决定是唯一认定了还是只给出候选
+    const hits: { source: VaultSource; weak: boolean }[] = []
     for (const source of file.sources) {
       if (!source.pattern || source.hidden) continue
       try {
         if (!new RegExp(source.pattern).test(candidate)) continue
-        const firstSecret = file.secrets.find(item => item.sourceId === source.id)
-        return {
-          sourceId: source.id,
-          sourceName: source.name,
-          categoryId: firstSecret?.categoryId ?? file.categories.find(item => !item.hidden)?.id ?? '',
-          scope: 'source'
-        }
+        hits.push({ source, weak: isWeakSecretPattern(source.pattern) })
       } catch {
         // 非法正则跳过
       }
     }
-    return null
+    if (hits.length === 0) return null
+    // 强规则（前缀唯一）只要命中就直接认定，例如 Stability 的 sk-40 位、AWS 的 AKIA
+    const strong = hits.filter(item => !item.weak)
+    const pool = strong.length > 0 ? strong : hits
+    const primary = pool[0].source
+    const categoryOf = (sourceId: string): string =>
+      file.secrets.find(item => item.sourceId === sourceId)?.categoryId ??
+      file.categories.find(item => !item.hidden)?.id ??
+      ''
+    const alternatives = pool.slice(1).map(item => ({ sourceId: item.source.id, sourceName: item.source.name }))
+    return {
+      sourceId: primary.id,
+      sourceName: primary.name,
+      categoryId: categoryOf(primary.id),
+      scope: 'source',
+      ...(alternatives.length > 0 ? { alternatives } : {})
+    }
   }
 
   /** 校正用：读取指定来源下所有密钥明文，仅内存返回给调用方，不落盘、不出日志 */
