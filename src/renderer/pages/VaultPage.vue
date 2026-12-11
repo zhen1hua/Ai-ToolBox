@@ -28,18 +28,36 @@
     <div class="vault-workspace">
       <aside class="vault-nav">
         <div class="vault-nav__heading">密钥分类</div>
-        <div class="vault-nav__subtitle">按用途分组管理</div>
+        <div class="vault-nav__subtitle">按用途分组</div>
         <div
-          v-for="category in snapshot.categories"
+          v-for="category in visibleCategories"
           :key="category.id"
           class="vault-nav__item"
-          :class="{ 'vault-nav__item--active': category.id === activeCategoryId }"
-          @click="activeCategoryId = category.id"
+          :class="{ 'vault-nav__item--active': isActive('category', category.id) }"
+          @click="select('category', category.id)"
         >
           <NIcon :size="15" class="vault-nav__icon"><Folder /></NIcon>
           <span class="vault-nav__name" :title="category.name">{{ category.name }}</span>
           <span class="vault-nav__badge">{{ countOf(category.id) }}</span>
         </div>
+
+        <template v-if="visibleSources.length">
+          <div class="vault-nav__divider" role="separator" />
+          <div class="vault-nav__heading">厂商</div>
+          <div class="vault-nav__subtitle">按来源平台</div>
+          <div
+            v-for="source in visibleSources"
+            :key="source.id"
+            class="vault-nav__item"
+            :class="{ 'vault-nav__item--active': isActive('source', source.id) }"
+            @click="select('source', source.id)"
+          >
+            <NIcon :size="15" class="vault-nav__icon vault-nav__icon--source"><BuildingStore /></NIcon>
+            <span class="vault-nav__name" :title="source.name">{{ source.name }}</span>
+            <span class="vault-nav__badge">{{ sourceCountOf(source.id) }}</span>
+          </div>
+        </template>
+
         <div class="vault-nav__footer" @click="showCatalog = true">管理分类与来源 →</div>
       </aside>
 
@@ -132,7 +150,7 @@
               </tr>
             </tbody>
           </table>
-          <NEmpty v-if="filteredSecrets.length === 0" description="这个分类还没有密钥，点击右上角「新增密钥」添加" size="large" class="vault-detail__empty" />
+          <NEmpty v-if="filteredSecrets.length === 0" :description="emptyHint" size="large" class="vault-detail__empty" />
         </div>
       </section>
     </div>
@@ -169,7 +187,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   NAlert, NButton, NEmpty, NIcon, NInput, NPopconfirm, NSpace, NTag, useMessage
 } from 'naive-ui'
-import { Folder, Plus, Settings, ShieldCheck } from '@vicons/tabler'
+import { BuildingStore, Folder, Plus, Settings, ShieldCheck } from '@vicons/tabler'
 import {
   SECRET_PROBE_STATUSES,
   type SecretProbeStatus,
@@ -190,6 +208,8 @@ const snapshot = ref<VaultSnapshot>({ categories: [], sources: [], secrets: [] }
 const catalog = ref<{ categories: VaultCategory[]; sources: VaultSource[] }>({ categories: [], sources: [] })
 const status = ref<VaultStatus | null>(null)
 const activeCategoryId = ref('')
+/** 侧边栏选中项：分类和厂商二选一，同一时刻只有一个生效 */
+const activeFilter = ref<{ kind: 'category' | 'source'; id: string }>({ kind: 'category', id: '' })
 const search = ref('')
 const showForm = ref(false)
 const showCatalog = ref(false)
@@ -197,22 +217,61 @@ const showCalibration = ref(false)
 const editingSecret = ref<VaultSecret | null>(null)
 const revealedValues = ref<Record<string, string>>({})
 
-const activeCategoryName = computed(() =>
-  snapshot.value.categories.find(item => item.id === activeCategoryId.value)?.name ?? '密钥存储'
+function countOf(categoryId: string): number {
+  return snapshot.value.secrets.filter(item => item.categoryId === categoryId).length
+}
+function sourceCountOf(sourceId: string): number {
+  return snapshot.value.secrets.filter(item => item.sourceId === sourceId).length
+}
+
+/**
+ * 只有真的存了密钥的分类才出现在侧边栏，避免一长串空分类。
+ * 一把密钥都没有时退回显示全部分类，让首次使用的人能看到结构。
+ */
+const visibleCategories = computed(() => {
+  const withSecrets = snapshot.value.categories.filter(item => countOf(item.id) > 0)
+  return withSecrets.length > 0 ? withSecrets : snapshot.value.categories
+})
+/** 厂商同理，只列已存过密钥的；密钥多的排前面 */
+const visibleSources = computed(() =>
+  snapshot.value.sources
+    .filter(item => sourceCountOf(item.id) > 0)
+    .sort((a, b) => sourceCountOf(b.id) - sourceCountOf(a.id))
 )
+
+const activeCategoryName = computed(() => {
+  const { kind, id } = activeFilter.value
+  if (kind === 'source') {
+    return snapshot.value.sources.find(item => item.id === id)?.name ?? '密钥存储'
+  }
+  return snapshot.value.categories.find(item => item.id === id)?.name ?? '密钥存储'
+})
 const filteredSecrets = computed(() => {
   const keyword = search.value.trim().toLowerCase()
+  const { kind, id } = activeFilter.value
   return snapshot.value.secrets.filter(secret => {
-    if (secret.categoryId !== activeCategoryId.value) return false
+    if (kind === 'source' ? secret.sourceId !== id : secret.categoryId !== id) return false
     if (!keyword) return true
     const source = snapshot.value.sources.find(item => item.id === secret.sourceId)?.name ?? ''
     return secret.name.toLowerCase().includes(keyword) || source.toLowerCase().includes(keyword)
   })
 })
 
-function countOf(categoryId: string): number {
-  return snapshot.value.secrets.filter(item => item.categoryId === categoryId).length
+const emptyHint = computed(() => {
+  if (activeFilter.value.kind === 'source') {
+    return '这个厂商下还没有密钥，点击右上角「新增密钥」添加'
+  }
+  return '这个分类还没有密钥，点击右上角「新增密钥」添加'
+})
+
+function isActive(kind: 'category' | 'source', id: string): boolean {
+  return activeFilter.value.kind === kind && activeFilter.value.id === id
 }
+function select(kind: 'category' | 'source', id: string): void {
+  activeFilter.value = { kind, id }
+  if (kind === 'category') activeCategoryId.value = id
+}
+
 function sourceName(sourceId: string): string {
   return snapshot.value.sources.find(item => item.id === sourceId)?.name ?? '未知来源'
 }
@@ -236,9 +295,17 @@ async function reload() {
     status.value = await api.status()
     snapshot.value = await api.snapshot()
     catalog.value = await api.catalog()
-    if (!snapshot.value.categories.some(item => item.id === activeCategoryId.value)) {
-      activeCategoryId.value = snapshot.value.categories[0]?.id ?? ''
+    // 选中的分组可能因为把密钥删完而消失，回落到第一个有内容的分类
+    const { kind, id } = activeFilter.value
+    const stillVisible = kind === 'source' ? sourceCountOf(id) > 0 : countOf(id) > 0
+    if (!stillVisible && snapshot.value.secrets.length > 0) {
+      activeFilter.value = { kind: 'category', id: visibleCategories.value[0]?.id ?? '' }
     }
+    // 「新增密钥」表单的默认分类：优先跟着当前分类走
+    activeCategoryId.value =
+      activeFilter.value.kind === 'category' && activeFilter.value.id
+        ? activeFilter.value.id
+        : (visibleCategories.value[0]?.id ?? snapshot.value.categories[0]?.id ?? '')
   } catch (error) {
     message.error(`读取密钥库失败：${(error as Error).message}`)
   }
@@ -457,6 +524,9 @@ onBeforeUnmount(() => {
 .vault-nav__item:hover { background: var(--surface-tertiary); }
 .vault-nav__item--active { background: var(--accent-soft); color: var(--accent-primary); }
 .vault-nav__icon { flex: none; color: var(--accent-primary); }
+.vault-nav__icon--source { color: var(--content-tertiary); }
+/* 分区之间的分隔线：跟着侧边栏宽度走，不写死长度 */
+.vault-nav__divider { margin: 10px 2px; border-top: 1px dashed var(--border-strong); }
 .vault-nav__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--content-primary); }
 .vault-nav__badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; line-height: 18px; text-align: center; font-size: 11px; border-radius: 9px; background: var(--surface-tertiary); color: var(--content-secondary); }
 .vault-nav__item--active .vault-nav__badge { background: var(--accent-primary); color: #fff; }
