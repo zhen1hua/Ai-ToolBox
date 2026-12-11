@@ -256,7 +256,19 @@
     "copyPhrase": "Copia la frase",
     "tryItAgentLabel": "Chiedi alla tua AI",
     "tryItTerminalLabel": "Oppure eseguilo nel terminale",
-    "tryItTitle": "Provalo"
+    "tryItTitle": "Provalo",
+    "commandsTitle": "Comandi supportati",
+    "commandsIntro": "Dalla root del progetto esegui node bin/xiaoma-guohe.js <command>; dopo un'installazione globale puoi usare direttamente xiaoma-guohe. Aggiungi --json per un output leggibile dalle macchine.",
+    "groupPrompt": "Prompt",
+    "groupPromptTip": "Crea, leggi, aggiorna, elimina, compila variabili, sincronizza segnaposto",
+    "groupCategory": "Categorie dei prompt",
+    "groupCategoryTip": "Elenca, crea, aggiorna, elimina",
+    "groupSecret": "Segreti",
+    "groupSecretTip": "Sola lettura per metadati, categorie e sorgenti. Aggiungi o modifica nella pagina Archivio segreti.",
+    "groupSecretReveal": "Mostra il valore di un segreto",
+    "groupSecretRevealTip": "Solo --reveal stampa il testo in chiaro nel terminale; attenzione a cronologia e log",
+    "groupStats": "Stato e statistiche",
+    "groupStatsTip": "Controlla lo stato del bridge e le statistiche dei prompt"
   },
   "closeBehavior": {
     "ask": "Chiedi ogni volta",

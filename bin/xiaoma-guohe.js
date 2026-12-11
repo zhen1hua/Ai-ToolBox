@@ -8,6 +8,7 @@ const statusCommand = require('./lib/commands/status');
 const promptCommand = require('./lib/commands/prompt');
 const categoryCommand = require('./lib/commands/category');
 const statsCommand = require('./lib/commands/stats');
+const secretCommand = require('./lib/commands/secret');
 
 const program = new Command();
 
@@ -45,6 +46,7 @@ statusCommand.register(program);
 promptCommand.register(program);
 categoryCommand.register(program);
 statsCommand.register(program);
+secretCommand.register(program);
 
 program.parseAsync(process.argv).catch(error => {
   process.stderr.write(`Unexpected error: ${error && error.message ? error.message : error}\n`);

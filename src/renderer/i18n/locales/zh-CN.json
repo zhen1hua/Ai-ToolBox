@@ -256,7 +256,19 @@
     "copyPhrase": "复制这句话",
     "tryItAgentLabel": "跟 AI 说",
     "tryItTerminalLabel": "或者在终端里运行",
-    "tryItTitle": "试一下"
+    "tryItTitle": "试一下",
+    "commandsTitle": "支持的调用",
+    "commandsIntro": "在项目根目录运行 node bin/xiaoma-guohe.js <命令>；全局安装后可直接用 xiaoma-guohe。加 --json 输出机器可读格式。",
+    "groupPrompt": "提示词",
+    "groupPromptTip": "增删改查、填充变量、挖空变量自动同步",
+    "groupCategory": "提示词分类",
+    "groupCategoryTip": "列表与增删改",
+    "groupSecret": "密钥存储",
+    "groupSecretTip": "只读查看元数据、分类与来源；新增或修改请到「密钥存储」页面",
+    "groupSecretReveal": "读取明文密钥",
+    "groupSecretRevealTip": "只有 --reveal 会输出明文到终端，注意终端历史和日志",
+    "groupStats": "状态与统计",
+    "groupStatsTip": "检查桥接状态、查看提示词统计"
   },
   "closeBehavior": {
     "ask": "每次询问",

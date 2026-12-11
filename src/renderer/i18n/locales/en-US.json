@@ -256,7 +256,19 @@
     "copyPhrase": "Copy this sentence",
     "tryItAgentLabel": "Ask your AI",
     "tryItTerminalLabel": "Or run this in a terminal",
-    "tryItTitle": "Try it"
+    "tryItTitle": "Try it",
+    "commandsTitle": "Supported commands",
+    "commandsIntro": "From the project root, run node bin/xiaoma-guohe.js <command>; after a global install you can just use xiaoma-guohe. Add --json for machine-readable output.",
+    "groupPrompt": "Prompts",
+    "groupPromptTip": "Create, read, update, delete, fill variables, sync placeholders",
+    "groupCategory": "Prompt categories",
+    "groupCategoryTip": "List, create, update, delete",
+    "groupSecret": "Secrets",
+    "groupSecretTip": "Read-only metadata, categories and sources. Add or edit secrets in the Secret Storage page.",
+    "groupSecretReveal": "Reveal a secret value",
+    "groupSecretRevealTip": "Only --reveal prints plaintext to the terminal; mind terminal history and logs",
+    "groupStats": "Status and stats",
+    "groupStatsTip": "Check bridge status and prompt statistics"
   },
   "closeBehavior": {
     "ask": "Ask each time",

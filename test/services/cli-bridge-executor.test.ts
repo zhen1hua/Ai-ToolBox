@@ -1,5 +1,5 @@
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PromptService } from '../../src/renderer/lib/services/prompt.service'
 import { CategoryService } from '../../src/renderer/lib/services/category.service'
 import { CliBridgeError, dispatchCliBridgeAction } from '../../src/renderer/lib/services/cli-bridge-executor.service'
@@ -120,6 +120,107 @@ describe('cli-bridge-executor whitelist actions', () => {
     await dispatchCliBridgeAction('prompt.delete', { ref: String(prompt.id) })
     await expect(dispatchCliBridgeAction('prompt.get', { ref: String(prompt.id) })).rejects.toMatchObject({
       code: 'NOT_FOUND',
+    })
+  })
+})
+
+describe('cli-bridge-executor vault actions (read-only)', () => {
+  const snapshot = {
+    categories: [
+      { id: 'llm', name: '大语言模型', builtin: true, hidden: false, order: 10 },
+      { id: 'translation', name: '翻译', builtin: true, hidden: false, order: 30 },
+    ],
+    sources: [
+      { id: 'openai', name: 'OpenAI', builtin: true, hidden: false, url: '', order: 10 },
+      { id: 'deepl', name: 'DeepL', builtin: true, hidden: false, order: 20 },
+    ],
+    secrets: [
+      {
+        id: 'id-prod', name: 'api-key', categoryId: 'llm', sourceId: 'openai',
+        note: 'production key', createdAt: '2026-01-01', updatedAt: '2026-01-02',
+      },
+      {
+        id: 'id-trans', name: 'api-key', categoryId: 'translation', sourceId: 'deepl',
+        note: '', createdAt: '2026-01-03', updatedAt: '2026-01-04',
+      },
+    ],
+  }
+
+  let revealSpy: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    revealSpy = vi.fn(async (id: string) => (id === 'id-prod' ? 'sk-plaintext-value' : 'translate-plaintext'))
+    ;(window as any).electronAPI = {
+      vault: {
+        status: vi.fn(async () => ({ configured: true, encryptionAvailable: true })),
+        catalog: vi.fn(async () => ({ categories: snapshot.categories, sources: snapshot.sources })),
+        snapshot: vi.fn(async () => snapshot),
+        revealSecret: revealSpy,
+      },
+    }
+  })
+
+  afterEach(() => {
+    delete (window as any).electronAPI
+  })
+
+  it('forwards status and catalog without touching secrets', async () => {
+    await expect(dispatchCliBridgeAction('vault.status', {})).resolves.toMatchObject({ configured: true })
+    const catalog = await dispatchCliBridgeAction('vault.catalog', {})
+    expect(catalog.categories).toHaveLength(2)
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('lists metadata with category/source names and never includes a value', async () => {
+    const rows = await dispatchCliBridgeAction('vault.secret.list', {})
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toMatchObject({ name: 'api-key', category: '大语言模型', source: 'OpenAI' })
+    expect(rows.every((row: any) => !('value' in row) && !('encrypted' in row))).toBe(true)
+    expect(revealSpy).not.toHaveBeenCalled()
+  })
+
+  it('filters by category, source, and search', async () => {
+    const byCategory = await dispatchCliBridgeAction('vault.secret.list', { categoryRef: '翻译' })
+    expect(byCategory.map((r: any) => r.id)).toEqual(['id-trans'])
+
+    const bySource = await dispatchCliBridgeAction('vault.secret.list', { sourceRef: 'openai' })
+    expect(bySource.map((r: any) => r.id)).toEqual(['id-prod'])
+
+    const bySearch = await dispatchCliBridgeAction('vault.secret.list', { search: 'production' })
+    expect(bySearch.map((r: any) => r.id)).toEqual(['id-prod'])
+  })
+
+  it('resolves a secret by id or by name, and rejects ambiguous names', async () => {
+    await expect(dispatchCliBridgeAction('vault.secret.get', { ref: 'id-prod' })).resolves.toMatchObject({
+      id: 'id-prod', name: 'api-key',
+    })
+    await expect(
+      dispatchCliBridgeAction('vault.secret.get', { ref: 'api-key', categoryRef: '翻译' })
+    ).resolves.toMatchObject({ id: 'id-trans' })
+    await expect(dispatchCliBridgeAction('vault.secret.get', { ref: 'api-key' })).rejects.toMatchObject({
+      code: 'AMBIGUOUS_REF',
+    })
+    await expect(dispatchCliBridgeAction('vault.secret.get', { ref: 'missing' })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    })
+  })
+
+  it('reveals plaintext only through the dedicated action', async () => {
+    const revealed = await dispatchCliBridgeAction('vault.secret.reveal', { ref: 'id-prod' })
+    expect(revealed).toEqual({ id: 'id-prod', name: 'api-key', value: 'sk-plaintext-value' })
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+    expect(revealSpy).toHaveBeenCalledWith('id-prod')
+
+    // 只列元数据 / 只读详情时绝不触发解密
+    await dispatchCliBridgeAction('vault.secret.list', {})
+    await dispatchCliBridgeAction('vault.secret.get', { ref: 'id-prod' })
+    expect(revealSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports VAULT_UNAVAILABLE when the desktop bridge is absent', async () => {
+    delete (window as any).electronAPI
+    await expect(dispatchCliBridgeAction('vault.secret.list', {})).rejects.toMatchObject({
+      code: 'VAULT_UNAVAILABLE',
     })
   })
 })

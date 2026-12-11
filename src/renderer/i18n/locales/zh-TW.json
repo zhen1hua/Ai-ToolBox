@@ -256,7 +256,19 @@
     "copyPhrase": "複製這句話",
     "tryItAgentLabel": "跟 AI 說",
     "tryItTerminalLabel": "或者在終端機裡執行",
-    "tryItTitle": "試一下"
+    "tryItTitle": "試一下",
+    "commandsTitle": "支援的呼叫",
+    "commandsIntro": "在專案根目錄執行 node bin/xiaoma-guohe.js <命令>；全域安裝後可直接用 xiaoma-guohe。加 --json 輸出機器可讀格式。",
+    "groupPrompt": "提示詞",
+    "groupPromptTip": "增刪改查、填充變數、挖空變數自動同步",
+    "groupCategory": "提示詞分類",
+    "groupCategoryTip": "清單與增刪改",
+    "groupSecret": "密鑰儲存",
+    "groupSecretTip": "唯讀查看中繼資料、分類與來源；新增或修改請到「密鑰儲存」頁面",
+    "groupSecretReveal": "讀取明文密鑰",
+    "groupSecretRevealTip": "只有 --reveal 會輸出明文到終端機，注意終端機歷史與日誌",
+    "groupStats": "狀態與統計",
+    "groupStatsTip": "檢查橋接狀態、查看提示詞統計"
   },
   "closeBehavior": {
     "ask": "每次詢問",

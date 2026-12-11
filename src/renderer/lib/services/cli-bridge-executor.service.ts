@@ -18,6 +18,12 @@ import type {
   PromptWithRelations,
 } from '@shared/types/database';
 import type { CliBridgeRequest } from '@shared/types/cli-bridge';
+import type {
+  VaultCategory,
+  VaultSecret,
+  VaultSnapshot,
+  VaultSource,
+} from '@shared/types/vault';
 import { PromptService } from './prompt.service';
 import { CategoryService } from './category.service';
 
@@ -276,6 +282,118 @@ async function deleteCategory(params: { ref: string }): Promise<{ success: true 
   return { success: true };
 }
 
+// ==================== 密钥存储（只读） ====================
+
+/** 密钥的 CLI 展示视图：元数据 + 分类/来源名称，绝不含值 */
+interface VaultSecretView {
+  id: string;
+  name: string;
+  category: string;
+  source: string;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function getVaultApi() {
+  const vault = typeof window !== 'undefined' ? window.electronAPI?.vault : undefined;
+  if (!vault) {
+    throw new CliBridgeError('密钥存储接口不可用（仅在桌面端可用）', 'VAULT_UNAVAILABLE');
+  }
+  return vault;
+}
+
+function resolveVaultCategoryRef(snapshot: VaultSnapshot, ref: string): VaultCategory {
+  const found = snapshot.categories.find(c => c.id === ref || c.name === ref);
+  if (!found) throw new CliBridgeError(`Category not found: ${ref}`, 'NOT_FOUND');
+  return found;
+}
+
+function resolveVaultSourceRef(snapshot: VaultSnapshot, ref: string): VaultSource {
+  const found = snapshot.sources.find(s => s.id === ref || s.name === ref);
+  if (!found) throw new CliBridgeError(`Source not found: ${ref}`, 'NOT_FOUND');
+  return found;
+}
+
+function toSecretView(snapshot: VaultSnapshot, secret: VaultSecret): VaultSecretView {
+  return {
+    id: secret.id,
+    name: secret.name,
+    category: snapshot.categories.find(c => c.id === secret.categoryId)?.name ?? secret.categoryId,
+    source: snapshot.sources.find(s => s.id === secret.sourceId)?.name ?? secret.sourceId,
+    note: secret.note,
+    createdAt: secret.createdAt,
+    updatedAt: secret.updatedAt,
+  };
+}
+
+/** 按 ID 或名称解析密钥；名称只在分类内唯一，跨分类同名时要求补 --category 或改用 ID */
+function resolveSecretRef(snapshot: VaultSnapshot, ref: string, categoryRef?: string): VaultSecret {
+  if (!ref) throw new CliBridgeError('Missing secret reference', 'INVALID_PARAMS');
+
+  let candidates = snapshot.secrets.filter(s => s.id === ref || s.name === ref);
+  if (categoryRef) {
+    const category = resolveVaultCategoryRef(snapshot, categoryRef);
+    candidates = candidates.filter(s => s.categoryId === category.id);
+  }
+
+  if (candidates.length === 0) throw new CliBridgeError(`Secret not found: ${ref}`, 'NOT_FOUND');
+  if (candidates.length > 1) {
+    throw new CliBridgeError(
+      `Ambiguous secret name "${ref}" across categories: ${candidates.map(s => s.categoryId).join(', ')}. Use --category or the secret id.`,
+      'AMBIGUOUS_REF'
+    );
+  }
+  return candidates[0];
+}
+
+async function listVaultSecrets(params: {
+  categoryRef?: string;
+  sourceRef?: string;
+  search?: string;
+}): Promise<VaultSecretView[]> {
+  const snapshot = await getVaultApi().snapshot();
+  let secrets = snapshot.secrets;
+
+  if (params.categoryRef) {
+    const category = resolveVaultCategoryRef(snapshot, params.categoryRef);
+    secrets = secrets.filter(s => s.categoryId === category.id);
+  }
+  if (params.sourceRef) {
+    const source = resolveVaultSourceRef(snapshot, params.sourceRef);
+    secrets = secrets.filter(s => s.sourceId === source.id);
+  }
+
+  let views = secrets.map(s => toSecretView(snapshot, s));
+  if (params.search) {
+    const needle = params.search.toLowerCase();
+    views = views.filter(v =>
+      v.name.toLowerCase().includes(needle) ||
+      v.category.toLowerCase().includes(needle) ||
+      v.source.toLowerCase().includes(needle) ||
+      (v.note ?? '').toLowerCase().includes(needle)
+    );
+  }
+  return views;
+}
+
+async function getVaultSecret(params: { ref: string; categoryRef?: string }): Promise<VaultSecretView> {
+  const snapshot = await getVaultApi().snapshot();
+  return toSecretView(snapshot, resolveSecretRef(snapshot, params.ref, params.categoryRef));
+}
+
+/** 唯一返回明文的动作：CLI 侧只有 secret get --reveal 会调用它 */
+async function revealVaultSecret(params: { ref: string; categoryRef?: string }): Promise<{
+  id: string;
+  name: string;
+  value: string;
+}> {
+  const snapshot = await getVaultApi().snapshot();
+  const secret = resolveSecretRef(snapshot, params.ref, params.categoryRef);
+  const value = await getVaultApi().revealSecret(secret.id);
+  return { id: secret.id, name: secret.name, value };
+}
+
 /**
  * 白名单动作表：key 是 "resource.action"，value 是对应的处理函数。
  * 新增能力时只应该往这里加映射到既有 service 方法的条目，不要在这里新写数据库逻辑。
@@ -301,6 +419,12 @@ const actions: Record<string, (params: any) => Promise<any>> = {
   'category.delete': params => deleteCategory(params),
 
   'stats.get': () => PromptService.getInstance().getPromptStatistics(),
+
+  'vault.status': () => getVaultApi().status(),
+  'vault.catalog': () => getVaultApi().catalog(),
+  'vault.secret.list': params => listVaultSecrets(params ?? {}),
+  'vault.secret.get': params => getVaultSecret(params ?? {}),
+  'vault.secret.reveal': params => revealVaultSecret(params ?? {}),
 };
 
 /**

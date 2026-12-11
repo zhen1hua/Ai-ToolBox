@@ -256,7 +256,19 @@
     "copyPhrase": "この文をコピー",
     "tryItAgentLabel": "AI に話しかける",
     "tryItTerminalLabel": "またはターミナルで実行",
-    "tryItTitle": "試してみましょう"
+    "tryItTitle": "試してみましょう",
+    "commandsTitle": "対応コマンド",
+    "commandsIntro": "プロジェクトのルートで node bin/xiaoma-guohe.js <command> を実行します。グローバルインストール後は xiaoma-guohe を直接利用できます。--json を付けると機械可読形式で出力されます。",
+    "groupPrompt": "プロンプト",
+    "groupPromptTip": "作成・参照・更新・削除、変数の入力、プレースホルダー同期",
+    "groupCategory": "プロンプト分類",
+    "groupCategoryTip": "一覧・作成・更新・削除",
+    "groupSecret": "シークレット",
+    "groupSecretTip": "メタデータ・分類・ソースは読み取り専用。追加・変更は「シークレット保存」画面で操作してください",
+    "groupSecretReveal": "シークレット値を表示",
+    "groupSecretRevealTip": "--reveal 指定時のみ平文を端末に出力します。端末の履歴やログに注意してください",
+    "groupStats": "状態と統計",
+    "groupStatsTip": "ブリッジ状態の確認とプロンプト統計の表示"
   },
   "closeBehavior": {
     "ask": "毎回確認",

@@ -36,6 +36,26 @@
                 </div>
             </div>
         </UiPanel>
+
+        <UiPanel :title="t('cliBridge.commandsTitle')">
+            <div class="cli-settings__commands">
+                <p class="cli-settings__intro">{{ t('cliBridge.commandsIntro') }}</p>
+
+                <div v-for="group in commandGroups" :key="group.titleKey" class="cli-settings__group">
+                    <div class="cli-settings__group-head">
+                        <span class="cli-settings__label">{{ t(group.titleKey) }}</span>
+                        <span class="cli-settings__tip">{{ t(group.tipKey) }}</span>
+                    </div>
+                    <div v-for="command in group.commands" :key="command" class="cli-settings__copy">
+                        <span class="cli-settings__text ui-mono">{{ command }}</span>
+                        <NButton quaternary size="tiny" class="cli-settings__copy-button" :aria-label="t('cliBridge.copyCommand')"
+                            @click="copyText(command)">
+                            <template #icon><NIcon :size="14"><Copy /></NIcon></template>
+                        </NButton>
+                    </div>
+                </div>
+            </div>
+        </UiPanel>
     </div>
 </template>
 
@@ -52,6 +72,52 @@ const { t } = useI18n();
 const message = useMessage();
 
 const STATUS_COMMAND = 'node bin/xiaoma-guohe.js status';
+
+interface CommandGroup {
+    titleKey: string;
+    tipKey: string;
+    commands: string[];
+}
+
+const commandGroups: CommandGroup[] = [
+    {
+        titleKey: 'cliBridge.groupPrompt',
+        tipKey: 'cliBridge.groupPromptTip',
+        commands: [
+            'node bin/xiaoma-guohe.js prompt list',
+            'node bin/xiaoma-guohe.js prompt get <id>',
+            'node bin/xiaoma-guohe.js prompt create --title "标题" --content "{{变量}}"',
+            'node bin/xiaoma-guohe.js prompt fill <id> --var 变量=值',
+            'node bin/xiaoma-guohe.js prompt variable sync <id>',
+        ],
+    },
+    {
+        titleKey: 'cliBridge.groupCategory',
+        tipKey: 'cliBridge.groupCategoryTip',
+        commands: ['node bin/xiaoma-guohe.js category list'],
+    },
+    {
+        titleKey: 'cliBridge.groupSecret',
+        tipKey: 'cliBridge.groupSecretTip',
+        commands: [
+            'node bin/xiaoma-guohe.js secret status',
+            'node bin/xiaoma-guohe.js secret list',
+            'node bin/xiaoma-guohe.js secret get <id 或 名称>',
+            'node bin/xiaoma-guohe.js secret categories',
+            'node bin/xiaoma-guohe.js secret sources',
+        ],
+    },
+    {
+        titleKey: 'cliBridge.groupSecretReveal',
+        tipKey: 'cliBridge.groupSecretRevealTip',
+        commands: ['node bin/xiaoma-guohe.js secret get <id 或 名称> --reveal'],
+    },
+    {
+        titleKey: 'cliBridge.groupStats',
+        tipKey: 'cliBridge.groupStatsTip',
+        commands: ['node bin/xiaoma-guohe.js status', 'node bin/xiaoma-guohe.js stats'],
+    },
+];
 
 const enabled = ref(false);
 const loading = ref(false);
@@ -161,5 +227,36 @@ onMounted(refreshStatus);
 .cli-settings__copy-button {
     width: 22px;
     padding: 0;
+}
+
+.cli-settings__commands {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.cli-settings__intro {
+    margin: 0;
+    color: var(--content-secondary);
+    font-size: var(--font-size-sm);
+    line-height: 1.6;
+}
+
+.cli-settings__group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cli-settings__group-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.cli-settings__tip {
+    color: var(--content-secondary);
+    font-size: var(--font-size-sm);
+    line-height: 1.5;
 }
 </style>
