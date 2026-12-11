@@ -6,6 +6,8 @@
  * 密钥值仍使用 veil 的 AES-256-GCM + hex(nonce||ciphertext) 格式加密。
  */
 
+import type { BackupEncryptionMeta } from '../backup-crypto'
+
 export interface VaultCategory {
   id: string
   name: string
@@ -13,6 +15,8 @@ export interface VaultCategory {
   builtin: boolean
   hidden: boolean
   order: number
+  /** 最后一次被用户修改的时间（ISO）。跨设备合并靠它判断谁更新；预置默认值没有这个字段 */
+  updatedAt?: string
 }
 
 /**
@@ -51,6 +55,11 @@ export interface VaultSource {
   /** probeAuth 为 header 时的请求头名称，例如 api-key */
   probeHeader?: string
   order: number
+  /**
+   * 最后一次被用户修改的时间（ISO）。跨设备合并靠它判断谁更新：
+   * 预置默认值没有这个字段，所以对端任何改动都会覆盖本机的未改动状态。
+   */
+  updatedAt?: string
 }
 
 /**
@@ -140,6 +149,66 @@ export interface VaultStatus {
   configured: boolean
   encryptionAvailable: boolean
   unavailableReason?: string
+}
+
+/**
+ * 单条密钥在同步包里的形态。
+ *
+ * 与落盘的 VaultSecretRecord 的差别只有一处：`encrypted` 换成 `value` 明文。
+ * 明文只存在于「主进程内存 → 备份口令密文」这一段，落地即被封印，
+ * 换机后由对端主进程重新用本机主密钥加密。
+ */
+export interface VaultSyncSecret {
+  id: string
+  name: string
+  categoryId: string
+  sourceId: string
+  note: string
+  createdAt: string
+  updatedAt: string
+  pattern?: string
+  lastCheck?: VaultSecretCheck
+  /** 明文密钥值 */
+  value: string
+}
+
+/** 封印前的同步快照（只在主进程内存里出现） */
+export interface VaultSyncSnapshot {
+  version: 1
+  categories: VaultCategory[]
+  sources: VaultSource[]
+  clipboardWatchEnabled: boolean
+  clipboardModalAlwaysOnTop: boolean
+  clipboardModalOnTopMs: number
+  secrets: VaultSyncSecret[]
+}
+
+/**
+ * 跨设备同步包：整包用备份口令（PBKDF2 + AES-256-GCM）封印后的密文。
+ *
+ * 为什么不复用落盘密文直接同步：落盘密文的主密钥由系统钥匙串 / DPAPI 保护，
+ * 换一台机器解不开，同步过去只会是一堆坏数据。所以同步必须重新用「口令」加密。
+ *
+ * 字段名刻意不含 password/token/secret 等词根：设置同步的字段级加密器按字段名
+ * 判断要不要加密，这里已经整体是密文，不需要也不应该被再包一层。
+ */
+export interface VaultSyncPackage {
+  /** 加密参数（salt / 迭代次数），解封用 */
+  encryption: BackupEncryptionMeta
+  /** 密文，形如 enc:v1:<base64(iv||ciphertext||tag)> */
+  sealedValue: string
+}
+
+/** 导入同步包的合并结果 */
+export interface VaultSyncImportResult {
+  addedSecrets: number
+  updatedSecrets: number
+  /** 远端更旧 / 同名冲突 / 数据不合法而跳过的条数 */
+  skippedSecrets: number
+  addedCategories: number
+  updatedCategories: number
+  addedSources: number
+  updatedSources: number
 }
 
 /** 剪贴板检测命中后推给渲染进程的候选（明文仅在内存中，不落盘） */

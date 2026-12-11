@@ -10,6 +10,8 @@
  *   file:user-preferences.json -> electronAPI.preferences
  *   file:cloud-config.json     -> electronAPI.cloud（WebDAV 密码走明文 update 让主进程重加密）
  *   file:mysql-sync-config.json -> electronAPI.mysqlSync（getConfigForSync / saveConfig）
+ *   file:vault.json            -> electronAPI.vault（exportSyncPackage / importSyncPackage，
+ *                                 整包由主进程用备份口令封印，渲染进程只见密文）
  */
 
 import type { SettingsSyncEntry } from '@shared/settings-sync-registry';
@@ -194,6 +196,11 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
     if (fileName === 'mysql-sync-config.json') {
       return await this.api.mysqlSync.getConfigForSync();
     }
+    if (fileName === 'vault.json') {
+      // 主进程用备份口令整包封印后返回，渲染进程只见密文；没设口令时返回 null，
+      // 这条设置按「本机不存在」处理，不会把空包推给别的设备。
+      return await this.api.vault.exportSyncPackage();
+    }
     return null;
   }
 
@@ -213,6 +220,12 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
       if (!result || result.success !== true) {
         throw new Error(`写入数据库同步配置失败：${result?.error || '主进程未返回成功状态'}`);
       }
+      return;
+    }
+    if (fileName === 'vault.json') {
+      // 解封与合并都在主进程：本机改过的来源目录保留、更旧的密钥不覆盖。
+      // 直接抛错而不是吞掉——口令不一致时用户必须知道「密钥没带过来」。
+      await this.api.vault.importSyncPackage(value as any);
     }
   }
 

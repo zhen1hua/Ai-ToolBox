@@ -3,10 +3,12 @@
  * 校验和加密都在 vaultStore 里完成，渲染进程拿不到密钥文件与数据库路径。
  */
 import { BrowserWindow, ipcMain, net } from 'electron'
-import type { VaultSecretInput } from '@shared/types/vault'
+import type { VaultSecretInput, VaultSyncPackage } from '@shared/types/vault'
 import { vaultStore } from '../vault/vault-store'
 import { clipboardWatcher } from '../vault/clipboard-watcher'
 import { probeSecretValue, type ProbeFetch } from '../vault/secret-probe'
+import { backupPasswordService } from '../data/backup-password-service'
+import { markSensitiveClipboardText } from '../lan-clipboard/sensitive-content'
 
 /**
  * 走 Electron 的 net.fetch：继承 defaultSession 上配置的代理，
@@ -23,6 +25,27 @@ export function registerVaultIpcHandlers(): void {
   ipcMain.handle('vault:secret:update', (_event, id: string, patch: Partial<VaultSecretInput>) => vaultStore.updateSecret(id, patch))
   ipcMain.handle('vault:secret:reveal', (_event, id: string) => vaultStore.revealSecret(id))
   ipcMain.handle('vault:secret:delete', (_event, id: string) => vaultStore.deleteSecret(id))
+
+  /**
+   * 渲染进程把密钥写进系统剪贴板后调一下：主进程自己解密算内容指纹并打上敏感标记，
+   * 局域网剪贴板那一轮就跳过广播。只传 id，明文不跨 IPC。
+   */
+  ipcMain.handle('vault:secret:mark-copied', async (_event, id: string) => {
+    const value = await vaultStore.revealSecret(id)
+    markSensitiveClipboardText(value)
+  })
+
+  // 跨设备同步：整包用备份口令封印，明文只在主进程内存里停留
+  ipcMain.handle('vault:sync:export-package', async (): Promise<VaultSyncPackage | null> => {
+    const password = await backupPasswordService.getPassword()
+    if (!password) return null
+    return vaultStore.exportSyncPackage(password)
+  })
+  ipcMain.handle('vault:sync:import-package', async (_event, pkg: VaultSyncPackage) => {
+    const password = await backupPasswordService.getPassword()
+    if (!password) throw new Error('本机没有设置备份口令，无法解密密钥库同步包')
+    return vaultStore.importSyncPackage(pkg, password)
+  })
 
   // 测试密钥是否有效：解密 → 只读校验 → 记录结论。明文不出主进程。
   ipcMain.handle('vault:secret:probe', async (_event, id: string) => {

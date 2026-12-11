@@ -37,7 +37,9 @@ import type {
   VaultSecretInput,
   VaultSnapshot,
   VaultSource,
-  VaultStatus
+  VaultStatus,
+  VaultSyncImportResult,
+  VaultSyncPackage
 } from './vault';
 import type {
   BackupOutcome,
@@ -839,6 +841,12 @@ export default interface ElectronApi {
     updateSecret: (id: string, patch: Partial<VaultSecretInput>) => Promise<VaultSecret>
     revealSecret: (id: string) => Promise<string>
     deleteSecret: (id: string) => Promise<void>
+    /** 密钥已写进系统剪贴板：让主进程登记内容指纹，局域网剪贴板跳过本轮广播（只传 id） */
+    markSecretCopied: (id: string) => Promise<void>
+    /** 导出跨设备同步包：整包用备份口令封印，未设置口令时返回 null */
+    exportSyncPackage: () => Promise<VaultSyncPackage | null>
+    /** 导入跨设备同步包：解封并按 id 合并（本机改过的目录项与更新的密钥优先） */
+    importSyncPackage: (pkg: VaultSyncPackage) => Promise<VaultSyncImportResult>
     /** 测试密钥是否有效：只调用各平台的只读接口，不消耗额度；结论同时写入该密钥的 lastCheck */
     probeSecret: (id: string) => Promise<VaultProbeResult>
     addCategory: (name: string) => Promise<VaultCategory>

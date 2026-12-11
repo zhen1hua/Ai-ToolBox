@@ -28,6 +28,8 @@ function makeAdapter(configs: unknown[]) {
       updateStorageConfig: async () => ({})
     },
     mysqlSync: { getConfigForSync: async () => null, saveConfig: async () => ({}) },
+    // 密钥库这条同步项由主进程整包封印后返回；这里没有口令，按「本机没有该设置」处理
+    vault: { exportSyncPackage: async () => null, importSyncPackage: async () => ({}) },
     preferences: { get: async () => ({}), set: async () => {} },
     data: { getBackupPassword: async () => PWD }
   } as never;

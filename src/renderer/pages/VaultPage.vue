@@ -66,7 +66,7 @@
           <div class="vault-detail__meta">
             <h3 class="vault-detail__name">{{ activeCategoryName }}</h3>
             <div class="vault-detail__path-row">
-              <span class="vault-detail__sub">{{ filteredSecrets.length }} 个密钥 · 值加密保存在本机</span>
+              <span class="vault-detail__sub">{{ filteredSecrets.length }} 个密钥 · 本机用系统钥匙串加密，跨设备同步改走备份口令</span>
               <NTag v-if="status?.configured" size="tiny" :bordered="false" type="success">系统钥匙串保护中</NTag>
             </div>
           </div>
@@ -324,6 +324,9 @@ async function copySecret(secret: VaultSecret) {
   try {
     const value = await window.electronAPI.vault.revealSecret(secret.id)
     await navigator.clipboard.writeText(value)
+    // 先登记敏感标记再提示：局域网剪贴板每 300ms 轮询一次，抢在它读到之前打标，
+    // 这份明文就不会被推给已配对设备。失败不影响复制本身。
+    void window.electronAPI.vault.markSecretCopied(secret.id).catch(() => undefined)
     message.success('已复制，15 秒后自动清空剪贴板')
     setTimeout(async () => {
       try {

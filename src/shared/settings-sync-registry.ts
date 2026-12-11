@@ -132,6 +132,21 @@ export const SETTINGS_SYNC_REGISTRY: readonly SettingsSyncEntry[] = Object.freez
     reason: '本机回环端口与一次性 token，跨机无意义',
     source: ['src/main/electron/cli-bridge-manager.ts']
   }),
+  /**
+   * 密钥库：分类、来源（含自定义校验接口/认证方式）、剪贴板偏好、密钥值一起走同步。
+   *
+   * 密钥值不能同步落盘密文——那份密文的主密钥由系统钥匙串 / DPAPI 保护，
+   * 换机解不开。所以整包由主进程用「备份口令」重新 AES-GCM 封印后传输
+   * （VaultSyncPackage，见 src/main/vault/vault-store.ts exportSyncPackage），
+   * 到对端再用对端主密钥加密落盘。
+   *
+   * secretFields 故意留空：载荷里只有 encryption 与 sealedValue 两个字段，
+   * 值已经是密文，字段级加密器按字段名判断，这里既没有可识别的敏感字段名，
+   * 也不应该被再包一层。要加新字段，必须塞进封印包内部，不能平铺到外层。
+   */
+  entry('vault', '密钥库', 'sync', 'home-json', 'file:vault.json', {
+    source: ['src/main/vault/vault-store.ts', 'src/main/electron/vault-ipc.ts']
+  }),
   entry('wb-accounts', '账号列表', 'device-local', 'home-json', 'file:accounts.json', {
     secretFields: ['accessToken', 'refreshToken'],
     reason: '登录凭据保存在本机，跨设备同步会扩大泄露面',
@@ -387,7 +402,6 @@ export const SETTINGS_SYNC_SCAN_EXCLUSIONS: readonly { locator: string; reason: 
   { locator: 'file:.part.json', reason: '下载过程临时文件' },
   { locator: 'file:legacy-github.json', reason: '旧版 GitHub 缓存，只读迁移用' },
   { locator: 'file:catalog.json', reason: '技能目录运行时索引' },
-  { locator: 'file:vault.json', reason: '密钥存储的密文与分类来源元数据，不参与设置同步' },
   { locator: 'file:master-key.enc', reason: '密钥存储主密钥，由系统钥匙串加密，禁止同步' },
   { locator: 'file:update-state.json', reason: '更新检查的缓存（上次检查时间与版本），可重建，不是设置' },
   { locator: 'localStorage:xiaoma-demo:prompt-ids', reason: '演示数据标记：记录本应用写入的演示提示词 id，清理时只删自己写的，不是设置' },

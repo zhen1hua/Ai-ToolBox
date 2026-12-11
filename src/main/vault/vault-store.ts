@@ -27,8 +27,14 @@ import {
   type VaultSecretRecord,
   type VaultSnapshot,
   type VaultSource,
-  type VaultStatus
+  type VaultStatus,
+  type VaultSyncImportResult,
+  type VaultSyncPackage,
+  type VaultSyncSecret,
+  type VaultSyncSnapshot
 } from '@shared/types/vault'
+import { decryptBackupData, encryptBackupData } from '@shared/backup-crypto'
+import { createStableChecksum } from '@shared/data-checksum'
 import {
   getPasswordEncryptionUnavailableReason,
   resolveSafeStorage,
@@ -38,6 +44,8 @@ import { decryptSecretValue, encryptSecretValue, generateMasterKey, isValidMaste
 
 const DATA_FILE = 'vault.json'
 const KEY_FILE = 'master-key.enc'
+/** 同步封包里的载荷字段名：只在这一处使用，配合加密器的精确判定 */
+const SEALED_FIELD = 'plaintextSecret'
 
 interface VaultFile {
   version: 1
@@ -96,7 +104,8 @@ function mergePresetCategories(existing: VaultCategory[]): VaultCategory[] {
       ...preset,
       name: current.name || preset.name,
       hidden: current.hidden,
-      order: preset.order
+      order: preset.order,
+      ...(current.updatedAt ? { updatedAt: current.updatedAt } : {})
     }
   })
   return [...merged, ...[...byId.values()].sort((a, b) => a.order - b.order)]
@@ -138,7 +147,8 @@ function mergePresetSources(existing: VaultSource[]): VaultSource[] {
       probeUrl: current.probeUrl ?? preset.probeUrl,
       probeAuth: current.probeAuth ?? preset.probeAuth,
       probeHeader: current.probeHeader ?? preset.probeHeader,
-      order: preset.order
+      order: preset.order,
+      ...(current.updatedAt ? { updatedAt: current.updatedAt } : {})
     }
   })
   return [...merged, ...[...byId.values()].sort((a, b) => a.order - b.order)]
@@ -168,7 +178,8 @@ function normalizeFile(raw: unknown): VaultFile {
       name: String(item.name ?? ''),
       builtin: item.builtin === true,
       hidden: item.hidden === true,
-      order: typeof item.order === 'number' ? item.order : 999
+      order: typeof item.order === 'number' ? item.order : 999,
+      ...(typeof item.updatedAt === 'string' && item.updatedAt ? { updatedAt: item.updatedAt } : {})
     })).filter(item => item.id && item.name)
   }
   base.categories = mergePresetCategories(base.categories)
@@ -184,7 +195,8 @@ function normalizeFile(raw: unknown): VaultFile {
       probeUrl: typeof item.probeUrl === 'string' && item.probeUrl.length > 0 && item.probeUrl.length <= 1024 ? item.probeUrl : undefined,
       probeAuth: isVaultProbeAuth(item.probeAuth) ? item.probeAuth : undefined,
       probeHeader: typeof item.probeHeader === 'string' && item.probeHeader.length > 0 && item.probeHeader.length <= 64 ? item.probeHeader : undefined,
-      order: typeof item.order === 'number' ? item.order : 999
+      order: typeof item.order === 'number' ? item.order : 999,
+      ...(typeof item.updatedAt === 'string' && item.updatedAt ? { updatedAt: item.updatedAt } : {})
     })).filter(item => item.id && item.name)
   }
   base.sources = mergePresetSources(base.sources)
@@ -465,7 +477,8 @@ export class VaultStore {
       name: trimmed,
       builtin: false,
       hidden: false,
-      order: Math.max(0, ...file.categories.map(item => item.order)) + 10
+      order: Math.max(0, ...file.categories.map(item => item.order)) + 10,
+      updatedAt: new Date().toISOString()
     }
     await this.writeFile({ ...file, categories: [...file.categories, category] })
     return category
@@ -485,7 +498,8 @@ export class VaultStore {
     const updated: VaultCategory = {
       ...old,
       name,
-      hidden: patch.hidden === undefined ? old.hidden : patch.hidden === true
+      hidden: patch.hidden === undefined ? old.hidden : patch.hidden === true,
+      updatedAt: new Date().toISOString()
     }
     const categories = [...file.categories]
     categories[index] = updated
@@ -517,7 +531,8 @@ export class VaultStore {
       probeUrl: typeof input.probeUrl === 'string' && input.probeUrl.trim() ? input.probeUrl.trim() : undefined,
       probeAuth: isVaultProbeAuth(input.probeAuth) ? input.probeAuth : undefined,
       probeHeader: typeof input.probeHeader === 'string' && input.probeHeader.trim() ? input.probeHeader.trim() : undefined,
-      order: Math.max(0, ...file.sources.map(item => item.order)) + 10
+      order: Math.max(0, ...file.sources.map(item => item.order)) + 10,
+      updatedAt: new Date().toISOString()
     }
     await this.writeFile({ ...file, sources: [...file.sources, source] })
     return source
@@ -551,7 +566,8 @@ export class VaultStore {
       probeUrl,
       probeAuth,
       probeHeader,
-      hidden: patch.hidden === undefined ? old.hidden : patch.hidden === true
+      hidden: patch.hidden === undefined ? old.hidden : patch.hidden === true,
+      updatedAt: new Date().toISOString()
     }
     const sources = [...file.sources]
     sources[index] = updated
@@ -710,7 +726,11 @@ export class VaultStore {
     const index = file.sources.findIndex(item => item.id === sourceId)
     if (index < 0) throw new Error('来源不存在')
     if (pattern !== undefined && !isValidPattern(pattern)) throw new Error('识别正则格式无效或过长')
-    const updated: VaultSource = { ...file.sources[index], pattern }
+    const updated: VaultSource = {
+      ...file.sources[index],
+      pattern,
+      updatedAt: new Date().toISOString()
+    }
     const sources = [...file.sources]
     sources[index] = updated
     await this.writeFile({ ...file, sources })
@@ -728,6 +748,237 @@ export class VaultStore {
     secrets[index] = updated
     await this.writeFile({ ...file, secrets })
     return toPublic(updated)
+  }
+
+  // ── 跨设备同步：整包用备份口令封印 ──────────────────────────────────────
+  /**
+   * 上一次导出的同步包。
+   *
+   * PBKDF2 默认 21 万次迭代，一次 100ms 上下；设置同步每轮都会采集一次，
+   * 不缓存的话光这一条就白烧 CPU。更关键的是：AES-GCM 的 salt/iv 每次随机，
+   * 密文变了会让设置同步的 checksum 每轮都判定「本机改过」，于是每轮都上传、
+   * 对端每轮都判定远端更新而反复覆盖本地。内容哈希没变就复用同一个包，
+   * 密文与 checksum 都稳定下来。
+   */
+  private syncCache: { contentHash: string; pkg: VaultSyncPackage } | null = null
+
+  /** 组装明文快照（仅主进程内存），按 id 排序保证内容哈希稳定 */
+  private async buildSyncSnapshot(): Promise<VaultSyncSnapshot> {
+    const file = await this.readFile()
+    const key = await this.getKey()
+    const secrets: VaultSyncSecret[] = []
+    for (const record of [...file.secrets].sort((a, b) => a.id.localeCompare(b.id))) {
+      // 单条密钥解不开（主密钥变过）不该拖垮整包：跳过它，其余照常同步
+      let value: string
+      try {
+        value = decryptSecretValue(record.encrypted, key)
+      } catch {
+        continue
+      }
+      const { encrypted: _encrypted, ...meta } = record
+      secrets.push({ ...meta, value })
+    }
+    return {
+      version: 1,
+      categories: [...file.categories].sort((a, b) => a.id.localeCompare(b.id)),
+      sources: [...file.sources].sort((a, b) => a.id.localeCompare(b.id)),
+      clipboardWatchEnabled: file.clipboardWatchEnabled,
+      clipboardModalAlwaysOnTop: file.clipboardModalAlwaysOnTop,
+      clipboardModalOnTopMs: file.clipboardModalOnTopMs,
+      secrets
+    }
+  }
+
+  /**
+   * 导出同步包。没有备份口令时返回 null——与其它设置条目一致：
+   * 这条设置在这台机器上「不存在」，同步通道会跳过它。
+   *
+   * 任何异常也返回 null 而不是抛出：设置同步是「一次性采集全部条目」的，
+   * 密钥库这一条炸了会连带其它设置一起传不上去。真正的错误由密钥库页面自己报。
+   */
+  async exportSyncPackage(password: string): Promise<VaultSyncPackage | null> {
+    if (!password) return null
+    try {
+      return await this.sealSyncPackage(password)
+    } catch (error) {
+      console.warn('[vault] 导出同步包失败，本轮跳过密钥库同步:', error)
+      return null
+    }
+  }
+
+  private async sealSyncPackage(password: string): Promise<VaultSyncPackage | null> {
+    const snapshot = await this.buildSyncSnapshot()
+    const contentHash = createStableChecksum(snapshot)
+    if (this.syncCache?.contentHash === contentHash) return this.syncCache.pkg
+
+    // 加密器默认只认「字段名精确等于 password/token 等」的字段，且不看后缀规则；
+    // 这里用显式判定，把「哪个字段要加密」钉死在代码里，不依赖字段命名习惯。
+    const sealed = await encryptBackupData(
+      { plaintextSecret: JSON.stringify(snapshot) },
+      password,
+      { shouldEncrypt: key => key === SEALED_FIELD }
+    )
+    if (!sealed.encryption) return null
+    const pkg: VaultSyncPackage = {
+      encryption: sealed.encryption,
+      sealedValue: sealed.data.plaintextSecret
+    }
+    this.syncCache = { contentHash, pkg }
+    return pkg
+  }
+
+  /**
+   * 导入同步包：解封 → 按 id 合并回本地库 → 用本机主密钥重新加密落盘。
+   *
+   * 合并规则（刻意保守，避免把本机改过的设置冲掉）：
+   * - 分类 / 来源：只补本机没有的 id，已存在的保留本机版本（本机可能改过名称、校验接口）
+   * - 密钥：id 已存在且远端 updatedAt 更新才覆盖；否则保留本机
+   * - 同名同分类冲突（两台设备各建了一条同名不同 id 的密钥）跳过并计入 skipped
+   */
+  async importSyncPackage(pkg: VaultSyncPackage, password: string): Promise<VaultSyncImportResult> {
+    if (!pkg || typeof pkg.sealedValue !== 'string' || !pkg.sealedValue) {
+      throw new Error('密钥库同步包格式无效')
+    }
+    if (!password) throw new Error('本机没有设置备份口令，无法解密密钥库同步包')
+    const decrypted = await decryptBackupData(
+      { plaintextSecret: pkg.sealedValue },
+      password,
+      pkg.encryption
+    )
+    let snapshot: VaultSyncSnapshot
+    try {
+      snapshot = JSON.parse(decrypted.plaintextSecret) as VaultSyncSnapshot
+    } catch {
+      throw new Error('密钥库同步包内容无法解析')
+    }
+    if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.secrets)) {
+      throw new Error('密钥库同步包版本不受支持')
+    }
+
+    const file = await this.readFile()
+    const key = await this.getKey()
+
+    /**
+     * 目录项（分类 / 来源）的合并：按 updatedAt 判新旧。
+     *
+     * 早期想过「只补缺、已存在的保留本机」，但那条规则会让最需要同步的东西留不下来：
+     * 两边都有同名预置来源时，用户在小厂商上手工填的校验接口永远不会带过去。
+     * 预置默认值没有 updatedAt，所以对端任何真正的修改都会赢过本机的未改动状态，
+     * 而两边都改过时按时间取最新的一条 —— 与密钥的规则一致。
+     */
+    const mergeCatalog = <T extends { id: string; updatedAt?: string }>(local: T[], remote: unknown[]): { list: T[]; added: number; updated: number } => {
+      const list = [...local]
+      let added = 0
+      let updated = 0
+      for (const item of remote) {
+        if (!item || typeof item !== 'object') continue
+        const candidate = item as T
+        if (typeof candidate.id !== 'string' || !candidate.id) continue
+        const index = list.findIndex(existing => existing.id === candidate.id)
+        if (index < 0) {
+          list.push(candidate)
+          added++
+          continue
+        }
+        if ((candidate.updatedAt ?? '') > (list[index].updatedAt ?? '')) {
+          list[index] = { ...list[index], ...candidate }
+          updated++
+        }
+      }
+      return { list, added, updated }
+    }
+
+    const categories = mergeCatalog(file.categories, Array.isArray(snapshot.categories) ? snapshot.categories : [])
+    const sources = mergeCatalog(file.sources, Array.isArray(snapshot.sources) ? snapshot.sources : [])
+
+    const nextCategoryIds = new Set(categories.list.map(item => item.id))
+    const nextSourceIds = new Set(sources.list.map(item => item.id))
+
+    const secrets = [...file.secrets]
+    const takenNames = new Set(secrets.map(item => `${item.categoryId}\u0000${item.name}`))
+    let addedSecrets = 0
+    let updatedSecrets = 0
+    let skippedSecrets = 0
+
+    for (const remote of snapshot.secrets) {
+      if (!remote || typeof remote.id !== 'string' || typeof remote.value !== 'string' || !remote.value) {
+        skippedSecrets++
+        continue
+      }
+      if (!nextCategoryIds.has(remote.categoryId) || !nextSourceIds.has(remote.sourceId)) {
+        // 引用了本机不存在（且没随包带过来）的分类/来源，落进去会让记录变成孤儿
+        skippedSecrets++
+        continue
+      }
+      const index = secrets.findIndex(item => item.id === remote.id)
+      const record = this.toSyncRecord(remote, key)
+      if (index >= 0) {
+        if (remote.updatedAt > secrets[index].updatedAt) {
+          secrets[index] = record
+          updatedSecrets++
+        } else {
+          skippedSecrets++
+        }
+        continue
+      }      const slot = `${record.categoryId}\u0000${record.name}`
+      if (takenNames.has(slot)) {
+        skippedSecrets++
+        continue
+      }
+      takenNames.add(slot)
+      secrets.push(record)
+      addedSecrets++
+    }
+
+    // 剪贴板检测偏好跟着一起同步：它决定「复制密钥时会不会弹窗」，换机后行为要一致
+    const watchEnabled = snapshot.clipboardWatchEnabled === true
+    const alwaysOnTop = snapshot.clipboardModalAlwaysOnTop === true
+    const onTopMs = normalizeOnTopMs(snapshot.clipboardModalOnTopMs)
+    const prefsChanged = watchEnabled !== file.clipboardWatchEnabled
+      || alwaysOnTop !== file.clipboardModalAlwaysOnTop
+      || onTopMs !== file.clipboardModalOnTopMs
+
+    const changed = categories.added > 0 || sources.added > 0
+      || categories.updated > 0 || sources.updated > 0
+      || addedSecrets > 0 || updatedSecrets > 0 || prefsChanged
+    if (changed) {
+      this.syncCache = null
+      await this.writeFile({
+        ...file,
+        categories: categories.list,
+        sources: sources.list,
+        secrets,
+        clipboardWatchEnabled: watchEnabled,
+        clipboardModalAlwaysOnTop: alwaysOnTop,
+        clipboardModalOnTopMs: onTopMs
+      })
+    }
+    return {
+      addedSecrets,
+      updatedSecrets,
+      skippedSecrets,
+      addedCategories: categories.added,
+      updatedCategories: categories.updated,
+      addedSources: sources.added,
+      updatedSources: sources.updated
+    }
+  }
+
+  /** 同步包里的单条密钥 → 落盘记录（重新用本机主密钥加密） */
+  private toSyncRecord(remote: VaultSyncSecret, key: string): VaultSecretRecord {
+    const check = remote.lastCheck ? normalizeCheck(remote.lastCheck) : undefined
+    return {
+      id: remote.id,
+      name: remote.name,
+      categoryId: remote.categoryId,
+      sourceId: remote.sourceId,
+      note: typeof remote.note === 'string' ? remote.note : '',
+      createdAt: remote.createdAt || new Date().toISOString(),
+      updatedAt: remote.updatedAt || new Date().toISOString(),
+      encrypted: encryptSecretValue(remote.value, key),
+      ...(remote.pattern ? { pattern: remote.pattern } : {}),
+      ...(check ? { lastCheck: check } : {})
+    }
   }
 }
 
