@@ -389,10 +389,13 @@ export class VaultStore {
   async addSecret(input: VaultSecretInput): Promise<VaultSecret> {
     if (!isValidSecretName(input?.name)) throw new Error('密钥名称只能包含中文、字母、数字、点、下划线和短横线（1-64 字符，不能含空格）')
     if (typeof input.value !== 'string' || !input.value) throw new Error('密钥值不能为空')
+    const __t0 = Date.now()
     const file = await this.readFile()
+    const __t1 = Date.now()
     this.assertReferences(file, input.categoryId, input.sourceId)
     this.assertNameAvailable(file, input.name, input.categoryId)
     const key = await this.getKey()
+    const __t2 = Date.now()
     const now = new Date().toISOString()
     const record: VaultSecretRecord = {
       id: randomUUID(),
@@ -404,7 +407,10 @@ export class VaultStore {
       updatedAt: now,
       encrypted: encryptSecretValue(input.value, key)
     }
+    const __t3 = Date.now()
     await this.writeFile({ ...file, secrets: [...file.secrets, record] })
+    const __t4 = Date.now()
+    console.warn(`[vault-diag] addSecret 耗时: readFile=${__t1 - __t0}ms getKey=${__t2 - __t1}ms encrypt=${__t3 - __t2}ms writeFile=${__t4 - __t3}ms total=${__t4 - __t0}ms`)
     return toPublic(record)
   }
 

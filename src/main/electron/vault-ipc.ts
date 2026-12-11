@@ -22,8 +22,22 @@ export function registerVaultIpcHandlers(): void {
   ipcMain.handle('vault:snapshot', () => vaultStore.getSnapshot())
   ipcMain.handle('vault:catalog', () => vaultStore.getCatalog())
 
-  ipcMain.handle('vault:secret:add', (_event, input: VaultSecretInput) => vaultStore.addSecret(input))
-  ipcMain.handle('vault:secret:update', (_event, id: string, patch: Partial<VaultSecretInput>) => vaultStore.updateSecret(id, patch))
+  ipcMain.handle('vault:secret:add', async (_event, input: VaultSecretInput) => {
+    const __t0 = Date.now()
+    try {
+      return await vaultStore.addSecret(input)
+    } finally {
+      console.warn(`[vault-diag] IPC vault:secret:add 端到端=${Date.now() - __t0}ms`)
+    }
+  })
+  ipcMain.handle('vault:secret:update', async (_event, id: string, patch: Partial<VaultSecretInput>) => {
+    const __t0 = Date.now()
+    try {
+      return await vaultStore.updateSecret(id, patch)
+    } finally {
+      console.warn(`[vault-diag] IPC vault:secret:update 端到端=${Date.now() - __t0}ms`)
+    }
+  })
   ipcMain.handle('vault:secret:reveal', (_event, id: string) => vaultStore.revealSecret(id))
   ipcMain.handle('vault:secret:delete', (_event, id: string) => vaultStore.deleteSecret(id))
 
