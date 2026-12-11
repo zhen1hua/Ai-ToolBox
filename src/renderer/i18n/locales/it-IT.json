@@ -1353,6 +1353,10 @@
       "lan-clipboard": {
         "title": "Appunti LAN",
         "description": "Condividi gli appunti tra computer sulla stessa rete: copia testo o uno screenshot e incollalo sull'altro dispositivo."
+      },
+      "vault-clipboard": {
+        "description": "Rileva i nuovi secret copiati negli appunti e propone di salvarli",
+        "title": "Rilevamento secret negli appunti"
       }
     },
     "sections": {

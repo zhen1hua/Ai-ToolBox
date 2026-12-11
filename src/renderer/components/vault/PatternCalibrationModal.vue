@@ -9,10 +9,12 @@
       <NSelect v-model:value="sourceId" :options="sourceOptions" placeholder="选择要校正的来源" filterable style="flex: 1" />
     </div>
     <div class="calib-row">
-      <label class="calib-label">大模型配置</label>
-      <NSelect v-model:value="configId" :options="configOptions" placeholder="选择已启用的 AI 配置" style="flex: 1" />
-      <NSelect v-model:value="model" :options="modelOptions" placeholder="模型" style="width: 180px" />
+      <label class="calib-label">大模型</label>
+      <NSelect v-model:value="modelKey" :options="modelOptions" placeholder="选择模型" filterable style="flex: 1" />
     </div>
+    <NAlert v-if="!modelOptions.length" type="warning" :bordered="false" style="margin-bottom: 12px">
+      还没有可用模型，请先在「模型」页添加并启用一个 AI 配置。
+    </NAlert>
 
     <div v-if="samples.length" class="calib-samples">
       <div class="calib-samples__head">
@@ -60,8 +62,8 @@ import { computed, ref, watch } from 'vue'
 import {
   NAlert, NButton, NCheckbox, NEmpty, NModal, NSelect, NSpace, useMessage
 } from 'naive-ui'
-import type { AIConfig } from '@shared/types/ai'
 import type { VaultSource } from '@shared/types/vault'
+import { useAIModels } from '@/composables/prompt/useAIModels'
 import {
   buildCalibrationPlan,
   buildCalibrationPrompt,
@@ -83,9 +85,9 @@ const visible = computed({
   set: value => emit('update:show', value)
 })
 const sourceId = ref<string | null>(null)
-const configId = ref<string | null>(null)
-const model = ref<string | null>(null)
-const configs = ref<AIConfig[]>([])
+// 统一使用应用已配置的模型列表（与提示词页同一个来源），不再走主进程空实现
+const modelSource = useAIModels()
+const modelKey = ref<string | null>(null)
 const samples = ref<CalibrationSample[]>([])
 const checkedMap = ref<Record<string, boolean>>({})
 const plan = ref<CalibrationPlan | null>(null)
@@ -96,20 +98,19 @@ const applying = ref(false)
 const sourceOptions = computed(() =>
   props.sources.map(item => ({ label: item.name, value: item.id }))
 )
-const enabledConfigs = computed(() => configs.value.filter(item => item.enabled))
-const configOptions = computed(() =>
-  enabledConfigs.value.map(item => ({ label: item.name, value: item.configId }))
+const modelOptions = computed(() =>
+  modelSource.options.value.map(item => ({
+    label: `${item.config.name} · ${item.model}`,
+    value: item.key
+  }))
 )
-const modelOptions = computed(() => {
-  const config = enabledConfigs.value.find(item => item.configId === configId.value)
-  const models = config?.models ?? []
-  if (config?.defaultModel && !models.includes(config.defaultModel)) models.unshift(config.defaultModel)
-  return models.map(item => ({ label: item, value: item }))
-})
+const selectedModel = computed(() =>
+  modelSource.options.value.find(item => item.key === modelKey.value) ?? null
+)
 const checkedIds = computed(() =>
   samples.value.filter(item => checkedMap.value[item.id]).map(item => item.id)
 )
-const canGenerate = computed(() => !!sourceId.value && !!configId.value && !!model.value && checkedIds.value.length > 0)
+const canGenerate = computed(() => !!sourceId.value && !!selectedModel.value && checkedIds.value.length > 0)
 
 function mask(value: string): string {
   if (value.length <= 10) return value.slice(0, 3) + '••••'
@@ -145,13 +146,14 @@ async function generate() {
   try {
     const picked = samples.value.filter(item => checkedMap.value[item.id])
     const { mode, reason } = judgeDifference(picked)
-    const config = enabledConfigs.value.find(item => item.configId === configId.value)!
+    const pickedModel = selectedModel.value
+    if (!pickedModel) throw new Error('请先选择模型')
     const prompt = buildCalibrationPrompt(
       props.sources.find(item => item.id === sourceId.value)?.name ?? '来源',
       picked,
       mode
     )
-    const result = await window.electronAPI.ai.testModel(config, model.value!, prompt)
+    const result = await window.electronAPI.ai.testModel(pickedModel.config, pickedModel.model, prompt)
     if (!result.success || !result.response) throw new Error(result.error || '模型未返回内容')
     const parsed = parseCalibrationResponse(result.response)
     if (!parsed) throw new Error('模型返回内容无法解析为规则')
@@ -189,12 +191,16 @@ async function apply() {
 watch(() => props.show, show => {
   if (!show) return
   plan.value = null
-  void window.electronAPI.ai.getEnabledConfigs().then(list => {
-    configs.value = list
-  }).catch(() => { configs.value = [] })
+  void modelSource.refresh().then(() => {
+    // 默认选中「首选配置的默认模型」，否则取第一个可用模型
+    const options = modelSource.options.value
+    const preferred = options.find(item => item.config.isPreferred && item.isDefault)
+      ?? options.find(item => item.isDefault)
+      ?? options[0]
+    modelKey.value = preferred?.key ?? null
+  })
 })
 watch(sourceId, () => { void loadSamples() })
-watch(configId, () => { model.value = modelOptions.value[0]?.value ?? null })
 </script>
 
 <style scoped>

@@ -1353,6 +1353,10 @@
       "lan-clipboard": {
         "title": "區域網路剪貼簿",
         "description": "在同一區域網路內的電腦之間共用剪貼簿：複製文字或截圖，另一台直接貼上。"
+      },
+      "vault-clipboard": {
+        "description": "偵測剪貼簿中的新密鑰，提示儲存到密鑰庫",
+        "title": "密鑰剪貼簿偵測"
       }
     },
     "sections": {

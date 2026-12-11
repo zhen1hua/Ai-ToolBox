@@ -1353,6 +1353,10 @@
       "lan-clipboard": {
         "title": "LAN clipboard",
         "description": "Share the clipboard between computers on the same network: copy text or a screenshot and paste it on the other machine."
+      },
+      "vault-clipboard": {
+        "description": "Detect new secrets copied to the clipboard and offer to save them",
+        "title": "Secret clipboard detection"
       }
     },
     "sections": {

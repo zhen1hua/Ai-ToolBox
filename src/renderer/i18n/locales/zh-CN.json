@@ -1353,6 +1353,10 @@
       "lan-clipboard": {
         "title": "局域网剪贴板",
         "description": "在同一局域网内的电脑之间共享剪贴板：复制文字或截图，另一台直接粘贴。"
+      },
+      "vault-clipboard": {
+        "description": "检测剪贴板中的新密钥，提示保存到密钥库",
+        "title": "密钥剪贴板检测"
       }
     },
     "sections": {
