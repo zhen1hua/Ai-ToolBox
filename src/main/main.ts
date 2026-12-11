@@ -1,6 +1,7 @@
 import { app, BrowserWindow, session, Menu, powerMonitor } from 'electron';
 import fs from 'fs';
 import path from 'path';
+
 import {
   windowManager,
   trayManager,

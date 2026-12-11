@@ -687,3 +687,23 @@ Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: tr
 否则下次一配模型又被强制弹设置，开关等于关不掉。锁文件 `app-lock.dat` 只放 userData，
 不进备份目录、不进设置同步；系统加密不可用时退回机器密钥 AES-GCM，
 文件拷到别的机器解不开，比落明文强。
+
+### 12.4 主进程禁止用 WebCrypto 的异步 AES（CipherJob 断言直接 abort）
+
+**现象**：3.2.39 起部分机器安装版启动几秒内闪退（exit 134），stderr 是
+`node::crypto::CipherJob<...>::ToResult ... Assertion failed: errors->Empty()`
+（`crypto_cipher.h`），无事件日志、无崩溃转储。dev 模式不复现、换全新 userData 不复现。
+
+**根因**：Node 的已知缺陷（nodejs/node#42919 一类）：WebCrypto 的异步 AES 任务
+完成时若同时有输出和 OpenSSL 错误，断言 `errors->Empty()` 失败 → 整个进程 abort。
+3.2.39 引入密钥库跨设备同步后，设置同步在**每次启动**都会调
+`vault:sync:export-package` → `sealSyncPackage` → WebCrypto PBKDF2+AES-GCM 加密，
+只要备份口令在（含解密失败的机器），就踩中这条路径。
+
+**正确做法**：主进程一律用 `src/main/vault/backup-crypto-node.ts` 的同步
+node:crypto 实现（PBKDF2-SHA256 + AES-256-GCM，密文格式 `enc:v1:` + base64(iv|ct|tag)
+与 shared 版完全互通）；渲染层/浏览器/移动端继续用 shared 的 WebCrypto 版。
+主进程里 WebCrypto 只允许做 digest 这类无密文输出的操作。
+
+**定位手段**（断言是原生 abort，拿不到 JS 栈）：临时包装 `globalThis.crypto.subtle`
+的 encrypt/decrypt/deriveKey，把 `new Error().stack` 打进 stderr，打包后复现即可看到调用点。

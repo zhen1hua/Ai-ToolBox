@@ -33,7 +33,7 @@ import {
   type VaultSyncSecret,
   type VaultSyncSnapshot
 } from '@shared/types/vault'
-import { decryptBackupData, encryptBackupData } from '@shared/backup-crypto'
+import { decryptBackupDataMain, encryptBackupDataMain } from './backup-crypto-node'
 import { createStableChecksum } from '@shared/data-checksum'
 import {
   getPasswordEncryptionUnavailableReason,
@@ -864,7 +864,9 @@ export class VaultStore {
 
     // 加密器默认只认「字段名精确等于 password/token 等」的字段，且不看后缀规则；
     // 这里用显式判定，把「哪个字段要加密」钉死在代码里，不依赖字段命名习惯。
-    const sealed = await encryptBackupData(
+    // 必须用主进程同步实现：主进程走 WebCrypto 的异步 AES 会命中 Node
+    // CipherJob 断言（打包环境直接 abort），见 backup-crypto-node.ts 头注释。
+    const sealed = encryptBackupDataMain(
       { plaintextSecret: JSON.stringify(snapshot) },
       password,
       { shouldEncrypt: key => key === SEALED_FIELD }
@@ -892,7 +894,7 @@ export class VaultStore {
       throw new Error('密钥库同步包格式无效')
     }
     if (!password) throw new Error('本机没有设置备份口令，无法解密密钥库同步包')
-    const decrypted = await decryptBackupData(
+    const decrypted = decryptBackupDataMain(
       { plaintextSecret: pkg.sealedValue },
       password,
       pkg.encryption
