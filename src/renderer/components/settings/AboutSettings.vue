@@ -93,6 +93,9 @@
             <UiSettingRow :title="t('about.github')">
                 <NButton text type="primary" @click="openGitHub">{{ t('about.githubRepo') }}</NButton>
             </UiSettingRow>
+            <UiSettingRow :title="t('about.gitee')">
+                <NButton text type="primary" @click="openGitee">{{ t('about.giteeRepo') }}</NButton>
+            </UiSettingRow>
             <UiSettingRow :title="t('about.license')"><span>{{ t('about.licenseType') }}</span></UiSettingRow>
         </UiPanel>
 
@@ -121,6 +124,8 @@ import { useUpdate } from '~/composables/useUpdate';
 import { openExternalUrl } from '~/lib/platform/shell';
 
 const REPO_URL = 'https://github.com/zhen1hua/Ai-ToolBox';
+// 国内访问 GitHub 常不通，Gitee 镜像提供同一份发布包
+const GITEE_URL = 'https://gitee.com/zhen1hua/Ai-ToolBox';
 
 const { t } = useI18n();
 
@@ -232,6 +237,14 @@ const openReleaseNotes = async () => {
 // 打开 GitHub 仓库
 const openGitHub = async () => {
     const result = await openExternalUrl(REPO_URL);
+    if (!result.success) {
+        message.error(t('about.openPageFailed'));
+    }
+};
+
+// 打开 Gitee 镜像仓库（国内下载备用入口）
+const openGitee = async () => {
+    const result = await openExternalUrl(GITEE_URL);
     if (!result.success) {
         message.error(t('about.openPageFailed'));
     }
