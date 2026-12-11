@@ -12,6 +12,7 @@ import VaultPage from './VaultPage.vue'
 import AppRail from '~/components/layout/AppRail.vue'
 import AppStatusBar from '~/components/layout/AppStatusBar.vue'
 import SyncConflictModal from '~/components/sync/SyncConflictModal.vue'
+import ClipboardCandidateHost from '~/components/vault/ClipboardCandidateHost.vue'
 import type { AppView } from '~/components/layout/types'
 import { useLauncherShortcut } from '~/composables/useLauncherShortcut'
 
@@ -127,6 +128,8 @@ onBeforeUnmount(() => removeShortcutNavigation?.())
         </div>
         <AppStatusBar @open-settings="handleOpenSettings" @navigate="handleNavigate" />
         <SyncConflictModal />
+        <!-- 剪贴板密钥候选弹窗：挂在根部，任何页面都能弹 -->
+        <ClipboardCandidateHost />
     </div>
 </template>
 

@@ -129,14 +129,6 @@
       :sources="catalog.sources"
       @changed="reload"
     />
-    <ClipboardCandidateModal
-      v-model:show="showCandidate"
-      :candidate="candidate"
-      :categories="snapshot.categories"
-      :sources="snapshot.sources"
-      @saved="onCandidateSaved"
-      @dismissed="onCandidateDismissed"
-    />
     <PatternCalibrationModal
       v-model:show="showCalibration"
       :sources="catalog.sources"
@@ -150,11 +142,10 @@ import {
   NAlert, NButton, NEmpty, NIcon, NInput, NPopconfirm, NSpace, NTag, useMessage
 } from 'naive-ui'
 import { Folder, Plus, Settings } from '@vicons/tabler'
-import type { VaultCategory, VaultClipboardCandidate, VaultSecret, VaultSnapshot, VaultSource, VaultStatus } from '@shared/types/vault'
+import type { VaultCategory, VaultSecret, VaultSnapshot, VaultSource, VaultStatus } from '@shared/types/vault'
 import { openExternalUrl } from '~/lib/platform/shell'
 import SecretFormModal from '~/components/vault/SecretFormModal.vue'
 import CatalogManagerModal from '~/components/vault/CatalogManagerModal.vue'
-import ClipboardCandidateModal from '~/components/vault/ClipboardCandidateModal.vue'
 import PatternCalibrationModal from '~/components/vault/PatternCalibrationModal.vue'
 
 const message = useMessage()
@@ -165,12 +156,9 @@ const activeCategoryId = ref('')
 const search = ref('')
 const showForm = ref(false)
 const showCatalog = ref(false)
-const showCandidate = ref(false)
 const showCalibration = ref(false)
-const candidate = ref<VaultClipboardCandidate | null>(null)
 const editingSecret = ref<VaultSecret | null>(null)
 const revealedValues = ref<Record<string, string>>({})
-let unsubscribeCandidate: (() => void) | null = null
 
 const activeCategoryName = computed(() =>
   snapshot.value.categories.find(item => item.id === activeCategoryId.value)?.name ?? '密钥存储'
@@ -274,31 +262,18 @@ async function removeSecret(secret: VaultSecret) {
   }
 }
 
-function onCandidateSaved() {
-  candidate.value = null
-  showCandidate.value = false
+/** 全局候选弹窗（ClipboardCandidateHost）保存后广播，这里刷新列表 */
+function onVaultChanged() {
   void reload()
-}
-
-function onCandidateDismissed(value: string) {
-  window.electronAPI.vault.dismissClipboardCandidate(value)
-  candidate.value = null
-  showCandidate.value = false
 }
 
 onMounted(() => {
   void reload()
-  unsubscribeCandidate = window.electronAPI.vault.onClipboardCandidate(next => {
-    // 同一内容已经在弹窗里就不再重复
-    if (showCandidate.value) return
-    candidate.value = next
-    showCandidate.value = true
-  })
+  window.addEventListener('vault:changed', onVaultChanged)
 })
 
 onBeforeUnmount(() => {
-  unsubscribeCandidate?.()
-  unsubscribeCandidate = null
+  window.removeEventListener('vault:changed', onVaultChanged)
 })
 </script>
 
