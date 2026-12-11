@@ -71,6 +71,7 @@ import type {
 } from '../../shared/types/lan-clipboard';
 import type { LanClipboardLink, PeerNetworkHandlers } from './peer-network';
 import { ClipboardWatcher } from './watcher';
+import { isSensitiveClipboardIdentity } from './sensitive-content';
 
 export type {
   LanClipboardHistoryEntry,
@@ -286,9 +287,10 @@ export class LanClipboardService {
       if (savedClients.length > 0) gateway.loadClients?.(savedClients);
       await gateway.start();
       this.unsubscribeGateway = this.subscribeActivity(snapshot => gateway.pushSnapshot(snapshot));
-      // 先把当前剪贴板内容塞进「来」列表，页面一打开就不是空的
+      // 先把当前剪贴板内容塞进「来」列表，页面一打开就不是空的。
+      // 密钥库复制出来的内容例外：这一步等于把明文补发给手机。
       const current = this.watcher.current;
-      if (current) gateway.pushSnapshot(current);
+      if (current && !isSensitiveClipboardIdentity(current.identity)) gateway.pushSnapshot(current);
       this.webGatewayError = '';
     } catch (error) {
       this.unsubscribeGateway?.();

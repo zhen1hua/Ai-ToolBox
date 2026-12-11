@@ -17,6 +17,7 @@ import {
 } from '../../shared/lan-clipboard/protocol';
 import { readClipboardSnapshot, type ClipboardAdapter, type ClipboardSnapshot } from './clipboard-bridge';
 import { ClipboardLoopGuard } from './loop-guard';
+import { isSensitiveClipboardIdentity } from './sensitive-content';
 
 export type ClipboardWatcherEvent =
   | { type: 'change'; snapshot: ClipboardSnapshot }
@@ -35,6 +36,11 @@ export interface ClipboardWatcherOptions {
   schedule?: (callback: () => void, delayMs: number) => TimerHandle;
   cancel?: (handle: TimerHandle) => void;
   onError?: (error: unknown) => void;
+  /**
+   * 这条内容是否可以广播。返回 false 表示「本机刚复制了敏感内容」（如密钥库里的密钥），
+   * 本轮不推给任何设备。默认走 sensitive-content 的一次性标记。
+   */
+  isBroadcastable?: (identity: string) => boolean;
 }
 
 export class ClipboardWatcher {
@@ -46,6 +52,7 @@ export class ClipboardWatcher {
   private readonly schedule: (callback: () => void, delayMs: number) => TimerHandle;
   private readonly cancel: (handle: TimerHandle) => void;
   private readonly onError?: (error: unknown) => void;
+  private readonly isBroadcastable: (identity: string) => boolean;
 
   private readonly listeners = new Set<ClipboardWatcherListener>();
   private timer: TimerHandle | null = null;
@@ -64,6 +71,8 @@ export class ClipboardWatcher {
     this.schedule = options.schedule ?? ((callback, delayMs) => setTimeout(callback, delayMs));
     this.cancel = options.cancel ?? ((handle) => clearTimeout(handle));
     this.onError = options.onError;
+    this.isBroadcastable = options.isBroadcastable
+      ?? ((identity: string) => !isSensitiveClipboardIdentity(identity, this.now()));
   }
 
   get isRunning(): boolean {
@@ -189,6 +198,15 @@ export class ClipboardWatcher {
         if (this.loopGuard.shouldSuppress(snapshot.identity)) {
           this.lastIdentity = snapshot.identity;
           this.lastSnapshot = snapshot;
+          return;
+        }
+        // 敏感内容（密钥库复制出来的密钥）：记成「已见过」但不广播。
+        // 记成已见过是必须的——否则下一轮会重新判定为新内容，等于一直尝试发送。
+        // lastSnapshot 故意不保留：手机网页入口启动时会拿 current 填充「来」列表，
+        // 留着它等于把密钥补发给手机。
+        if (!this.isBroadcastable(snapshot.identity)) {
+          this.lastIdentity = snapshot.identity;
+          this.lastSnapshot = null;
           return;
         }
         this.lastIdentity = snapshot.identity;
