@@ -621,3 +621,46 @@ checksum 就永远在变。顺带还有性能问题：PBKDF2 21 万次迭代一�
 import { webcrypto } from 'node:crypto'
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true })
 ```
+
+### 11.6 校验地址选到「公开接口」，等于永远显示可用
+
+**现象**：密钥是错的，测试结果却是「可用」；或者像商汤那样，好端端的密钥被判成「权限受限」。
+
+**根因**：`probeUrl` 挑的端点不是「需要鉴权的只读接口」：
+
+- **公开端点**（`api-inference.modelscope.cn/v1/models`、`integrate.api.nvidia.com/v1/models`、
+  `api.novita.ai/v3/openai/models`）不传密钥也返回 200，假密钥同样 200 → 永远判可用。
+- **不该用的端点**（`api.assemblyai.com/v2/account`）对无效 token 也回 `200 {}`，同样没有区分度。
+- **域名选错**（商汤）：个人版密钥属于 `token.sensenova.cn`，旧配置指向大装置
+  `api.sensenova.cn/v1/llm/models` —— 密钥在大装置那边是「认证通过但无权访问」，回 403，
+  于是被归成「权限受限」。`openapi.mobvoi.com` 更是整站官网 HTML，根本没有 API。
+
+**正确做法**：验收标准只有一个 —— **拿一个假密钥请求，必须得到 401/403 且响应体明确是鉴权失败**。
+拿到 200 或者 HTML 的地址一律不能用作校验。批量自查的办法：把 81 家 `probeUrl` 抽出来，
+统一带 `Bearer sk-fake-...` 请求一次，按状态码分组，200 的就是假阳性。
+实在没有可鉴权只读接口的平台（出门问问），**宁可不配地址**（会报「不支持」），也不要配一个永远 200 的。
+
+改预置地址时记得同时更新 `LEGACY_PRESET_PROBE_URLS`（`vault-store.ts`），
+否则老用户库里存的旧值不会跟着变，修了等于没修。
+
+### 11.7 隐藏/销毁的窗口会让「弹窗」迟到或丢失
+
+**现象**：复制密钥后主窗口弹出来了，但「保存到密钥库」的弹窗要好几秒才出现；窗口在托盘放久了干脆不弹。
+
+**根因**：两件事叠在一起。
+
+- `window-manager` 在隐藏 60 秒后会 `destroy()` 窗口释放内存（`releaseWindow`）。
+  这之后再检测到密钥，原实现只遍历 `BrowserWindow.getAllWindows()`，**没有窗口就没人收事件**。
+- 窗口在后台时 Chromium 默认开启 `backgroundThrottling`：rAF 停摆、定时器降到每秒一次，
+  于是「窗口已经 show 出来」和「弹窗真的画出来」之间隔了好几秒。
+
+**正确做法**：
+
+1. 命中候选时先 `windowManager.showMainWindow()`（会 `cancelRelease` 并把窗口重建起来），
+   同步唤出，**再去异步读置顶配置**——反序会让窗口出现凭空晚几十毫秒。
+2. 主窗口 `webPreferences.backgroundThrottling: false`，后台也保持正常帧率。
+3. 窗口刚重建时 `webContents.isLoading()` 为真，此时 `send` 会撞在「监听器还没注册」的空窗上；
+   留一份 `pending`，等 `did-finish-load` 再发，同时让渲染层挂载后主动 `peek` 一次兜底。
+4. 检测轮询 400ms → 200ms（读剪贴板开销极低，但它是弹窗总延迟里最固定的那一段）。
+
+实测（最小化窗口 → 写剪贴板 → 弹窗出现）从 5 秒级降到 **约 0.2 秒**。
