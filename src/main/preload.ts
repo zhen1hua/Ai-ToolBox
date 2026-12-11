@@ -226,6 +226,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     addSource: (input: any) => ipcRenderer.invoke('vault:source:add', input),
     updateSource: (id: string, patch: any) => ipcRenderer.invoke('vault:source:update', id, patch),
     deleteSource: (id: string) => ipcRenderer.invoke('vault:source:delete', id),
+    getClipboardWatchEnabled: () => ipcRenderer.invoke('vault:clipboard:get-enabled'),
+    setClipboardWatchEnabled: (enabled: boolean) => ipcRenderer.invoke('vault:clipboard:set-enabled', enabled),
+    onClipboardCandidate: (callback: (candidate: any) => void) => {
+      const listener = (_event: any, candidate: any) => callback(candidate)
+      ipcRenderer.on('vault:clipboard-candidate', listener)
+      return () => ipcRenderer.removeListener('vault:clipboard-candidate', listener)
+    },
+    dismissClipboardCandidate: (value: string) => ipcRenderer.send('vault:clipboard:dismiss', value),
+    getCalibrationSamples: (sourceId: string) => ipcRenderer.invoke('vault:calibration:samples', sourceId),
+    applyCalibration: (input: any) => ipcRenderer.invoke('vault:calibration:apply', input),
   },
   // 云端备份功能
   cloud: {

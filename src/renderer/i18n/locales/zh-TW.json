@@ -1370,7 +1370,8 @@
       "models": "模型管理",
       "mysqlSync": "MySQL 同步",
       "lanClipboard": "區域網路剪貼簿",
-      "projectBackup": "專案備份"
+      "projectBackup": "專案備份",
+      "vaultClipboard": "密鑰剪貼簿偵測"
     },
     "selectSection": "選擇設定項目",
     "settingsMenu": "設定導覽",
@@ -2153,5 +2154,13 @@
   },
   "mobileAI": {
     "failedWith": "{context}：{reason}"
+  },
+  "vaultClipboard": {
+    "enable": "剪貼簿密鑰偵測",
+    "enableTip": "開啟後，當剪貼簿中出現疑似新密鑰時會自動彈窗詢問是否儲存；與已存密鑰相同的不會提示。",
+    "calibrateTitle": "辨識規則校正",
+    "calibrateTip": "為自訂來源產生剪貼簿辨識規則。勾選已存密鑰樣本，由大模型分析後產生正則，確認後寫入；已能正確辨識的可不勾選。",
+    "calibrateButton": "開始校正",
+    "calibrateDisabled": "請先開啟剪貼簿密鑰偵測"
   }
 }

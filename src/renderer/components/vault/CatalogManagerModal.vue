@@ -32,13 +32,14 @@
           <span class="catalog-row__name">{{ item.name }}</span>
           <NButton v-if="item.url" size="tiny" quaternary class="catalog-row__url" :title="item.url" @click="openLink(item.url)">{{ item.url }}</NButton>
           <NTag size="tiny" :bordered="false" type="info">内置</NTag>
+          <NButton size="tiny" quaternary @click="openPrompt('editSource', item)">编辑</NButton>
           <NButton size="tiny" quaternary @click="toggleSource(item)">{{ item.hidden ? '显示' : '隐藏' }}</NButton>
         </div>
         <div class="catalog-section-title catalog-section-title--spaced">自定义来源</div>
         <div v-for="item in customSources" :key="item.id" class="catalog-row">
           <span class="catalog-row__name">{{ item.name }}</span>
           <NButton v-if="item.url" size="tiny" quaternary class="catalog-row__url" :title="item.url" @click="openLink(item.url)">{{ item.url }}</NButton>
-          <NButton size="tiny" quaternary @click="openPrompt('renameSource', item)">改名</NButton>
+          <NButton size="tiny" quaternary @click="openPrompt('editSource', item)">编辑</NButton>
           <NButton size="tiny" quaternary @click="toggleSource(item)">{{ item.hidden ? '显示' : '隐藏' }}</NButton>
           <NPopconfirm @positive-click="removeSource(item)">
             <template #trigger><NButton size="tiny" quaternary type="error">删除</NButton></template>
@@ -101,7 +102,7 @@ function changed() {
 }
 
 interface PromptField { key: string; label: string; placeholder?: string; initialValue?: string; required?: boolean }
-type PromptAction = 'addCategory' | 'renameCategory' | 'addSource' | 'renameSource'
+type PromptAction = 'addCategory' | 'renameCategory' | 'addSource' | 'editSource'
 const promptShow = ref(false)
 const promptTitle = ref('')
 const promptFields = ref<PromptField[]>([])
@@ -124,8 +125,11 @@ function openPrompt(action: PromptAction, item?: VaultCategory | VaultSource) {
       { key: 'url', label: '密钥申请地址（选填）', placeholder: 'https://...', required: false }
     ]
   } else {
-    promptTitle.value = '修改来源名称'
-    promptFields.value = [{ key: 'name', label: '来源名称', initialValue: item?.name }]
+    promptTitle.value = item?.builtin ? '编辑内置来源' : '编辑来源'
+    promptFields.value = [
+      { key: 'name', label: '来源名称', initialValue: item?.name },
+      { key: 'url', label: '密钥申请地址 / 官网（选填）', placeholder: 'https://...', initialValue: (item as VaultSource | undefined)?.url, required: false }
+    ]
   }
   promptShow.value = true
 }
@@ -149,11 +153,14 @@ async function handlePrompt(values: Record<string, string>) {
         await api.addSource({ name, url: values.url?.trim() })
         message.success('来源已添加')
         break
-      case 'renameSource':
-        if (name !== props.sources.find(item => item.id === promptTargetId.value)?.name) {
-          await api.updateSource(promptTargetId.value, { name })
+      case 'editSource': {
+        const source = props.sources.find(item => item.id === promptTargetId.value)
+        const patch: { name: string; url: string | undefined } = { name, url: values.url?.trim() || undefined }
+        if (name !== source?.name || patch.url !== source?.url) {
+          await api.updateSource(promptTargetId.value, patch)
         }
         break
+      }
     }
     changed()
   } catch (error) { report(error) }

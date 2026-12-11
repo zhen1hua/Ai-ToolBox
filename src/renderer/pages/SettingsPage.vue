@@ -75,6 +75,9 @@
 
                 <CliBridgeSettings v-if="capabilities.cliBridge && activeSettingKey === 'cli-bridge'" />
 
+                <!-- 密钥剪贴板检测 -->
+                <VaultClipboardSettings v-if="activeSettingKey === 'vault-clipboard'" />
+
                 <!-- 关于页自带带图标的页头 -->
                 <AboutSettings v-if="activeSettingKey === 'about'" />
 
@@ -101,6 +104,7 @@ import AboutSettings from "@/components/settings/AboutSettings.vue";
 import GithubTokenSettings from "@/components/settings/GithubTokenSettings.vue";
 import AppearanceSettings from "@/components/settings/AppearanceSettings.vue";
 import CliBridgeSettings from "@/components/settings/CliBridgeSettings.vue";
+import VaultClipboardSettings from "@/components/settings/VaultClipboardSettings.vue";
 import CloseBehaviorSettings from "@/components/settings/CloseBehaviorSettings.vue";
 import DataManagementSettings from "@/components/settings/DataManagementSettings.vue";
 import DataSyncSettings from "@/components/settings/DataSyncSettings.vue";
@@ -251,6 +255,7 @@ const settingItems = computed(() => {
         { label: t('settings.sections.shortcuts'), key: "shortcuts", icon: Keyboard, group: 'preferences', visible: capabilities.globalShortcuts },
         { label: t('settings.sections.networkProxy'), key: "network-proxy", icon: Wifi, group: 'system', visible: capabilities.systemProxy },
         { label: t('settings.sections.cliBridge'), key: "cli-bridge", icon: Terminal2, group: 'system', visible: capabilities.cliBridge },
+        { label: t('settings.sections.vaultClipboard'), key: "vault-clipboard", icon: Key, group: 'system', visible: true },
         { label: t('settings.sections.github'), key: "github", icon: Key, group: 'other', visible: true },
         { label: t('settings.sections.about'), key: "about", icon: InfoCircle, group: 'other', visible: true },
         ...(isDevelopment ? [{ label: t('settings.sections.laboratory'), key: "laboratory", icon: Flask, group: 'other', visible: true }] : []),

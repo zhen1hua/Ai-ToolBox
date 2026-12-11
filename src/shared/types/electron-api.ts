@@ -30,6 +30,7 @@ import type {
 } from './lan-clipboard';
 import type {
   VaultCategory,
+  VaultClipboardCandidate,
   VaultSecret,
   VaultSecretInput,
   VaultSnapshot,
@@ -839,9 +840,15 @@ export default interface ElectronApi {
     addCategory: (name: string) => Promise<VaultCategory>
     updateCategory: (id: string, patch: { name?: string; hidden?: boolean }) => Promise<VaultCategory>
     deleteCategory: (id: string) => Promise<void>
-    addSource: (input: { name: string; url?: string; note?: string }) => Promise<VaultSource>
-    updateSource: (id: string, patch: { name?: string; url?: string; hidden?: boolean; note?: string }) => Promise<VaultSource>
+    addSource: (input: { name: string; url?: string; note?: string; pattern?: string }) => Promise<VaultSource>
+    updateSource: (id: string, patch: { name?: string; url?: string; hidden?: boolean; note?: string; pattern?: string }) => Promise<VaultSource>
     deleteSource: (id: string) => Promise<void>
+    getClipboardWatchEnabled: () => Promise<boolean>
+    setClipboardWatchEnabled: (enabled: boolean) => Promise<boolean>
+    onClipboardCandidate: (callback: (candidate: VaultClipboardCandidate) => void) => () => void
+    dismissClipboardCandidate: (value: string) => void
+    getCalibrationSamples: (sourceId: string) => Promise<{ id: string; name: string; value: string }[]>
+    applyCalibration: (input: { sourceId: string; mode: 'source' | 'per-secret'; pattern?: string; perSecret?: { id: string; pattern: string }[] }) => Promise<void>
   }
 }
 

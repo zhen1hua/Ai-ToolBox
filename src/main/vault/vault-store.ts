@@ -15,6 +15,7 @@ import {
   PRESET_CATEGORIES,
   PRESET_SOURCES,
   isNonEmptyName,
+  isValidPattern,
   isValidSecretName,
   type VaultCategory,
   type VaultSecret,
@@ -39,6 +40,8 @@ interface VaultFile {
   categories: VaultCategory[]
   sources: VaultSource[]
   secrets: VaultSecretRecord[]
+  /** 剪贴板密钥检测开关，默认关闭，避免开箱即弹窗 */
+  clipboardWatchEnabled: boolean
 }
 
 function emptyFile(): VaultFile {
@@ -46,7 +49,8 @@ function emptyFile(): VaultFile {
     version: 1,
     categories: PRESET_CATEGORIES.map(item => ({ ...item })),
     sources: PRESET_SOURCES.map(item => ({ ...item })),
-    secrets: []
+    secrets: [],
+    clipboardWatchEnabled: false
   }
 }
 
@@ -74,6 +78,7 @@ function normalizeFile(raw: unknown): VaultFile {
       hidden: item.hidden === true,
       url: typeof item.url === 'string' ? item.url : undefined,
       note: typeof item.note === 'string' ? item.note : undefined,
+      pattern: typeof item.pattern === 'string' && item.pattern.length > 0 && item.pattern.length <= 512 ? item.pattern : undefined,
       order: typeof item.order === 'number' ? item.order : 999
     })).filter(item => item.id && item.name)
   }
@@ -86,9 +91,11 @@ function normalizeFile(raw: unknown): VaultFile {
       note: typeof item.note === 'string' ? item.note : '',
       createdAt: String(item.createdAt ?? ''),
       updatedAt: String(item.updatedAt ?? ''),
-      encrypted: String(item.encrypted ?? '')
+      encrypted: String(item.encrypted ?? ''),
+      pattern: typeof item.pattern === 'string' && item.pattern.length > 0 && item.pattern.length <= 512 ? item.pattern : undefined
     })).filter(item => item.id && item.name && item.encrypted)
   }
+  base.clipboardWatchEnabled = raw.clipboardWatchEnabled === true
   return base
 }
 
@@ -224,7 +231,7 @@ export class VaultStore {
   }
 
   async addSecret(input: VaultSecretInput): Promise<VaultSecret> {
-    if (!isValidSecretName(input?.name)) throw new Error('密钥名称只能包含字母、数字、点、下划线和短横线（1-64 字符）')
+    if (!isValidSecretName(input?.name)) throw new Error('密钥名称只能包含中文、字母、数字、点、下划线和短横线（1-64 字符，不能含空格）')
     if (typeof input.value !== 'string' || !input.value) throw new Error('密钥值不能为空')
     const file = await this.readFile()
     this.assertReferences(file, input.categoryId, input.sourceId)
@@ -254,7 +261,7 @@ export class VaultStore {
     const name = patch.name === undefined ? old.name : patch.name
     const categoryId = patch.categoryId === undefined ? old.categoryId : patch.categoryId
     const sourceId = patch.sourceId === undefined ? old.sourceId : patch.sourceId
-    if (!isValidSecretName(name)) throw new Error('密钥名称只能包含字母、数字、点、下划线和短横线（1-64 字符）')
+    if (!isValidSecretName(name)) throw new Error('密钥名称只能包含中文、字母、数字、点、下划线和短横线（1-64 字符，不能含空格）')
     this.assertReferences(file, categoryId, sourceId)
     this.assertNameAvailable(file, name, categoryId, id)
 
@@ -388,6 +395,116 @@ export class VaultStore {
     if (source.builtin) throw new Error('预置来源不能删除，可以隐藏它')
     if (file.secrets.some(item => item.sourceId === id)) throw new Error('该来源下还有密钥，请先迁移或删除密钥')
     await this.writeFile({ ...file, sources: file.sources.filter(item => item.id !== id) })
+  }
+
+  // ---------------- 剪贴板检测 ----------------
+
+  async getClipboardWatchEnabled(): Promise<boolean> {
+    const file = await this.readFile()
+    return file.clipboardWatchEnabled
+  }
+
+  async setClipboardWatchEnabled(enabled: unknown): Promise<boolean> {
+    const file = await this.readFile()
+    const next = enabled === true
+    await this.writeFile({ ...file, clipboardWatchEnabled: next })
+    return next
+  }
+
+  /**
+   * A：精确值比对。解密已存密钥，与候选文本逐条比对。
+   * 仅返回是否已知，绝不返回明文；比对在主进程完成，密文不出库。
+   */
+  async isKnownSecretValue(candidate: string): Promise<boolean> {
+    if (typeof candidate !== 'string' || !candidate) return false
+    const file = await this.readFile()
+    if (file.secrets.length === 0) return false
+    const key = await this.getKey()
+    for (const record of file.secrets) {
+      try {
+        if (decryptSecretValue(record.encrypted, key) === candidate) return true
+      } catch {
+        // 单条损坏不影响其它条目
+      }
+    }
+    return false
+  }
+
+  /**
+   * B：正则识别。返回命中的来源建议（仅 id/name/categoryId），供弹窗预填。
+   * 顺序：密钥级 pattern 优先（更具体），再来源级 pattern（更通用）。
+   */
+  async matchSecretPattern(candidate: string): Promise<{ sourceId: string; sourceName: string; categoryId: string; scope: 'source' | 'secret' } | null> {
+    if (typeof candidate !== 'string' || candidate.length < 16 || candidate.length > 4096) return null
+    const file = await this.readFile()
+    // 先按密钥级规则匹配：需要知道每条密钥对应的来源/分类
+    for (const record of file.secrets) {
+      if (!record.pattern) continue
+      try {
+        if (!new RegExp(record.pattern).test(candidate)) continue
+        const source = file.sources.find(item => item.id === record.sourceId && !item.hidden)
+        if (!source) continue
+        return { sourceId: source.id, sourceName: source.name, categoryId: record.categoryId, scope: 'secret' }
+      } catch {
+        // 非法正则跳过（写入时已校验，这里是防御）
+      }
+    }
+    // 再按来源级规则匹配
+    for (const source of file.sources) {
+      if (!source.pattern || source.hidden) continue
+      try {
+        if (!new RegExp(source.pattern).test(candidate)) continue
+        const firstSecret = file.secrets.find(item => item.sourceId === source.id)
+        return {
+          sourceId: source.id,
+          sourceName: source.name,
+          categoryId: firstSecret?.categoryId ?? file.categories.find(item => !item.hidden)?.id ?? '',
+          scope: 'source'
+        }
+      } catch {
+        // 非法正则跳过
+      }
+    }
+    return null
+  }
+
+  /** 校正用：读取指定来源下所有密钥明文，仅内存返回给调用方，不落盘、不出日志 */
+  async getSecretsForCalibration(sourceId: string): Promise<{ id: string; name: string; value: string }[]> {
+    const file = await this.readFile()
+    const records = file.secrets.filter(item => item.sourceId === sourceId)
+    if (records.length === 0) return []
+    const key = await this.getKey()
+    return records.map(item => ({
+      id: item.id,
+      name: item.name,
+      value: decryptSecretValue(item.encrypted, key)
+    }))
+  }
+
+  /** 写入来源级识别正则；传 undefined 清空 */
+  async setSourcePattern(sourceId: string, pattern: string | undefined): Promise<VaultSource> {
+    const file = await this.readFile()
+    const index = file.sources.findIndex(item => item.id === sourceId)
+    if (index < 0) throw new Error('来源不存在')
+    if (pattern !== undefined && !isValidPattern(pattern)) throw new Error('识别正则格式无效或过长')
+    const updated: VaultSource = { ...file.sources[index], pattern }
+    const sources = [...file.sources]
+    sources[index] = updated
+    await this.writeFile({ ...file, sources })
+    return updated
+  }
+
+  /** 写入密钥级识别正则；传 undefined 清空 */
+  async setSecretPattern(secretId: string, pattern: string | undefined): Promise<VaultSecret> {
+    const file = await this.readFile()
+    const index = file.secrets.findIndex(item => item.id === secretId)
+    if (index < 0) throw new Error('密钥不存在')
+    if (pattern !== undefined && !isValidPattern(pattern)) throw new Error('识别正则格式无效或过长')
+    const updated: VaultSecretRecord = { ...file.secrets[index], pattern }
+    const secrets = [...file.secrets]
+    secrets[index] = updated
+    await this.writeFile({ ...file, secrets })
+    return toPublic(updated)
   }
 }
 

@@ -1370,7 +1370,8 @@
       "models": "Model management",
       "mysqlSync": "MySQL Sync",
       "lanClipboard": "LAN clipboard",
-      "projectBackup": "Project backup"
+      "projectBackup": "Project backup",
+      "vaultClipboard": "Secret clipboard detection"
     },
     "selectSection": "Choose a settings section",
     "settingsMenu": "Settings navigation",
@@ -2153,5 +2154,13 @@
   },
   "mobileAI": {
     "failedWith": "{context}: {reason}"
+  },
+  "vaultClipboard": {
+    "enable": "Clipboard secret detection",
+    "enableTip": "When enabled, an automatic prompt asks whether to save a newly detected secret in the clipboard. Values already stored are ignored.",
+    "calibrateTitle": "Recognition rule calibration",
+    "calibrateTip": "Generate clipboard recognition rules for custom sources. Select stored secret samples, let the model produce a regex, then confirm to apply. Skip samples that are already recognized.",
+    "calibrateButton": "Start calibration",
+    "calibrateDisabled": "Enable clipboard secret detection first"
   }
 }

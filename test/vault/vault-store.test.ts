@@ -29,6 +29,7 @@ const electronMock = vi.hoisted(() => {
 vi.mock('electron', () => electronMock)
 
 import { VaultStore } from '../../src/main/vault/vault-store'
+import { PRESET_SOURCES } from '../../src/shared/types/vault'
 
 const SECRET = 'sk-test-only-once-123456'
 
@@ -86,8 +87,10 @@ describe('密钥存储服务', () => {
       .rejects.toThrow('同名密钥')
   })
 
-  it('非法名称（含换行、空格、中文）被拒绝', async () => {
-    for (const name of ['bad name', 'BAD\nKEY', '中文密钥', '']) {
+  it('中文名称允许，非法名称（含换行、空格、空串）被拒绝', async () => {
+    const ok = await store.addSecret({ name: '生产环境密钥', categoryId: 'llm', sourceId: 'openai', value: SECRET })
+    expect(ok.name).toBe('生产环境密钥')
+    for (const name of ['bad name', 'BAD\nKEY', '', 'emoji🔑']) {
       await expect(store.addSecret({ name, categoryId: 'llm', sourceId: 'openai', value: SECRET }))
         .rejects.toThrow('密钥名称')
     }
@@ -122,5 +125,59 @@ describe('密钥存储服务', () => {
     const updated = await store.updateSource(source.id, { url: 'https://example.com/v2', note: '' })
     expect(updated.url).toBe('https://example.com/v2')
     expect(updated.note).toBeUndefined()
+  })
+
+  it('内置来源 URL 可覆盖编辑，且不污染预置常量', async () => {
+    const updated = await store.updateSource('openai', { url: 'https://custom.example.com/keys' })
+    expect(updated.url).toBe('https://custom.example.com/keys')
+    expect((await store.getCatalog()).sources.find(s => s.id === 'openai')?.url).toBe('https://custom.example.com/keys')
+    expect(PRESET_SOURCES.find(s => s.id === 'openai')?.url).toBe('https://platform.openai.com/api-keys')
+  })
+
+  it('剪贴板开关默认关闭，可持久化', async () => {
+    expect(await store.getClipboardWatchEnabled()).toBe(false)
+    expect(await store.setClipboardWatchEnabled(true)).toBe(true)
+    expect(await store.getClipboardWatchEnabled()).toBe(true)
+    // 新实例（模拟重启）仍为开启
+    const reloaded = new VaultStore(dir, electronMock.safeStorage)
+    expect(await reloaded.getClipboardWatchEnabled()).toBe(true)
+  })
+
+  it('A 精确值去重：已知密钥返回 true，未知返回 false', async () => {
+    await store.addSecret({ name: 'KEY1', categoryId: 'llm', sourceId: 'openai', value: SECRET })
+    expect(await store.isKnownSecretValue(SECRET)).toBe(true)
+    expect(await store.isKnownSecretValue('sk-another-unknown-1234567890')).toBe(false)
+  })
+
+  it('B 正则识别：内置规则命中返回来源建议，短文本不触发', async () => {
+    const hit = await store.matchSecretPattern('sk-proj-abcdefghijklmnopqrstuvwxyz')
+    expect(hit?.sourceId).toBe('openai')
+    expect(hit?.sourceName).toBe('OpenAI')
+    expect(hit?.scope).toBe('source')
+    expect(await store.matchSecretPattern('short')).toBeNull()
+  })
+
+  it('识别正则可按来源和密钥分别写入，非法正则拒绝', async () => {
+    const source = await store.addSource({ name: '自建平台' })
+    const updated = await store.updateSource(source.id, {})
+    expect(updated.pattern).toBeUndefined()
+    await expect(store.setSourcePattern(source.id, '[invalid')).rejects.toThrow('识别正则')
+    const withPattern = await store.setSourcePattern(source.id, '^my_\\w{16,}$')
+    expect(withPattern.pattern).toBe('^my_\\w{16,}$')
+    expect(await store.matchSecretPattern('my_abcdefghijklmnop')).toMatchObject({ sourceId: source.id, scope: 'source' })
+
+    const secret = await store.addSecret({ name: 'K', categoryId: 'llm', sourceId: source.id, value: SECRET })
+    await store.setSecretPattern(secret.id, '^special_\\w{8,}$')
+    expect(await store.matchSecretPattern('special_abcdefgh')).toMatchObject({ sourceId: source.id, scope: 'secret' })
+  })
+
+  it('校正取明文：只返回指定来源的密钥值', async () => {
+    await store.addSecret({ name: 'A', categoryId: 'llm', sourceId: 'openai', value: SECRET })
+    const custom = await store.addSource({ name: '其它' })
+    await store.addSecret({ name: 'B', categoryId: 'llm', sourceId: custom.id, value: 'other-value-1234567890' })
+    const rows = await store.getSecretsForCalibration('openai')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].value).toBe(SECRET)
+    expect(rows[0].name).toBe('A')
   })
 })
