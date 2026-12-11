@@ -22,7 +22,7 @@ import type {
   MysqlSyncErrorCode,
 } from '../../shared/types/mysql-sync';
 import { classifyMysqlError, normalizeTablePrefix, toErrorLike } from './mysql-errors';
-import { buildConnectionOptions, type MysqlConnectionSettings } from './mysql-client';
+import { buildConnectionOptions, withQueryTimeout, type MysqlConnectionSettings } from './mysql-client';
 
 /** 单次拉取默认条数 / 上限 */
 export const MYSQL_SYNC_PULL_DEFAULT_LIMIT = 500;
@@ -166,7 +166,10 @@ export class MysqlSyncRepository {
 
   constructor(options: MysqlSyncRepositoryOptions = {}) {
     this.createConnection = options.createConnection
-      || ((connectionOptions: mysql.ConnectionOptions) => mysql.createConnection(connectionOptions));
+      || (async (connectionOptions: mysql.ConnectionOptions) =>
+        // 默认工厂统一给连接套查询超时代理：pull/push/agent snapshot 所有查询自动带超时，
+        // 避免某条 SQL 在服务器 hang 住时把整轮同步拖死。注入的测试工厂不受影响。
+        withQueryTimeout(await mysql.createConnection(connectionOptions)));
   }
 
   /**

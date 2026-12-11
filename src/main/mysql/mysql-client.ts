@@ -34,7 +34,14 @@ export interface MysqlSchemaStatement {
   description: string
 }
 
-const CONNECT_TIMEOUT_MS = 10_000;
+/**
+ * 连接超时：连不上的服务器 3 秒足够判定。
+ *
+ * 之前是 10 秒——那台 MySQL 不通时，「点同步/测试连接」要干等 10 秒才返回，
+ * 多页拉取再叠加就是十几二十秒，用户体感就是「保存/同步一直转圈」。
+ * 这里只管「建连」这一步；整轮同步的总超时由 mysql-sync.service 的 runOnce 兜底。
+ */
+const CONNECT_TIMEOUT_MS = 3_000;
 
 /** 服务端自带的系统库，列库时过滤掉 */
 const SYSTEM_DATABASES = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
@@ -166,7 +173,47 @@ export function buildSchemaStatements(tablePrefix: string): MysqlSchemaStatement
   ];
 }
 
+/**
+ * 单条查询的不活动超时。
+ *
+ * CONNECT_TIMEOUT_MS 只管「建连」这一步；连接建立后如果服务器 hang 住不回包，
+ * mysql2 的 query 会永久挂起（mysql2 没有连接级默认查询超时，只能每条 query 传
+ * { timeout })。这里统一兜一层：任何一条 SQL 超过这个时间没动静就报
+ * "Query inactivity timeout"，避免单条查询把整轮同步拖死。
+ */
+export const QUERY_TIMEOUT_MS = 8_000;
+
 type ConnectionFactory = (options: mysql.ConnectionOptions) => Promise<mysql.Connection>;
+
+/**
+ * 给连接套一层查询超时代理。
+ *
+ * mysql2 的 query/execute 把第二个参数当 params/options 透传到底层 command，
+ * 底层认 options.timeout（见 mysql2 commands/query.js）。这里在连接外面包一层代理，
+ * 拦截 query/execute 调用，把超时选项注入进去 —— 这样不用逐个改十几个调用点，
+ * 所有查询自动带上超时。其余属性/方法原样透传，行为不变。
+ */
+export function withQueryTimeout<T extends mysql.Connection>(connection: T): T {
+  const inject = (args: unknown[]): unknown[] => {
+    const [sql, paramsOrOptions, ...rest] = args;
+    if (paramsOrOptions === undefined) {
+      return [sql, { timeout: QUERY_TIMEOUT_MS }, ...rest];
+    }
+    if (Array.isArray(paramsOrOptions)) {
+      return [sql, paramsOrOptions, { timeout: QUERY_TIMEOUT_MS }, ...rest];
+    }
+    // 已经是 options 对象（如 { timeout }）：合并超时，调用方显式传的优先
+    return [sql, { timeout: QUERY_TIMEOUT_MS, ...(paramsOrOptions as object) }, ...rest];
+  };
+  return new Proxy(connection, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (prop !== 'query' && prop !== 'execute') return value;
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => value.apply(target, inject(args));
+    }
+  });
+}
 
 export interface MysqlSyncClientOptions {
   /** 测试注入；默认 mysql2 的 createConnection */
@@ -217,9 +264,9 @@ export class MysqlSyncClient {
   async testConnection(settings: MysqlConnectionSettings): Promise<MysqlTestConnectionResult> {
     let connection: mysql.Connection | null = null;
     try {
-      connection = await this.createConnection(
+      connection = withQueryTimeout(await this.createConnection(
         buildConnectionOptions(settings, { includeDatabase: false })
-      );
+      ));
       const [rows] = await connection.query('SELECT VERSION() AS version');
       const list = rows as { version?: unknown }[];
       const version = list[0]?.version;
@@ -268,9 +315,9 @@ export class MysqlSyncClient {
   async listDatabases(settings: MysqlConnectionSettings): Promise<MysqlListDatabasesResult> {
     let connection: mysql.Connection | null = null;
     try {
-      connection = await this.createConnection(
+      connection = withQueryTimeout(await this.createConnection(
         buildConnectionOptions(settings, { includeDatabase: false })
-      );
+      ));
       const databases = await readVisibleDatabases(connection);
       if (!databases) {
         return { success: false, errorCode: 'permission', error: '该账号不允许查看数据库列表（SHOW DATABASES 被拒绝）' };
@@ -301,7 +348,7 @@ export class MysqlSyncClient {
     const statements = buildSchemaStatements(tablePrefix);
     let connection: mysql.Connection | null = null;
     try {
-      connection = await this.createConnection(buildConnectionOptions(settings));
+      connection = withQueryTimeout(await this.createConnection(buildConnectionOptions(settings)));
       for (const statement of statements) {
         await connection.query(statement.sql);
       }

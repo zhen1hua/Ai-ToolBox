@@ -49,6 +49,16 @@ export const MYSQL_SYNC_BASELINE_KEY = 'mysqlSync.baseline'
 const MAX_PULL_PAGES = 50
 const PULL_PAGE_SIZE = 500
 
+/**
+ * 整轮同步的总超时。
+ *
+ * 连接超时（CONNECT_TIMEOUT_MS）只管「建连」这一步，而一轮同步 = 建连 + 拉取（最多 50 页）
+ * + 合并 + 写回 + 推送，任何一步都可能因为远端 hang 住而拖很久。用户点「立即同步」时
+ * 如果没有总闸，UI 会一直转圈。这里给整轮兜一个上限：到点即返回超时失败，本轮作废，
+ * 下一轮重来（幂等）。数值要比「正常一轮」宽裕得多，只拦真正卡死的场景。
+ */
+const OVERALL_SYNC_TIMEOUT_MS = 15_000
+
 export interface MysqlSyncLocalState {
   workspaceId: string
   /** 已经读到的远端最大 version */
@@ -238,7 +248,26 @@ export class MysqlSyncService {
     }
     this.running = true
     try {
-      return await this.runInternal(options)
+      // 总超时兜底：runInternal 内部（建连/拉取/推送）各自有超时，但多步叠加仍可能拖很久。
+      // 到点即返回超时失败；被甩在后面的 runInternal 会在自己的 finally 里收尾，
+      // 游标只前进、写回有安全检查，晚到的收尾不会污染下一轮。
+      return await Promise.race([
+        this.runInternal(options),
+        new Promise<MysqlSyncRunResult>(resolve =>
+          setTimeout(
+            () =>
+              resolve({
+                success: false,
+                error: `同步超时（${Math.round(OVERALL_SYNC_TIMEOUT_MS / 1000)} 秒），已中止本轮；请检查数据库是否可达`,
+                errorCode: 'timeout',
+                pulled: 0,
+                pushed: 0,
+                appliedLocal: false
+              }),
+            OVERALL_SYNC_TIMEOUT_MS
+          )
+        )
+      ])
     } catch (error) {
       return {
         success: false,
