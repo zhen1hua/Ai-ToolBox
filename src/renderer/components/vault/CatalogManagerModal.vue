@@ -65,9 +65,18 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { NButton, NModal, NPopconfirm, NTabPane, NTabs, NTag, NSpace, useMessage } from 'naive-ui'
-import type { VaultCategory, VaultSource } from '@shared/types/vault'
+import type { VaultCategory, VaultProbeAuth, VaultSource } from '@shared/types/vault'
 import { openExternalUrl } from '~/lib/platform/shell'
 import VaultTextInputModal from './VaultTextInputModal.vue'
+
+const AUTH_OPTIONS: { label: string; value: string }[] = [
+  { label: '默认（按平台内置规则，通常是 Bearer）', value: '' },
+  { label: 'Bearer（Authorization: Bearer 密钥）', value: 'bearer' },
+  { label: 'x-api-key 请求头', value: 'x-api-key' },
+  { label: '自定义请求头', value: 'header' },
+  { label: 'Basic 认证（密钥作用户名）', value: 'basic' },
+  { label: '不加认证头（密钥已写在地址里）', value: 'none' }
+]
 
 const props = defineProps<{
   show: boolean
@@ -101,7 +110,15 @@ function changed() {
   emit('changed')
 }
 
-interface PromptField { key: string; label: string; placeholder?: string; initialValue?: string; required?: boolean }
+interface PromptField {
+  key: string
+  label: string
+  placeholder?: string
+  initialValue?: string
+  required?: boolean
+  type?: 'text' | 'select'
+  options?: { label: string; value: string }[]
+}
 type PromptAction = 'addCategory' | 'renameCategory' | 'addSource' | 'editSource'
 const promptShow = ref(false)
 const promptTitle = ref('')
@@ -123,18 +140,36 @@ function openPrompt(action: PromptAction, item?: VaultCategory | VaultSource) {
     promptFields.value = [
       { key: 'name', label: '来源名称', placeholder: '例如 OpenAI' },
       { key: 'url', label: '密钥申请地址（选填）', placeholder: 'https://...', required: false },
-      { key: 'probeUrl', label: '校验接口（选填，{key} 会替换成密钥）', placeholder: 'https://api.example.com/v1/models', required: false }
+      { key: 'probeUrl', label: '校验接口（选填，{key} 会替换成密钥）', placeholder: 'https://api.example.com/v1/models', required: false },
+      { key: 'probeAuth', label: '认证方式', type: 'select', options: AUTH_OPTIONS, initialValue: '', required: false },
+      { key: 'probeHeader', label: '自定义请求头名称（仅“自定义请求头”时生效）', placeholder: 'api-key', required: false }
     ]
   } else {
     promptTitle.value = item?.builtin ? '编辑内置来源' : '编辑来源'
+    const source = item as VaultSource | undefined
     promptFields.value = [
       { key: 'name', label: '来源名称', initialValue: item?.name },
-      { key: 'url', label: '密钥申请地址 / 官网（选填）', placeholder: 'https://...', initialValue: (item as VaultSource | undefined)?.url, required: false },
+      { key: 'url', label: '密钥申请地址 / 官网（选填）', placeholder: 'https://...', initialValue: source?.url, required: false },
       {
         key: 'probeUrl',
         label: '校验接口（选填，{key} 会替换成密钥）',
         placeholder: 'https://api.example.com/v1/models',
-        initialValue: (item as VaultSource | undefined)?.probeUrl,
+        initialValue: source?.probeUrl,
+        required: false
+      },
+      {
+        key: 'probeAuth',
+        label: '认证方式',
+        type: 'select',
+        options: AUTH_OPTIONS,
+        initialValue: source?.probeAuth ?? '',
+        required: false
+      },
+      {
+        key: 'probeHeader',
+        label: '自定义请求头名称（仅“自定义请求头”时生效）',
+        placeholder: 'api-key',
+        initialValue: source?.probeHeader,
         required: false
       }
     ]
@@ -158,18 +193,36 @@ async function handlePrompt(values: Record<string, string>) {
         }
         break
       case 'addSource':
-        await api.addSource({ name, url: values.url?.trim(), probeUrl: values.probeUrl?.trim() })
+        await api.addSource({
+          name,
+          url: values.url?.trim(),
+          probeUrl: values.probeUrl?.trim(),
+          ...(values.probeAuth ? { probeAuth: values.probeAuth as VaultProbeAuth } : {}),
+          ...(values.probeHeader?.trim() ? { probeHeader: values.probeHeader.trim() } : {})
+        })
         message.success('来源已添加')
         break
       case 'editSource': {
         const source = props.sources.find(item => item.id === promptTargetId.value)
-        const patch: { name: string; url: string | undefined; probeUrl: string | undefined } = {
-          name,
-          url: values.url?.trim() || undefined,
-          probeUrl: values.probeUrl?.trim() || undefined
-        }
-        if (name !== source?.name || patch.url !== source?.url || patch.probeUrl !== source?.probeUrl) {
-          await api.updateSource(promptTargetId.value, patch)
+        const nextUrl = values.url?.trim() || undefined
+        const nextProbeUrl = values.probeUrl?.trim() || undefined
+        // 空字符串表示「清空」，与「不修改（undefined）」区分开
+        const nextProbeAuth = (values.probeAuth ?? '') as VaultProbeAuth | ''
+        const nextProbeHeader = values.probeHeader?.trim() || undefined
+        if (
+          name !== source?.name ||
+          nextUrl !== source?.url ||
+          nextProbeUrl !== source?.probeUrl ||
+          nextProbeAuth !== (source?.probeAuth ?? '') ||
+          nextProbeHeader !== source?.probeHeader
+        ) {
+          await api.updateSource(promptTargetId.value, {
+            name,
+            url: nextUrl,
+            probeUrl: nextProbeUrl,
+            probeAuth: nextProbeAuth as VaultProbeAuth,
+            probeHeader: nextProbeHeader
+          })
         }
         break
       }

@@ -15,6 +15,22 @@ export interface VaultCategory {
   order: number
 }
 
+/**
+ * 校验接口的认证方式。
+ * - bearer：Authorization: Bearer {key}（大多数 OpenAI 兼容平台）
+ * - x-api-key：x-api-key: {key}（Anthropic 及其兼容实现）
+ * - header：自定义请求头名，值就是密钥
+ * - basic：HTTP Basic，密钥作为用户名（Stripe 这类）
+ * - none：不加认证头（密钥已经写在地址的 {key} 占位里，如 Gemini）
+ */
+export type VaultProbeAuth = 'bearer' | 'x-api-key' | 'header' | 'basic' | 'none'
+
+export const VAULT_PROBE_AUTHS = ['bearer', 'x-api-key', 'header', 'basic', 'none'] as const
+
+export function isVaultProbeAuth(value: unknown): value is VaultProbeAuth {
+  return typeof value === 'string' && (VAULT_PROBE_AUTHS as readonly string[]).includes(value)
+}
+
 export interface VaultSource {
   id: string
   name: string
@@ -30,6 +46,10 @@ export interface VaultSource {
    * 留空时使用内置规则，内置也没有则视为不支持自动检测。
    */
   probeUrl?: string
+  /** 校验接口的认证方式，留空时用内置规则（通常是 Bearer） */
+  probeAuth?: VaultProbeAuth
+  /** probeAuth 为 header 时的请求头名称，例如 api-key */
+  probeHeader?: string
   order: number
 }
 
@@ -222,6 +242,15 @@ const PRESET_SOURCE_ROWS: readonly PresetSourceRow[] = [
   { id: 'ai360', name: '360 智脑', url: 'https://ai.360.com/platform/apis', probeUrl: 'https://api.360.cn/v1/models' },
   { id: 'siliconflow', name: '硅基流动', url: 'https://cloud.siliconflow.cn/account/ak', probeUrl: 'https://api.siliconflow.cn/v1/user/info' },
   { id: 'modelscope', name: '魔搭 ModelScope', url: 'https://modelscope.cn/my/myaccesstoken', probeUrl: 'https://api-inference.modelscope.cn/v1/models' },
+  { id: 'sensenova', name: '商汤日日新', url: 'https://platform.sensenova.cn/console/api-key', probeUrl: 'https://api.sensenova.cn/v1/llm/models' },
+  { id: 'modelbest', name: '面壁智能 MiniCPM', url: 'https://platform.modelbest.cn', probeUrl: 'https://api.modelbest.cn/v1/models' },
+  { id: 'internlm', name: '书生浦语 InternLM', url: 'https://internlm.intern-ai.org.cn', probeUrl: 'https://internlm.intern-ai.org.cn/api/v1/models' },
+  { id: 'mobvoi', name: '出门问问', url: 'https://openapi.mobvoi.com', probeUrl: 'https://openapi.mobvoi.com/v1/models' },
+  { id: 'tiangong', name: '昆仑万维天工', url: 'https://model-platform.tiangong.cn' },
+  { id: 'langboat', name: '澜舟科技', url: 'https://www.langboat.com' },
+  { id: 'pangu', name: '华为盘古', url: 'https://www.huaweicloud.com/product/pangu.html' },
+  { id: 'bluelm', name: 'vivo 蓝心', url: 'https://developers.vivo.com' },
+  { id: 'milm', name: '小米大模型', url: 'https://dev.mi.com' },
   { id: 'openrouter', name: 'OpenRouter', url: 'https://openrouter.ai/settings/keys', probeUrl: 'https://openrouter.ai/api/v1/key', pattern: COMMON_SECRET_PATTERN.openrouter },
   { id: 'groq', name: 'Groq', url: 'https://console.groq.com/keys', probeUrl: 'https://api.groq.com/openai/v1/models', pattern: COMMON_SECRET_PATTERN.groq },
   { id: 'mistral', name: 'Mistral AI', url: 'https://console.mistral.ai/api-keys', probeUrl: 'https://api.mistral.ai/v1/models' },

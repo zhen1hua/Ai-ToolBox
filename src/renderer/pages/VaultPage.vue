@@ -139,6 +139,7 @@
 
     <div class="vault-page__hint">
       密钥值加密保存在本机，来源平台始终显示；复制后 15 秒自动清空剪贴板。请勿在备注中粘贴密钥本身。
+      测试只调用各平台的只读接口，不消耗额度；小厂商或自建中转站可在「分类与来源管理」里填写校验接口与认证方式。
     </div>
 
     <SecretFormModal
@@ -339,6 +340,9 @@ function checkTitle(secret: VaultSecret): string {
   if (!check) return ''
   const lines = [formatDateTime(check.at), check.message]
   if (check.balance) lines.push(`余额：${formatBalance(check.balance)}`)
+  if (check.status === 'error' || check.status === 'unsupported') {
+    lines.push('可在「分类与来源管理」里修改该来源的校验接口与认证方式')
+  }
   return lines.filter(Boolean).join('\n')
 }
 

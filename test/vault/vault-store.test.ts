@@ -252,6 +252,27 @@ describe('密钥存储服务', () => {
     expect(cleared.probeUrl).toBeUndefined()
   })
 
+  it('来源可保存认证方式与自定义请求头名，非法值被忽略/拒绝', async () => {
+    const source = await store.addSource({
+      name: '自建网关 3',
+      probeUrl: 'https://gw.example.com/v1/models',
+      probeAuth: 'header',
+      probeHeader: 'X-Api-Key'
+    })
+    expect(source.probeAuth).toBe('header')
+    expect(source.probeHeader).toBe('X-Api-Key')
+
+    await expect(store.updateSource(source.id, { probeHeader: 'bad header' })).rejects.toThrow('请求头名称')
+
+    // 传空字符串表示清除认证方式（回落到内置规则 / Bearer）
+    const cleared = await store.updateSource(source.id, { probeAuth: '' })
+    expect(cleared.probeAuth).toBeUndefined()
+
+    // 非法认证方式被忽略，不会写进文件
+    const ignored = await store.updateSource(source.id, { probeAuth: 'whatever' })
+    expect(ignored.probeAuth).toBeUndefined()
+  })
+
   it('探测输入带上来源的校验地址与明文', async () => {
     const source = await store.addSource({ name: '自建网关 2', probeUrl: 'https://gw.example.com/models' })
     const secret = await store.addSecret({ name: 'X', categoryId: 'llm', sourceId: source.id, value: SECRET })

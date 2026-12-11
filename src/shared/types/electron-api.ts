@@ -31,6 +31,7 @@ import type {
 import type {
   VaultCategory,
   VaultClipboardCandidate,
+  VaultProbeAuth,
   VaultProbeResult,
   VaultSecret,
   VaultSecretInput,
@@ -843,8 +844,8 @@ export default interface ElectronApi {
     addCategory: (name: string) => Promise<VaultCategory>
     updateCategory: (id: string, patch: { name?: string; hidden?: boolean }) => Promise<VaultCategory>
     deleteCategory: (id: string) => Promise<void>
-    addSource: (input: { name: string; url?: string; note?: string; probeUrl?: string }) => Promise<VaultSource>
-    updateSource: (id: string, patch: { name?: string; url?: string; hidden?: boolean; note?: string; pattern?: string; probeUrl?: string }) => Promise<VaultSource>
+    addSource: (input: { name: string; url?: string; note?: string; probeUrl?: string; probeAuth?: VaultProbeAuth; probeHeader?: string }) => Promise<VaultSource>
+    updateSource: (id: string, patch: { name?: string; url?: string; hidden?: boolean; note?: string; pattern?: string; probeUrl?: string; probeAuth?: VaultProbeAuth; probeHeader?: string }) => Promise<VaultSource>
     deleteSource: (id: string) => Promise<void>
     getClipboardWatchEnabled: () => Promise<boolean>
     setClipboardWatchEnabled: (enabled: boolean) => Promise<boolean>

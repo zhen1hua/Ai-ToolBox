@@ -18,6 +18,7 @@ import {
   isSecretProbeStatus,
   isValidPattern,
   isValidSecretName,
+  isVaultProbeAuth,
   type VaultCategory,
   type VaultSecret,
   type VaultSecretCheck,
@@ -114,6 +115,8 @@ function mergePresetSources(existing: VaultSource[]): VaultSource[] {
       note: current.note ?? preset.note,
       pattern: current.pattern ?? preset.pattern,
       probeUrl: current.probeUrl ?? preset.probeUrl,
+      probeAuth: current.probeAuth ?? preset.probeAuth,
+      probeHeader: current.probeHeader ?? preset.probeHeader,
       order: preset.order
     }
   })
@@ -158,6 +161,8 @@ function normalizeFile(raw: unknown): VaultFile {
       note: typeof item.note === 'string' ? item.note : undefined,
       pattern: typeof item.pattern === 'string' && item.pattern.length > 0 && item.pattern.length <= 512 ? item.pattern : undefined,
       probeUrl: typeof item.probeUrl === 'string' && item.probeUrl.length > 0 && item.probeUrl.length <= 1024 ? item.probeUrl : undefined,
+      probeAuth: isVaultProbeAuth(item.probeAuth) ? item.probeAuth : undefined,
+      probeHeader: typeof item.probeHeader === 'string' && item.probeHeader.length > 0 && item.probeHeader.length <= 64 ? item.probeHeader : undefined,
       order: typeof item.order === 'number' ? item.order : 999
     })).filter(item => item.id && item.name)
   }
@@ -380,7 +385,14 @@ export class VaultStore {
    * 探测用：一次性取出来源、校验地址与明文，供主进程内的 secret-probe 使用。
    * 明文只在这里短暂停留，绝不返回渲染进程。
    */
-  async getProbeInput(id: string): Promise<{ id: string; sourceId: string; probeUrl?: string; value: string }> {
+  async getProbeInput(id: string): Promise<{
+    id: string
+    sourceId: string
+    probeUrl?: string
+    probeAuth?: VaultSource['probeAuth']
+    probeHeader?: string
+    value: string
+  }> {
     const file = await this.readFile()
     const record = file.secrets.find(item => item.id === id)
     if (!record) throw new Error('密钥不存在')
@@ -389,6 +401,8 @@ export class VaultStore {
       id: record.id,
       sourceId: record.sourceId,
       probeUrl: source?.probeUrl,
+      probeAuth: source?.probeAuth,
+      probeHeader: source?.probeHeader,
       value: decryptSecretValue(record.encrypted, await this.getKey())
     }
   }
@@ -467,7 +481,7 @@ export class VaultStore {
     await this.writeFile({ ...file, categories: file.categories.filter(item => item.id !== id) })
   }
 
-  async addSource(input: { name: unknown; url?: string; note?: string; probeUrl?: string }): Promise<VaultSource> {
+  async addSource(input: { name: unknown; url?: string; note?: string; probeUrl?: string; probeAuth?: unknown; probeHeader?: string }): Promise<VaultSource> {
     if (!isNonEmptyName(input?.name)) throw new Error('来源名称不能为空且不能超过 64 字符')
     const name = input.name.trim()
     const file = await this.readFile()
@@ -480,13 +494,15 @@ export class VaultStore {
       url: typeof input.url === 'string' && input.url.trim() ? input.url.trim() : undefined,
       note: typeof input.note === 'string' && input.note.trim() ? input.note.trim() : undefined,
       probeUrl: typeof input.probeUrl === 'string' && input.probeUrl.trim() ? input.probeUrl.trim() : undefined,
+      probeAuth: isVaultProbeAuth(input.probeAuth) ? input.probeAuth : undefined,
+      probeHeader: typeof input.probeHeader === 'string' && input.probeHeader.trim() ? input.probeHeader.trim() : undefined,
       order: Math.max(0, ...file.sources.map(item => item.order)) + 10
     }
     await this.writeFile({ ...file, sources: [...file.sources, source] })
     return source
   }
 
-  async updateSource(id: string, patch: { name?: unknown; url?: unknown; hidden?: unknown; note?: unknown; probeUrl?: unknown }): Promise<VaultSource> {
+  async updateSource(id: string, patch: { name?: unknown; url?: unknown; hidden?: unknown; note?: unknown; probeUrl?: unknown; probeAuth?: unknown; probeHeader?: unknown }): Promise<VaultSource> {
     const file = await this.readFile()
     const index = file.sources.findIndex(item => item.id === id)
     if (index < 0) throw new Error('来源不存在')
@@ -501,12 +517,19 @@ export class VaultStore {
       typeof value === 'string' && value.trim() ? value.trim() : undefined
     const probeUrl = patch.probeUrl === undefined ? old.probeUrl : cleanOptional(patch.probeUrl)
     if (probeUrl && !/^https?:\/\//i.test(probeUrl)) throw new Error('校验接口地址必须以 http:// 或 https:// 开头')
+    const probeAuth = patch.probeAuth === undefined
+      ? old.probeAuth
+      : (isVaultProbeAuth(patch.probeAuth) ? patch.probeAuth : undefined)
+    const probeHeader = patch.probeHeader === undefined ? old.probeHeader : cleanOptional(patch.probeHeader)
+    if (probeHeader && !/^[A-Za-z0-9._-]{1,64}$/.test(probeHeader)) throw new Error('请求头名称只能包含字母、数字、点、下划线和短横线')
     const updated: VaultSource = {
       ...old,
       name,
       url: patch.url === undefined ? old.url : cleanOptional(patch.url),
       note: patch.note === undefined ? old.note : cleanOptional(patch.note),
       probeUrl,
+      probeAuth,
+      probeHeader,
       hidden: patch.hidden === undefined ? old.hidden : patch.hidden === true
     }
     const sources = [...file.sources]

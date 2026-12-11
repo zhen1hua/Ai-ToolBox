@@ -28,7 +28,13 @@ export function registerVaultIpcHandlers(): void {
   ipcMain.handle('vault:secret:probe', async (_event, id: string) => {
     const input = await vaultStore.getProbeInput(id)
     const check = await probeSecretValue(
-      { sourceId: input.sourceId, probeUrl: input.probeUrl, value: input.value },
+      {
+        sourceId: input.sourceId,
+        probeUrl: input.probeUrl,
+        probeAuth: input.probeAuth,
+        probeHeader: input.probeHeader,
+        value: input.value
+      },
       { fetchImpl: probeFetch }
     )
     await vaultStore.setSecretCheck(id, check)

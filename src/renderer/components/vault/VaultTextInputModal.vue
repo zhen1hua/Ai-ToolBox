@@ -2,7 +2,13 @@
   <NModal v-model:show="visible" preset="card" :title="title" style="width: 460px; max-width: 92vw" :mask-closable="false">
     <div v-for="field in fields" :key="field.key" class="vault-prompt-row">
       <label class="vault-prompt-label">{{ field.label }}<span v-if="field.required !== false"> *</span></label>
-      <NInput v-model:value="values[field.key]" :placeholder="field.placeholder" :maxlength="128" />
+      <NSelect
+        v-if="field.type === 'select'"
+        v-model:value="values[field.key]"
+        :options="field.options ?? []"
+        :placeholder="field.placeholder"
+      />
+      <NInput v-else v-model:value="values[field.key]" :placeholder="field.placeholder" :maxlength="128" />
     </div>
     <template #footer>
       <NSpace justify="end">
@@ -15,7 +21,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { NButton, NInput, NModal, NSpace, useMessage } from 'naive-ui'
+import { NButton, NInput, NModal, NSelect, NSpace, useMessage } from 'naive-ui'
 
 interface Field {
   key: string
@@ -23,6 +29,9 @@ interface Field {
   placeholder?: string
   initialValue?: string
   required?: boolean
+  /** select 时配合 options 使用 */
+  type?: 'text' | 'select'
+  options?: { label: string; value: string }[]
 }
 
 const props = defineProps<{

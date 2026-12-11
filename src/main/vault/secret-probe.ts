@@ -12,7 +12,12 @@
  * 本模块只做「只读校验」：一律调用列表 / 账号 / 余额接口，绝不发起推理请求，测试本身不消耗额度。
  * 明文密钥只在主进程内存里短暂存在，不落盘、不打日志，对外文案一律脱敏。
  */
-import type { SecretProbeStatus, VaultSecretBalance, VaultSecretCheck } from '@shared/types/vault'
+import type {
+  SecretProbeStatus,
+  VaultProbeAuth,
+  VaultSecretBalance,
+  VaultSecretCheck
+} from '@shared/types/vault'
 
 export type ProbeFetch = (url: string, init?: RequestInit) => Promise<Response>
 
@@ -20,6 +25,10 @@ export interface ProbeRequest {
   sourceId: string
   /** 该来源自定义的校验地址，支持 {key} 占位；为空时用内置规则 */
   probeUrl?: string
+  /** 该来源指定的认证方式；为空时用内置规则 */
+  probeAuth?: VaultProbeAuth
+  /** probeAuth 为 header 时的请求头名称 */
+  probeHeader?: string
   /** 密钥明文，调用方负责从密钥库解密后传入 */
   value: string
 }
@@ -139,6 +148,10 @@ const PROBES: Record<string, ProbeSpec> = {
   spark: { url: 'https://spark-api-open.xf-yun.com/v1/models' },
   ai360: { url: 'https://api.360.cn/v1/models' },
   modelscope: { url: 'https://api-inference.modelscope.cn/v1/models' },
+  sensenova: { url: 'https://api.sensenova.cn/v1/llm/models' },
+  modelbest: { url: 'https://api.modelbest.cn/v1/models' },
+  internlm: { url: 'https://internlm.intern-ai.org.cn/api/v1/models' },
+  mobvoi: { url: 'https://openapi.mobvoi.com/v1/models' },
   groq: { url: 'https://api.groq.com/openai/v1/models' },
   mistral: { url: 'https://api.mistral.ai/v1/models' },
   xai: { url: 'https://api.x.ai/v1/models' },
@@ -407,12 +420,38 @@ function buildTarget(request: ProbeRequest, key: string): ProbeTarget | null {
     Accept: 'application/json',
     'User-Agent': 'xiaoma-guohe-vault'
   }
+  // 用户显式指定的认证方式优先；否则内置平台用自己的方式，其余 Bearer
   const auth = spec?.auth?.(key)
-  // 内置平台按各自方式认证（x-api-key / Basic / Bot ...），其余一律 Bearer
-  if (auth) Object.assign(headers, auth)
-  else headers.Authorization = `Bearer ${key}`
+  if (request.probeAuth) {
+    applyAuth(headers, request.probeAuth, key, request.probeHeader)
+  } else if (auth) {
+    Object.assign(headers, auth)
+  } else {
+    headers.Authorization = `Bearer ${key}`
+  }
 
   return { url, headers }
+}
+
+function applyAuth(headers: Record<string, string>, mode: VaultProbeAuth, key: string, headerName?: string): void {
+  const name = (headerName ?? '').trim()
+  switch (mode) {
+    case 'x-api-key':
+      headers['x-api-key'] = key
+      break
+    case 'header':
+      headers[name || 'api-key'] = key
+      break
+    case 'basic':
+      headers.Authorization = `Basic ${Buffer.from(`${key}:`, 'utf8').toString('base64')}`
+      break
+    case 'none':
+      // 密钥已经通过 URL 里的 {key} 传入，例如 Gemini
+      break
+    case 'bearer':
+    default:
+      headers.Authorization = `Bearer ${key}`
+  }
 }
 
 /**

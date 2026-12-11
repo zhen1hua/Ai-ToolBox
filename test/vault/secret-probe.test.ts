@@ -162,4 +162,65 @@ describe('probeSecretValue', () => {
     expect(result.status).toBe('invalid')
     expect(spy).not.toHaveBeenCalled()
   })
+
+  it('来源可指定认证方式，覆盖内置规则', async () => {
+    const { fetchImpl, calls } = stubFetch(200, '{}')
+    await probeSecretValue(
+      { sourceId: 'anthropic', value: 'sk-ant-abc', probeAuth: 'bearer' },
+      { fetchImpl }
+    )
+    const headers = calls[0].init?.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer sk-ant-abc')
+    expect(headers['x-api-key']).toBeUndefined()
+    expect(headers['anthropic-version']).toBeUndefined()
+  })
+
+  it('支持自定义请求头认证', async () => {
+    const { fetchImpl, calls } = stubFetch(200, '{}')
+    await probeSecretValue(
+      {
+        sourceId: 'custom-gw',
+        probeUrl: 'https://gw.example.com/v1/models',
+        probeAuth: 'header',
+        probeHeader: 'X-Api-Key',
+        value: 'secret-123'
+      },
+      { fetchImpl }
+    )
+    const headers = calls[0].init?.headers as Record<string, string>
+    expect(headers['X-Api-Key']).toBe('secret-123')
+    expect(headers.Authorization).toBeUndefined()
+  })
+
+  it('支持「不加认证头」模式，密钥只放在地址里', async () => {
+    const { fetchImpl, calls } = stubFetch(200, '{}')
+    await probeSecretValue(
+      {
+        sourceId: 'custom-gw',
+        probeUrl: 'https://gw.example.com/v1beta/models?key={key}',
+        probeAuth: 'none',
+        value: 'AIza-plain'
+      },
+      { fetchImpl }
+    )
+    expect(calls[0].url).toBe('https://gw.example.com/v1beta/models?key=AIza-plain')
+    const headers = calls[0].init?.headers as Record<string, string>
+    expect(headers.Authorization).toBeUndefined()
+  })
+
+  it('支持 Basic 认证（密钥作为用户名）', async () => {
+    const { fetchImpl, calls } = stubFetch(200, '{}')
+    await probeSecretValue(
+      { sourceId: 'custom-gw', probeUrl: 'https://gw.example.com/v1/balance', probeAuth: 'basic', value: 'sk_live_x' },
+      { fetchImpl }
+    )
+    const headers = calls[0].init?.headers as Record<string, string>
+    expect(headers.Authorization).toBe(`Basic ${Buffer.from('sk_live_x:').toString('base64')}`)
+  })
+
+  it('商汤等小厂商使用各自的模型列表接口', async () => {
+    const { fetchImpl, calls } = stubFetch(200, '{}')
+    await probeSecretValue({ sourceId: 'sensenova', value: 'sk-sensenova' }, { fetchImpl })
+    expect(calls[0].url).toBe('https://api.sensenova.cn/v1/llm/models')
+  })
 })
