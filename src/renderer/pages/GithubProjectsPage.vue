@@ -964,8 +964,8 @@ onMounted(async () => {
           <span class="github-nav__name">{{ opt.label }}</span>
         </div>
 
-        <!-- 分隔线 -->
-        <div class="github-nav__divider" aria-hidden="true">----------------</div>
+        <!-- 分隔线：与密钥库侧边栏一致，用 1px dashed 边框，宽度随容器自适应 -->
+        <div class="github-nav__divider" role="separator" />
 
         <!-- 标签区：全部标签 / 各标签 -->
         <div class="github-nav__group">标签 <span class="github-nav__group-count">{{ tagOptions.length }}</span></div>
@@ -1497,15 +1497,10 @@ onMounted(async () => {
     white-space: nowrap;
   }
   &__divider {
-    padding: 8px 4px;
-    margin: 4px 0;
-    font-size: 10px;
-    letter-spacing: 1px;
-    color: var(--content-tertiary);
-    opacity: 0.5;
-    overflow: hidden;
-    white-space: nowrap;
-    user-select: none;
+    /* 与密钥库（VaultPage .vault-nav__divider）同一写法：边框画线，宽度跟着容器走，
+       不再用固定数量的减号字符去凑长度 */
+    margin: 10px 2px;
+    border-top: 1px dashed var(--border-strong);
   }
 }
 
