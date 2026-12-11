@@ -41,6 +41,7 @@ import {
   type SafeStorageLike
 } from '../cloud/storage-config-secrets'
 import { decryptSecretValue, encryptSecretValue, generateMasterKey, isValidMasterKey } from './crypto'
+import { decryptSecretEnvelope, encryptSecretEnvelope } from '../security/storage-resilient'
 
 const DATA_FILE = 'vault.json'
 const KEY_FILE = 'master-key.enc'
@@ -305,8 +306,15 @@ export class VaultStore {
     let keyHex: string | null = null
     try {
       const encoded = await fsp.readFile(this.keyPath, 'utf8')
-      keyHex = store.decryptString(Buffer.from(encoded.trim(), 'base64'))
+      // 双信封（safeStorage + 机器密钥兜底）：Local State 重置后仍能从机器密钥信封恢复，
+      // 避免像 3.2.41 那样「系统密钥一变，整个密钥库读不出来」
+      const decoded = decryptSecretEnvelope(encoded.trim(), store)
+      if (decoded.value === null) {
+        throw new Error(`主密钥文件损坏或系统密钥已变化，请重新设置：${decoded.reason || '无法解密'}`)
+      }
+      keyHex = decoded.value
     } catch (error) {
+      if (error instanceof Error && error.message.startsWith('主密钥文件')) throw error
       const code = (error as NodeJS.ErrnoException).code
       if (code !== 'ENOENT') {
         throw new Error(`主密钥文件损坏或系统密钥已变化，请重新设置：${error instanceof Error ? error.message : String(error)}`)
@@ -317,7 +325,7 @@ export class VaultStore {
     if (!keyHex) {
       keyHex = generateMasterKey()
       await this.ensureDir()
-      const encoded = store.encryptString(keyHex).toString('base64')
+      const encoded = encryptSecretEnvelope(keyHex, store)
       await fsp.writeFile(this.keyPath, encoded, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
     }
     this.cachedKey = keyHex

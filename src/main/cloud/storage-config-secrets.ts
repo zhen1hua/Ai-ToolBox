@@ -9,6 +9,11 @@
 
 import { safeStorage } from 'electron';
 import type { CloudStorageConfig } from '@shared/types/cloud-backup';
+import {
+  decryptSecretEnvelope,
+  encryptSecretEnvelope,
+  type SecretEnvelopeResult
+} from '../security/storage-resilient';
 
 export const ENCRYPTED_PASSWORD_FIELD = 'passwordEncrypted';
 
@@ -130,14 +135,14 @@ export function decodeStoredStorageConfigs(
         if (id) undecryptablePasswords.set(id, encrypted);
         return { ...rest, password: '' } as unknown as CloudStorageConfig;
       }
-      try {
-        const password = store.decryptString(Buffer.from(encrypted, 'base64'));
-        return { ...rest, password } as unknown as CloudStorageConfig;
-      } catch (error) {
-        logger(`WebDAV 密码解密失败，需要重新填写密码：${error instanceof Error ? error.message : String(error)}`);
-        if (id) undecryptablePasswords.set(id, encrypted);
-        return { ...rest, password: '' } as unknown as CloudStorageConfig;
+      // 双信封（safeStorage + 机器密钥兜底）：系统密钥变化后仍能从机器密钥信封恢复
+      const decoded: SecretEnvelopeResult = decryptSecretEnvelope(encrypted, store);
+      if (decoded.value !== null) {
+        return { ...rest, password: decoded.value } as unknown as CloudStorageConfig;
       }
+      logger(`WebDAV 密码解密失败，需要重新填写密码：${decoded.reason || '无法解密'}`);
+      if (id) undecryptablePasswords.set(id, encrypted);
+      return { ...rest, password: '' } as unknown as CloudStorageConfig;
     }
 
     if (typeof rest.password === 'string' && rest.password) {
@@ -183,7 +188,8 @@ export function encodeStorageConfigsForDisk(
     }
 
     try {
-      const encrypted = store.encryptString(password).toString('base64');
+      // 双信封：safeStorage 正常路径 + 机器密钥兜底，系统密钥变化后密码仍可恢复
+      const encrypted = encryptSecretEnvelope(password, store);
       return { ...withoutPassword, [ENCRYPTED_PASSWORD_FIELD]: encrypted };
     } catch (error) {
       logger(`WebDAV 密码加密失败，以明文保存：${error instanceof Error ? error.message : String(error)}`);

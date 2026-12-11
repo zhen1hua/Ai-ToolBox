@@ -11,12 +11,17 @@
  */
 
 import * as path from 'path';
+import * as fs from 'fs';
 import { app } from 'electron';
 import { fsService } from './fs-service';
 import {
   getPasswordEncryptionUnavailableReason,
   resolveSafeStorage
 } from '../cloud/storage-config-secrets';
+import {
+  decryptSecretEnvelope,
+  encryptSecretEnvelope
+} from '../security/storage-resilient';
 
 const PASSWORD_FILE = 'backup-password.enc';
 
@@ -46,32 +51,27 @@ export class BackupPasswordService {
 
   hasStoredPassword(): boolean {
     try {
-      // 用同步方式只为判断存在性；真正读取在 getPassword 里。
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const fs = require('fs') as typeof import('fs');
       return fs.existsSync(this.filePath);
     } catch {
       return false;
     }
   }
 
-  /** 读取本机口令。未设置返回 null；加密不可用或文件损坏时抛错。 */
+  /** 读取本机口令。未设置返回 null；两个信封都解不开时抛错。 */
   async getPassword(): Promise<string | null> {
     if (!this.hasStoredPassword()) return null;
+    // 双信封（safeStorage + 机器密钥兜底）：Local State 重置后仍可从机器密钥恢复，
+    // 避免「备份口令文件损坏或密钥已变化」导致自动备份失效
     const store = resolveSafeStorage();
-    const reason = getPasswordEncryptionUnavailableReason(store);
-    if (reason || !store) {
-      throw new Error(`无法读取备份口令：${reason || '系统加密不可用'}`);
+    const encoded = await fsService.readFile(this.filePath);
+    const decoded = decryptSecretEnvelope(encoded.trim(), store);
+    if (decoded.value === null) {
+      throw new Error(`备份口令文件损坏或密钥已变化，请重新设置：${decoded.reason || '无法解密'}`);
     }
-    try {
-      const encoded = await fsService.readFile(this.filePath);
-      return store.decryptString(Buffer.from(encoded.trim(), 'base64'));
-    } catch (error) {
-      throw new Error(`备份口令文件损坏或密钥已变化，请重新设置：${error instanceof Error ? error.message : String(error)}`);
-    }
+    return decoded.value;
   }
 
-  /** 设置本机口令：用 safeStorage 加密后写独立文件。 */
+  /** 设置本机口令：双信封加密后写独立文件。 */
   async setPassword(password: string): Promise<BackupPasswordStatus> {
     if (typeof password !== 'string' || password.trim().length < 6) {
       throw new Error('备份口令至少需要 6 个字符');
@@ -81,7 +81,7 @@ export class BackupPasswordService {
     if (reason || !store) {
       throw new Error(`当前系统无法安全保存备份口令：${reason || '系统加密不可用'}`);
     }
-    const encoded = store.encryptString(password).toString('base64');
+    const encoded = encryptSecretEnvelope(password, store);
     await fsService.writeFile(this.filePath, encoded);
     return this.getStatus();
   }
@@ -89,8 +89,6 @@ export class BackupPasswordService {
   /** 清除本机口令（跨机恢复或换口令时用）。 */
   async clearPassword(): Promise<BackupPasswordStatus> {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const fs = require('fs') as typeof import('fs');
       if (fs.existsSync(this.filePath)) fs.unlinkSync(this.filePath);
     } catch (error) {
       throw new Error(`清除备份口令失败：${error instanceof Error ? error.message : String(error)}`);

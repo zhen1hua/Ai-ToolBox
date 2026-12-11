@@ -13,6 +13,10 @@ import {
   resolveSafeStorage,
   type SafeStorageLike,
 } from '../cloud/storage-config-secrets';
+import {
+  decryptSecretEnvelope,
+  encryptSecretEnvelope,
+} from '../security/storage-resilient';
 import type {
   MysqlSyncConfig,
   MysqlSyncConfigInput,
@@ -188,31 +192,18 @@ export class MysqlSyncConfigStore {
   }
 
   private writePasswordToRecord(record: Record<string, unknown>, password: string): void {
-    if (this.safeStorage) {
-      try {
-        if (this.safeStorage.isEncryptionAvailable()) {
-          record[ENCRYPTED_PASSWORD_FIELD] = this.safeStorage.encryptString(password).toString('base64');
-          return;
-        }
-        this.logger('系统安全存储不可用，MySQL 同步密码以明文保存');
-      } catch (error) {
-        this.logger(`MySQL 同步密码加密失败，以明文保存：${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    record.password = password;
+    // 双信封（safeStorage + 机器密钥兜底）：Local State 重置后密码仍可恢复，
+    // 不再出现「重装/系统密钥变化后数据库密码全部重填」
+    record[ENCRYPTED_PASSWORD_FIELD] = encryptSecretEnvelope(password, this.safeStorage);
   }
 
   private decrypt(encrypted: string): string | null {
-    if (!this.safeStorage) {
-      this.logger('配置文件里的 MySQL 同步密码是加密的，但系统安全存储不可用，需要重新填写密码');
-      return null;
-    }
-    try {
-      return this.safeStorage.decryptString(Buffer.from(encrypted, 'base64'));
-    } catch (error) {
-      this.logger(`MySQL 同步密码解密失败，需要重新填写：${error instanceof Error ? error.message : String(error)}`);
-      return null;
-    }
+    const decoded = decryptSecretEnvelope(encrypted, this.safeStorage);
+    if (decoded.value !== null) return decoded.value;
+    this.logger(
+      `MySQL 同步密码解密失败，需要重新填写：${decoded.reason || '无法解密'}`
+    );
+    return null;
   }
 
   /** 先写临时文件再改名；文件只允许当前用户读写 */

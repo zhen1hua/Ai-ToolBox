@@ -707,3 +707,27 @@ node:crypto 实现（PBKDF2-SHA256 + AES-256-GCM，密文格式 `enc:v1:` + base
 
 **定位手段**（断言是原生 abort，拿不到 JS 栈）：临时包装 `globalThis.crypto.subtle`
 的 encrypt/decrypt/deriveKey，把 `new Error().stack` 打进 stderr，打包后复现即可看到调用点。
+
+### 12.5 safeStorage 钥匙层丢失 ≠ 密钥丢失本身：所有 safeStorage 落盘点必须走双信封
+
+**现象**：3.2.41 覆盖安装后，密钥库里已保存的密钥、MySQL 连接密码全部解不开。
+用户确认未删 userData（Local State 还在），但 Chromium os_crypt 的解密钥匙
+失效——safeStorage 的 `v10` 密文由「Local State 里 DPAPI 包裹的钥匙」加密，
+任何导致该钥匙重置的因素（Local State 损坏/被安全软件清理/系统账户 SID 变化等）
+都会让**所有** safeStorage 密文永久不可解，且解密不抛错、只是返回空串。
+
+**教训一：safeStorage 不是可靠的持久加密层**。它依赖 userData/Local State 里
+DPAPI 链条，链条断 = 数据全丢。这层「钥匙」比数据本身脆弱得多。
+
+**正确做法（3.2.42 起）**：`src/main/security/storage-resilient.ts` 双信封——
+存 `{v:1, ss(safeStorage密文), mk(机器密钥 AES-256-GCM 密文)}`，机器密钥由
+`~/.xiaoma-guohe/machine-id.txt`（与 userData 解耦）+ scrypt 派生。解密时先试 ss、
+失败落 mk，都不行再退 legacy（裸 base64）。所有 safeStorage 落盘点必须走它：
+vault 主密钥、MySQL 密码、WebDAV 密码、备份口令。
+
+**教训二：调用点必须显式传 store**。helper 的默认 store 走 `resolveStore()`，
+electron 测试 mock 的 `decryptString` 返回空串而非抛错，会让「解密失败」静默
+变成 `via:'ss'` + 空字符串——全部调用点显式传入注入的 store，禁止依赖默认值。
+
+**教训三：判断此类问题的依据**。旧格式密文解出空串/报错 + 用户未删数据目录
+→ safeStorage 钥匙层失效，数据不可恢复（没有旧钥匙），只能重录 + 上双信封防复发。

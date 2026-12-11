@@ -179,15 +179,19 @@ describe('云存储配置文件里的 WebDAV 密码', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('系统钥匙串 / 密钥环不可用'))
   })
 
-  it('加密出错时退回明文，不让保存失败', async () => {
+  it('加密出错时以机器密钥信封保存，不让保存失败也不再落明文', async () => {
     electronMock.state.failEncrypt = true
     const { id, createdAt, updatedAt, ...input } = webdavConfig()
 
     const added = await invoke('cloud:add-storage-config', input)
 
     expect(added.success).toBe(true)
-    expect(readRecords()[0]).toMatchObject({ password: SECRET })
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('WebDAV 密码加密失败'))
+    // safeStorage 加密失败 → 兜底信封（mk）仍然保存成功，配置文件里没有明文
+    expect(readRecords()[0]).not.toMatchObject({ password: SECRET })
+    const envelope = JSON.parse(String(readRecords()[0][ENCRYPTED_PASSWORD_FIELD]))
+    expect(envelope.v).toBe(1)
+    expect(envelope.mk).toBeTruthy()
+    expect(readFile()).not.toContain(SECRET)
   })
 
   it('密文解不开时配置照常加载（密码为空），保存其他配置时保留原来的密文', async () => {
