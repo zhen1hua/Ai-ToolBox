@@ -93,11 +93,6 @@ export const SETTINGS_SYNC_REGISTRY: readonly SettingsSyncEntry[] = Object.freez
     ],
     source: ['src/main/electron/preferences-manager.ts', 'src/renderer/lib/platform/preferences.ts']
   }),
-  entry('backup-password', '备份口令', 'device-local', 'userData-json', 'file:backup-password.enc', {
-    secretFields: ['*'],
-    reason: '自动备份靠本机口令解密；跨机恢复由用户导入时手动输入，不随设置同步',
-    source: ['src/main/data/backup-password-service.ts']
-  }),
   entry('workbuddy-account', '账号偏好', 'device-local', 'userData-json', 'file:workbuddy-account.json', {
     reason: '本机选中的登录账号，账号本身由本机凭据管理',
     source: ['src/main/electron/workbuddy-store-ipc.ts']

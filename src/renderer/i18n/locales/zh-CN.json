@@ -480,9 +480,12 @@
     "backupPasswordSaved": "备份口令已设置",
     "backupPasswordSaveFailed": "保存备份口令失败",
     "backupPasswordCleared": "已清除本机备份口令",
-    "backupPasswordRequiredToBackup": "备份包含 AI 配置，请先设置备份口令以加密 API Key。",
+    "backupPasswordRequiredToBackup": "备份包含 AI 配置，需先设置访问密码并解锁应用，以加密 API Key。",
     "mobileEncryptedNotSupported": "这份备份已加密，请在电脑版输入口令后导入。",
-    "importIncludesConnections": "这份备份还包含 {count} 项连接配置（数据库、WebDAV、模型 API Key 等），导入后会用备份里的值覆盖本机设置。"
+    "importIncludesConnections": "这份备份还包含 {count} 项连接配置（数据库、WebDAV、模型 API Key 等），导入后会用备份里的值覆盖本机设置。",
+    "backupPasswordUsesAppLock": "沿用访问密码",
+    "backupPasswordNeedsAppLock": "未设置访问密码",
+    "backupPasswordHintUnified": "加密口令与安全设置中的访问密码一致。多端同步需使用相同的访问密码才能互相解密；本机数据不受改密码影响。"
   },
   "dataManagement": {
     "aiConfigCount": "{count} 个",
@@ -2278,7 +2281,8 @@
       "disabled": "应用锁已关闭",
       "passwordChanged": "密码已修改",
       "scopeNote": "未解锁时「提示词」和「密钥库」不可用，其余功能仍可正常使用。",
-      "recoveryNote": "本应用不收集手机号或邮箱，忘记密码只能用恢复码找回；恢复码也丢失时，只能重置应用锁（会清空密钥）。"
+      "recoveryNote": "本应用不收集手机号或邮箱，忘记密码只能用恢复码找回；恢复码也丢失时，只能重置应用锁（会清空密钥）。",
+      "passwordChangedSyncHint": "访问密码已更改。其他设备需改成同一新密码，才能解密之后同步的数据；本机数据不受影响。"
     }
   }
 }

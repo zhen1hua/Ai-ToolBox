@@ -254,6 +254,9 @@ async function submitModal(): Promise<void> {
         return
       }
       message.success(t('appLock.settings.passwordChanged'))
+      // 主口令即端到端加密口令：改密码后其他设备须改成同一新密码才能解密同步数据。
+      // 本机数据不受影响（用密钥库主密钥加密，与口令无关）。
+      message.info(t('appLock.settings.passwordChangedSyncHint'), { duration: 8000, closable: true })
       closeModal()
       return
     }

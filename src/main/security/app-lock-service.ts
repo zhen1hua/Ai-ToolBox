@@ -112,6 +112,24 @@ export class AppLockService {
   /** 本次进程内是否已解锁；重启（新进程）即回到 false */
   private sessionUnlocked = false
 
+  /**
+   * 解锁会话里的主口令（内存缓存，绝不写盘）。
+   *
+   * 这是「一个口令两用」的关键：应用锁密码既是本地门禁，也是密钥库跨设备
+   * 同步、加密备份的端到端加密口令。口令只在 setup / unlock / changePassword /
+   * recover 成功的那一刻进内存，lock / disable / reset / 重启即清除 —— 全程
+   * 不落盘、不可逆，符合「绝无可逆密文」的安全要求。
+   *
+   * 代价（必然）：重启或锁定后内存无口令，加密类同步/备份要等用户再输一次
+   * 密码才能恢复。这正是「锁着 = 数据不出门」的体现。
+   */
+  private sessionPassword: string | null = null
+
+  /** 取解锁会话缓存的主口令，供备份/同步加密使用；未解锁或已锁定返回 null */
+  getSessionPassword(): string | null {
+    return this.sessionPassword
+  }
+
   constructor(private readonly dir?: string) {}
 
   private get filePath(): string {
@@ -327,6 +345,8 @@ export class AppLockService {
     }
     this.writeStored(stored)
     this.sessionUnlocked = true
+    // 主口令进内存会话：从此刻起，密钥库同步/加密备份可用它做端到端加密
+    this.sessionPassword = password
     this.clearSkippedAutoPrompt()
     return { ok: true, status: this.buildStatus(stored), recoveryCode }
   }
@@ -368,11 +388,14 @@ export class AppLockService {
       console.warn('[app-lock] 记录解锁时间时写盘失败:', error)
     }
     this.sessionUnlocked = true
+    this.sessionPassword = password
     return { ok: true, status: this.buildStatus(next) }
   }
 
   lock(): AppLockStatus {
     this.sessionUnlocked = false
+    // 手动锁定 = 数据不出门：清掉内存口令，加密同步/备份随即暂停
+    this.sessionPassword = null
     const stored = this.readStored()
     if (stored) {
       // 手动锁定（或快捷键锁定）要立刻生效，所以把持久化的解锁时间一起清掉
@@ -435,6 +458,9 @@ export class AppLockService {
     }
     this.writeStored(next)
     this.sessionUnlocked = true
+    // 换成新主口令：本机数据用主密钥加密、不受影响；下次同步会用新口令
+    // 重新封印上传覆盖云端。其他设备需改成同一新密码才能解密新数据。
+    this.sessionPassword = newPassword
     return { ok: true, status: this.buildStatus(next) }
   }
 
@@ -476,6 +502,7 @@ export class AppLockService {
     }
     this.writeStored(next)
     this.sessionUnlocked = true
+    this.sessionPassword = newPassword
     return { ok: true, status: this.buildStatus(next), recoveryCode: nextRecoveryCode }
   }
 
@@ -518,6 +545,9 @@ export class AppLockService {
     // 记下来：用户是明确关掉锁的，不要下次一配模型又强制弹回去
     this.markSkippedAutoPrompt()
     this.sessionUnlocked = true
+    // 关闭应用锁 = 移除主口令：密钥库端到端同步加密随之失效（无口令可派生）。
+    // 要恢复加密同步，需重新设置应用锁密码。本机数据不受影响（用主密钥加密）。
+    this.sessionPassword = null
     return { ok: true, status: this.buildStatus(null) }
   }
 
@@ -533,6 +563,9 @@ export class AppLockService {
     const existed = this.readStored() !== null
     this.removeFile()
     this.sessionUnlocked = true
+    // 重置 = 清掉主口令：云端用旧口令封印的数据将无法解密（拿不到旧密码派生旧钥匙），
+    // 需重新设密码后用新口令重新上传。本机密钥值已由渲染层在重置前清空。
+    this.sessionPassword = null
     return { ok: true, status: this.buildStatus(null) }
   }
 

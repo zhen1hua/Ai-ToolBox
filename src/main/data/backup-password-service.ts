@@ -1,99 +1,67 @@
 /**
- * 备份口令的本机存储（只存在于 Electron 主进程）。
+ * 备份/同步加密口令的统一入口（只存在于 Electron 主进程）。
  *
- * 方案：备份文件里的敏感字段用「用户口令 + PBKDF2 + AES-GCM」加密，口令本身绝不写进备份文件。
- * 但自动备份是无人值守的，创建时必须能拿到口令，所以本机需要保存一份。保存位置在
- * userData/backup-password.enc —— 不在备份目录、不在 settings 表（settings 会被备份导出），
- * 并且用 Electron safeStorage（Windows DPAPI / macOS 钥匙串 / Linux 密钥环）加密。
+ * 口令统一（3.2.43）：不再有独立的「备份口令」，加密口令就是应用锁密码。
+ * 应用锁密码在 setup / unlock / changePassword / recover 成功时进入内存会话
+ * （见 AppLockService.sessionPassword），全程不落盘、不可逆 —— 这正是「绝无
+ * 可逆密文」的安全要求。备份文件、云同步 payload、密钥库封印包都用它做
+ * PBKDF2 + AES-256-GCM 加密，盐随密文走，多端设同一个应用锁密码即可互解。
  *
- * 系统加密不可用时不写明文、直接报错：否则本机口令泄露后备份文件也形同明文。
- * 跨机恢复靠用户在导入时输入口令，不依赖这个文件。
+ * 代价（必然）：应用锁未设置、已锁定、或重启后尚未解锁时，内存无口令，
+ * 加密类同步/备份暂停，等用户解锁后自动恢复。这是「锁着 = 数据不出门」。
+ *
+ * 旧方案（safeStorage 双信封落盘 backup-password.enc）已废弃：那是一份可逆
+ * 密文，与本轮「不搞可逆加密」的要求冲突。本机数据（密钥值、配置）仍由
+ * 密钥库主密钥 / safeStorage 保护，不受本次改动影响。
  */
 
-import * as path from 'path';
-import * as fs from 'fs';
-import { app } from 'electron';
-import { fsService } from './fs-service';
-import {
-  getPasswordEncryptionUnavailableReason,
-  resolveSafeStorage
-} from '../cloud/storage-config-secrets';
-import {
-  decryptSecretEnvelope,
-  encryptSecretEnvelope
-} from '../security/storage-resilient';
-
-const PASSWORD_FILE = 'backup-password.enc';
+import { appLockService } from '../security/app-lock-service';
 
 export interface BackupPasswordStatus {
-  /** 是否已经设置过备份口令 */
+  /** 是否已设置过应用锁密码（= 加密口令是否可用） */
   configured: boolean;
-  /** 系统加密是否可用（不可用时无法设置口令） */
+  /** 口令不再落盘，只要有应用锁密码即可加密；恒为 true（保留字段兼容界面） */
   encryptionAvailable: boolean;
-  /** 加密不可用的原因，用于界面提示 */
+  /** 加密不可用的原因（口令统一后不再出现系统级不可用） */
   unavailableReason?: string;
 }
 
 export class BackupPasswordService {
-  private get filePath(): string {
-    return path.join(app.getPath('userData'), PASSWORD_FILE);
+  /**
+   * 取加密口令：返回解锁会话缓存的应用锁密码。
+   * 未设应用锁 / 已锁定 / 重启未解锁时返回 null —— 调用方据此暂停加密同步。
+   */
+  async getPassword(): Promise<string | null> {
+    return appLockService.getSessionPassword();
   }
 
   getStatus(): BackupPasswordStatus {
-    const store = resolveSafeStorage();
-    const reason = getPasswordEncryptionUnavailableReason(store);
+    const hasPassword = appLockService.status().hasPassword;
     return {
-      configured: this.hasStoredPassword(),
-      encryptionAvailable: reason === null,
-      ...(reason ? { unavailableReason: reason } : {})
+      configured: hasPassword,
+      encryptionAvailable: true
     };
   }
 
-  hasStoredPassword(): boolean {
-    try {
-      return fs.existsSync(this.filePath);
-    } catch {
-      return false;
-    }
-  }
-
-  /** 读取本机口令。未设置返回 null；两个信封都解不开时抛错。 */
-  async getPassword(): Promise<string | null> {
-    if (!this.hasStoredPassword()) return null;
-    // 双信封（safeStorage + 机器密钥兜底）：Local State 重置后仍可从机器密钥恢复，
-    // 避免「备份口令文件损坏或密钥已变化」导致自动备份失效
-    const store = resolveSafeStorage();
-    const encoded = await fsService.readFile(this.filePath);
-    const decoded = decryptSecretEnvelope(encoded.trim(), store);
-    if (decoded.value === null) {
-      throw new Error(`备份口令文件损坏或密钥已变化，请重新设置：${decoded.reason || '无法解密'}`);
-    }
-    return decoded.value;
-  }
-
-  /** 设置本机口令：双信封加密后写独立文件。 */
-  async setPassword(password: string): Promise<BackupPasswordStatus> {
-    if (typeof password !== 'string' || password.trim().length < 6) {
-      throw new Error('备份口令至少需要 6 个字符');
-    }
-    const store = resolveSafeStorage();
-    const reason = getPasswordEncryptionUnavailableReason(store);
-    if (reason || !store) {
-      throw new Error(`当前系统无法安全保存备份口令：${reason || '系统加密不可用'}`);
-    }
-    const encoded = encryptSecretEnvelope(password, store);
-    await fsService.writeFile(this.filePath, encoded);
+  /**
+   * @deprecated 口令已与应用锁密码统一，不再单独设置。
+   * 设置口令请走应用锁的 setup / changePassword。保留方法只为兼容旧调用点，
+   * 不再产生任何持久化效果。
+   */
+  async setPassword(_password: string): Promise<BackupPasswordStatus> {
     return this.getStatus();
   }
 
-  /** 清除本机口令（跨机恢复或换口令时用）。 */
+  /**
+   * @deprecated 口令随应用锁管理，不再单独清除。
+   */
   async clearPassword(): Promise<BackupPasswordStatus> {
-    try {
-      if (fs.existsSync(this.filePath)) fs.unlinkSync(this.filePath);
-    } catch (error) {
-      throw new Error(`清除备份口令失败：${error instanceof Error ? error.message : String(error)}`);
-    }
     return this.getStatus();
+  }
+
+  /** @deprecated 口令不再落盘，恒等价于「是否已设应用锁密码」 */
+  hasStoredPassword(): boolean {
+    return appLockService.status().hasPassword;
   }
 }
 

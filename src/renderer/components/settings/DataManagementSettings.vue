@@ -15,28 +15,16 @@
                     {{ backupDirectory ? t('dataBackup.backupDirectoryChange') : t('dataBackup.backupDirectoryChoose') }}
                 </NButton>
             </div>
-            <!-- 备份口令：敏感字段（API Key 等）用口令加密后才写入备份文件，口令不进备份 -->
+            <!-- 备份口令：已与应用锁密码统一，敏感字段用它做端到端加密，口令不进备份 -->
             <div class="backup-dir backup-dir--password">
                 <div class="backup-dir__info">
                     <span class="backup-dir__label">{{ t('dataBackup.backupPassword') }}</span>
                     <span class="backup-dir__value" :class="{ 'backup-dir__value--empty': !passwordStatus.configured }">
-                        {{ passwordStatus.configured ? t('dataBackup.backupPasswordSet') : t('dataBackup.backupPasswordNotSet') }}
+                        {{ passwordStatus.configured ? t('dataBackup.backupPasswordUsesAppLock') : t('dataBackup.backupPasswordNeedsAppLock') }}
                     </span>
-                    <span class="backup-dir__hint">{{ t('dataBackup.backupPasswordHint') }}</span>
+                    <span class="backup-dir__hint">{{ t('dataBackup.backupPasswordHintUnified') }}</span>
                 </div>
-                <NSpace :size="6">
-                    <NButton size="tiny" :disabled="!passwordStatus.encryptionAvailable || passwordLoading"
-                        :loading="passwordLoading" @click="openPasswordDialog('setup')">
-                        {{ passwordStatus.configured ? t('dataBackup.backupPasswordChange') : t('dataBackup.backupPasswordSetAction') }}
-                    </NButton>
-                    <NButton v-if="passwordStatus.configured" size="tiny" quaternary :disabled="passwordLoading"
-                        @click="handleClearPassword">{{ t('dataBackup.backupPasswordClear') }}</NButton>
-                </NSpace>
             </div>
-            <UiAlert v-if="!passwordStatus.encryptionAvailable && passwordStatus.unavailableReason"
-                type="warning" class="backup-settings__notice">
-                {{ t('dataBackup.backupPasswordUnavailable', { reason: passwordStatus.unavailableReason }) }}
-            </UiAlert>
             <!-- C 盘旧备份：设置新目录后提示一键迁移（复制不删原文件） -->
             <div v-if="backupReady && legacyBackupCount > 0" class="backup-dir__migrate">
                 <span>{{ t('dataBackup.legacyBackupHint', { count: legacyBackupCount }) }}</span>
@@ -633,18 +621,6 @@ const submitPasswordDialog = async () => {
     if (action) await action();
 };
 
-const handleClearPassword = async () => {
-    passwordLoading.value = true;
-    try {
-        passwordStatus.value = await backupPasswordService.clearPassword();
-        message.success(t('dataBackup.backupPasswordCleared'));
-    } catch (error) {
-        message.error(error instanceof Error ? error.message : t('dataBackup.backupPasswordSaveFailed'));
-    } finally {
-        passwordLoading.value = false;
-    }
-};
-
 const backupIssueMessage = (issue?: string) => {
     const key = issue === 'on-c-drive' ? 'backupDirectoryIssueCDrive'
         : issue === 'not-absolute' ? 'backupDirectoryIssueAbsolute'
@@ -747,12 +723,15 @@ const finishImport = async (scope: BackupScope, password?: string) => {
 const handleScopeConfirm = async (scope: BackupScope) => {
     scopeDialogShow.value = false;
     if (scopeMode.value === 'backup') {
-        // 备份含 AI 配置时会加密 API Key，必须先设置口令
+        // 备份含 AI 配置时会加密 API Key，必须有可用的加密口令（= 应用锁密码 + 当前已解锁）。
+        // 会话无口令（未设应用锁 / 已锁定 / 重启未解锁）时绝不让密钥明文进备份。
         const includesKeys = scope.includes('aiConfigs');
-        if (includesKeys && !passwordStatus.value.configured) {
-            message.warning(t('dataBackup.backupPasswordRequiredToBackup'));
-            openPasswordDialog('setup');
-            return;
+        if (includesKeys) {
+            const secret = await backupPasswordService.getLocalPassword();
+            if (!secret) {
+                message.warning(t('dataBackup.backupPasswordRequiredToBackup'));
+                return;
+            }
         }
         await createBackup(undefined, scope);
         notifyResult();

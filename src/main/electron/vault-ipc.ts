@@ -55,7 +55,7 @@ export function registerVaultIpcHandlers(): void {
   })
   ipcMain.handle('vault:sync:import-package', async (_event, pkg: VaultSyncPackage) => {
     const password = await backupPasswordService.getPassword()
-    if (!password) throw new Error('本机没有设置备份口令，无法解密密钥库同步包')
+    if (!password) throw new Error('访问密码未设置或应用未解锁，无法解密密钥库同步包')
     return vaultStore.importSyncPackage(pkg, password)
   })
 

@@ -480,9 +480,12 @@
     "backupPasswordSaved": "パスワードを設定しました",
     "backupPasswordSaveFailed": "パスワードの保存に失敗しました",
     "backupPasswordCleared": "ローカルのパスワードをクリアしました",
-    "backupPasswordRequiredToBackup": "バックアップに AI 設定が含まれます。API キーを暗号化するため、先にパスワードを設定してください。",
+    "backupPasswordRequiredToBackup": "バックアップに AI 設定が含まれます。API キーを暗号化するため、先にアプリロックのパスワードを設定してアプリをロック解除してください。",
     "mobileEncryptedNotSupported": "このバックアップは暗号化されています。デスクトップ版でパスワードを入力して読み込んでください。",
-    "importIncludesConnections": "このバックアップには {count} 件の接続設定（データベース、WebDAV、モデル API キーなど）も含まれています。インポートすると本機の設定がバックアップの値で上書きされます。"
+    "importIncludesConnections": "このバックアップには {count} 件の接続設定（データベース、WebDAV、モデル API キーなど）も含まれています。インポートすると本機の設定がバックアップの値で上書きされます。",
+    "backupPasswordUsesAppLock": "アプリロックのパスワードを使用",
+    "backupPasswordNeedsAppLock": "アプリロックのパスワード未設定",
+    "backupPasswordHintUnified": "暗号化パスフレーズはセキュリティ設定のアプリロックパスワードと一致します。同期データを相互に復号するには、各端末で同じアプリロックパスワードを使用する必要があります。ローカルデータはパスワード変更の影響を受けません。"
   },
   "dataManagement": {
     "aiConfigCount": "{count} 件",
@@ -2278,7 +2281,8 @@
       "disabled": "アプリロックを解除しました",
       "passwordChanged": "パスワードを変更しました",
       "scopeNote": "ロック中は「プロンプト」と「キー保管庫」は利用できません。他の機能はそのまま使えます。",
-      "recoveryNote": "本アプリは電話番号やメールアドレスを収集しません。パスワードを忘れた場合は回復コードでのみ復旧できます。コードも失った場合はアプリロックをリセットするしかなく、キーは消去されます。"
+      "recoveryNote": "本アプリは電話番号やメールアドレスを収集しません。パスワードを忘れた場合は回復コードでのみ復旧できます。コードも失った場合はアプリロックをリセットするしかなく、キーは消去されます。",
+      "passwordChangedSyncHint": "アプリロックのパスワードを変更しました。以降に同期されるデータを復号するには、他の端末も同じ新しいパスワードに変更する必要があります。ローカルデータは影響を受けません。"
     }
   }
 }

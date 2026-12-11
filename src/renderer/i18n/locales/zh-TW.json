@@ -480,9 +480,12 @@
     "backupPasswordSaved": "備份密碼已設定",
     "backupPasswordSaveFailed": "儲存備份密碼失敗",
     "backupPasswordCleared": "已清除本機備份密碼",
-    "backupPasswordRequiredToBackup": "備份包含 AI 設定，請先設定備份密碼以加密 API Key。",
+    "backupPasswordRequiredToBackup": "備份包含 AI 設定，需先設定存取密碼並解鎖應用，以加密 API Key。",
     "mobileEncryptedNotSupported": "這份備份已加密，請在電腦版輸入密碼後匯入。",
-    "importIncludesConnections": "這份備份還包含 {count} 項連線設定（資料庫、WebDAV、模型 API Key 等），匯入後會用備份裡的值覆蓋本機設定。"
+    "importIncludesConnections": "這份備份還包含 {count} 項連線設定（資料庫、WebDAV、模型 API Key 等），匯入後會用備份裡的值覆蓋本機設定。",
+    "backupPasswordUsesAppLock": "沿用存取密碼",
+    "backupPasswordNeedsAppLock": "未設定存取密碼",
+    "backupPasswordHintUnified": "加密口令與安全設定中的存取密碼一致。多端同步需使用相同的存取密碼才能互相解密；本機資料不受改密碼影響。"
   },
   "dataManagement": {
     "aiConfigCount": "{count} 個",
@@ -2278,7 +2281,8 @@
       "disabled": "應用鎖已關閉",
       "passwordChanged": "密碼已修改",
       "scopeNote": "未解鎖時「提示詞」和「密鑰庫」無法使用，其餘功能仍可正常使用。",
-      "recoveryNote": "本應用不收集手機號或電子郵件，忘記密碼只能用恢復碼找回；恢復碼也遺失時，只能重設應用鎖（會清空密鑰）。"
+      "recoveryNote": "本應用不收集手機號或電子郵件，忘記密碼只能用恢復碼找回；恢復碼也遺失時，只能重設應用鎖（會清空密鑰）。",
+      "passwordChangedSyncHint": "存取密碼已變更。其他裝置需改成同一新密碼，才能解密之後同步的資料；本機資料不受影響。"
     }
   }
 }

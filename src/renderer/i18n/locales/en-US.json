@@ -480,9 +480,12 @@
     "backupPasswordSaved": "Backup password saved",
     "backupPasswordSaveFailed": "Failed to save backup password",
     "backupPasswordCleared": "Local backup password cleared",
-    "backupPasswordRequiredToBackup": "This backup includes AI configurations. Set a backup password first to encrypt API keys.",
+    "backupPasswordRequiredToBackup": "This backup includes AI configurations. Set an app-lock password and unlock the app first to encrypt API keys.",
     "mobileEncryptedNotSupported": "This backup is encrypted. Import it on the desktop app with the password.",
-    "importIncludesConnections": "This backup also contains 1 connection setting (database, WebDAV, model API keys). Importing will overwrite the local settings with the values from the backup. | This backup also contains {count} connection settings (database, WebDAV, model API keys). Importing will overwrite the local settings with the values from the backup."
+    "importIncludesConnections": "This backup also contains 1 connection setting (database, WebDAV, model API keys). Importing will overwrite the local settings with the values from the backup. | This backup also contains {count} connection settings (database, WebDAV, model API keys). Importing will overwrite the local settings with the values from the backup.",
+    "backupPasswordUsesAppLock": "Uses app-lock password",
+    "backupPasswordNeedsAppLock": "No app-lock password set",
+    "backupPasswordHintUnified": "The encryption passphrase matches the app-lock password in Security settings. Devices must use the same app-lock password to decrypt each other's synced data; local data is unaffected by password changes."
   },
   "dataManagement": {
     "aiConfigCount": "{count}",
@@ -2278,7 +2281,8 @@
       "disabled": "App lock is off",
       "passwordChanged": "Password changed",
       "scopeNote": "While locked, Prompts and Vault are unavailable; other features keep working.",
-      "recoveryNote": "This app collects no phone number or email, so a forgotten password can only be recovered with the recovery code. If that is lost too, the only option is resetting the lock, which clears the keys."
+      "recoveryNote": "This app collects no phone number or email, so a forgotten password can only be recovered with the recovery code. If that is lost too, the only option is resetting the lock, which clears the keys.",
+      "passwordChangedSyncHint": "App-lock password changed. Other devices must use the same new password to decrypt data synced afterwards; local data is unaffected."
     }
   }
 }

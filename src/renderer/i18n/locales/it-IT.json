@@ -480,9 +480,12 @@
     "backupPasswordSaved": "Password di backup salvata",
     "backupPasswordSaveFailed": "Impossibile salvare la password di backup",
     "backupPasswordCleared": "Password di backup locale cancellata",
-    "backupPasswordRequiredToBackup": "Questo backup include configurazioni AI. Imposta prima una password per crittografare le chiavi API.",
+    "backupPasswordRequiredToBackup": "Questo backup include configurazioni AI. Imposta prima la password di blocco app e sblocca l'app per crittografare le chiavi API.",
     "mobileEncryptedNotSupported": "Questo backup è crittografato. Importalo dall'app desktop con la password.",
-    "importIncludesConnections": "Questo backup contiene anche 1 impostazione di connessione (database, WebDAV, chiavi API dei modelli). L'importazione sovrascriverà le impostazioni locali con i valori del backup. | Questo backup contiene anche {count} impostazioni di connessione (database, WebDAV, chiavi API dei modelli). L'importazione sovrascriverà le impostazioni locali con i valori del backup."
+    "importIncludesConnections": "Questo backup contiene anche 1 impostazione di connessione (database, WebDAV, chiavi API dei modelli). L'importazione sovrascriverà le impostazioni locali con i valori del backup. | Questo backup contiene anche {count} impostazioni di connessione (database, WebDAV, chiavi API dei modelli). L'importazione sovrascriverà le impostazioni locali con i valori del backup.",
+    "backupPasswordUsesAppLock": "Usa la password di blocco app",
+    "backupPasswordNeedsAppLock": "Password di blocco app non impostata",
+    "backupPasswordHintUnified": "La passphrase di crittografia corrisponde alla password di blocco app nelle impostazioni di sicurezza. I dispositivi devono usare la stessa password di blocco app per decrittare i dati sincronizzati; i dati locali non sono influenzati dalla modifica della password."
   },
   "dataManagement": {
     "aiConfigCount": "{count}",
@@ -2278,7 +2281,8 @@
       "disabled": "Blocco app disattivato",
       "passwordChanged": "Password modificata",
       "scopeNote": "Da bloccata «Prompt» e «Vault» non sono disponibili; le altre funzioni restano utilizzabili.",
-      "recoveryNote": "Questa app non raccoglie numeri di telefono o email: una password dimenticata si recupera solo con il codice. Se anche quello è perso, resta solo il ripristino del blocco, che cancella le chiavi."
+      "recoveryNote": "Questa app non raccoglie numeri di telefono o email: una password dimenticata si recupera solo con il codice. Se anche quello è perso, resta solo il ripristino del blocco, che cancella le chiavi.",
+      "passwordChangedSyncHint": "Password di blocco app modificata. Gli altri dispositivi devono usare la stessa nuova password per decrittare i dati sincronizzati in seguito; i dati locali non sono influenzati."
     }
   }
 }
