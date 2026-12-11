@@ -28,6 +28,7 @@ import { registerMysqlSyncIpcHandlers, registerMysqlSyncSettingsSyncIpc } from "
 import { registerLanClipboardIpcHandlers } from "./lan-clipboard-ipc";
 import { registerProjectBackupIpcHandlers } from "./project-backup-ipc";
 import { registerSpecSyncIpcHandlers } from "../spec-sync/spec-sync-ipc";
+import { registerVaultIpcHandlers } from "./vault-ipc";
 import { projectBackupService } from "../project-backup/service";
 
 /**
@@ -57,6 +58,7 @@ class IpcHandlers {
     registerLanClipboardIpcHandlers();
     registerProjectBackupIpcHandlers();
     registerSpecSyncIpcHandlers();
+    registerVaultIpcHandlers();
   }
 
   /**

@@ -905,6 +905,7 @@
       "skillstore": "Skill Store",
       "agentprojects": "Projects",
       "specsync": "Spec Sync",
+      "vault": "Vault",
       "launcher": "Launcher",
       "launcherWithShortcut": "Launcher ({shortcut})"
     },

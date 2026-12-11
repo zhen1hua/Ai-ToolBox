@@ -905,6 +905,7 @@
       "skillstore": "Marketplace skill",
       "agentprojects": "Gestione progetti",
       "specsync": "Sincronizza specifiche",
+      "vault": "Archivio chiavi",
       "launcher": "Launcher",
       "launcherWithShortcut": "Launcher ({shortcut})"
     },

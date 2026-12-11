@@ -905,6 +905,7 @@
       "skillstore": "スキルストア",
       "agentprojects": "プロジェクト管理",
       "specsync": "仕様同期",
+      "vault": "キー保存",
       "launcher": "ランチャー",
       "launcherWithShortcut": "ランチャー（{shortcut}）"
     },

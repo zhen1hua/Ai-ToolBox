@@ -386,7 +386,10 @@ export const SETTINGS_SYNC_SCAN_EXCLUSIONS: readonly { locator: string; reason: 
   { locator: 'file:_meta.json', reason: '技能包元数据' },
   { locator: 'file:.part.json', reason: '下载过程临时文件' },
   { locator: 'file:legacy-github.json', reason: '旧版 GitHub 缓存，只读迁移用' },
-  { locator: 'file:catalog.json', reason: '技能目录运行时索引' }
+  { locator: 'file:catalog.json', reason: '技能目录运行时索引' },
+  { locator: 'file:vault.json', reason: '密钥存储的密文与分类来源元数据，不参与设置同步' },
+  { locator: 'file:master-key.enc', reason: '密钥存储主密钥，由系统钥匙串加密，禁止同步' },
+  { locator: 'localStorage:master-key.enc', reason: '源码扫描对密钥文件名的误报，实际不写 localStorage' }
 ]);
 
 /** 仅取走设置同步通道需要搬运的条目 */

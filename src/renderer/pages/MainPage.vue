@@ -8,6 +8,7 @@ import GithubProjectsPage from './GithubProjectsPage.vue'
 import SkillStorePage from './SkillStorePage.vue'
 import AgentProjectsPage from './AgentProjectsPage.vue'
 import SpecSyncPage from './SpecSyncPage.vue'
+import VaultPage from './VaultPage.vue'
 import AppRail from '~/components/layout/AppRail.vue'
 import AppStatusBar from '~/components/layout/AppStatusBar.vue'
 import SyncConflictModal from '~/components/sync/SyncConflictModal.vue'
@@ -121,6 +122,7 @@ onBeforeUnmount(() => removeShortcutNavigation?.())
                 <SkillStorePage v-else-if="currentView === 'skillstore'" @open-settings="handleOpenSettings('data-management#skill-download')" />
                 <AgentProjectsPage v-else-if="currentView === 'agentprojects'" />
                 <SpecSyncPage v-else-if="currentView === 'specsync'" />
+                <VaultPage v-else-if="currentView === 'vault'" />
             </main>
         </div>
         <AppStatusBar @open-settings="handleOpenSettings" @navigate="handleNavigate" />

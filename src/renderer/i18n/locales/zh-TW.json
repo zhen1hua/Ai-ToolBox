@@ -905,6 +905,7 @@
       "skillstore": "技能商店",
       "agentprojects": "專案管理",
       "specsync": "規範同步",
+      "vault": "密鑰儲存",
       "launcher": "啟動器",
       "launcherWithShortcut": "啟動器（{shortcut}）"
     },

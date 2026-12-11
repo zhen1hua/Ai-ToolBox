@@ -29,6 +29,14 @@ import type {
   LanClipboardWebAccessView
 } from './lan-clipboard';
 import type {
+  VaultCategory,
+  VaultSecret,
+  VaultSecretInput,
+  VaultSnapshot,
+  VaultSource,
+  VaultStatus
+} from './vault';
+import type {
   BackupOutcome,
   BackupVersionEntry,
   DiffLineRow,
@@ -818,6 +826,23 @@ export default interface ElectronApi {
 
   // 本地 CLI 桥接
   cliBridge: CliBridgeAPI
+
+  // 密钥存储
+  vault: {
+    status: () => Promise<VaultStatus>
+    snapshot: () => Promise<VaultSnapshot>
+    catalog: () => Promise<{ categories: VaultCategory[]; sources: VaultSource[] }>
+    addSecret: (input: VaultSecretInput) => Promise<VaultSecret>
+    updateSecret: (id: string, patch: Partial<VaultSecretInput>) => Promise<VaultSecret>
+    revealSecret: (id: string) => Promise<string>
+    deleteSecret: (id: string) => Promise<void>
+    addCategory: (name: string) => Promise<VaultCategory>
+    updateCategory: (id: string, patch: { name?: string; hidden?: boolean }) => Promise<VaultCategory>
+    deleteCategory: (id: string) => Promise<void>
+    addSource: (input: { name: string; url?: string; note?: string }) => Promise<VaultSource>
+    updateSource: (id: string, patch: { name?: string; url?: string; hidden?: boolean; note?: string }) => Promise<VaultSource>
+    deleteSource: (id: string) => Promise<void>
+  }
 }
 
 export interface CliBridgeAPI {

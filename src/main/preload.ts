@@ -211,6 +211,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     selectFile: () => ipcRenderer.invoke('spec:selectFile'),
     selectDirectory: () => ipcRenderer.invoke('spec:selectDirectory'),
   },
+  // 密钥存储（值不落渲染进程缓存，只在用户主动查看时通过 reveal 获取）
+  vault: {
+    status: () => ipcRenderer.invoke('vault:status'),
+    snapshot: () => ipcRenderer.invoke('vault:snapshot'),
+    catalog: () => ipcRenderer.invoke('vault:catalog'),
+    addSecret: (input: any) => ipcRenderer.invoke('vault:secret:add', input),
+    updateSecret: (id: string, patch: any) => ipcRenderer.invoke('vault:secret:update', id, patch),
+    revealSecret: (id: string) => ipcRenderer.invoke('vault:secret:reveal', id),
+    deleteSecret: (id: string) => ipcRenderer.invoke('vault:secret:delete', id),
+    addCategory: (name: string) => ipcRenderer.invoke('vault:category:add', name),
+    updateCategory: (id: string, patch: any) => ipcRenderer.invoke('vault:category:update', id, patch),
+    deleteCategory: (id: string) => ipcRenderer.invoke('vault:category:delete', id),
+    addSource: (input: any) => ipcRenderer.invoke('vault:source:add', input),
+    updateSource: (id: string, patch: any) => ipcRenderer.invoke('vault:source:update', id, patch),
+    deleteSource: (id: string) => ipcRenderer.invoke('vault:source:delete', id),
+  },
   // 云端备份功能
   cloud: {
     checkICloudAvailability: () => ipcRenderer.invoke('cloud:check-icloud-availability'),
