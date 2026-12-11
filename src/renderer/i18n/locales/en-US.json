@@ -2162,9 +2162,14 @@
   "vaultClipboard": {
     "enable": "Clipboard secret detection",
     "enableTip": "When enabled, an automatic prompt asks whether to save a newly detected secret in the clipboard. Values already stored are ignored.",
+    "alwaysOnTop": "Bring popup to front briefly",
+    "alwaysOnTopTip": "When a detection popup appears, the window is briefly brought above all other windows for the duration below, then the top-most state is released automatically. If the app is minimized or in the tray, it is brought back automatically. Off by default.",
     "calibrateTitle": "Recognition rule calibration",
     "calibrateTip": "Generate clipboard recognition rules for custom sources. Select stored secret samples, let the model produce a regex, then confirm to apply. Skip samples that are already recognized.",
     "calibrateButton": "Start calibration",
-    "calibrateDisabled": "Enable clipboard secret detection first"
+    "calibrateDisabled": "Enable clipboard secret detection first",
+    "alwaysOnTopMs": "Keep on top for",
+    "alwaysOnTopMsTip": "How long the popup stays above other windows before the top-most state is released. Too short may be invisible; too long keeps covering other windows. Default 1 second.",
+    "secondsUnit": "s"
   }
 }

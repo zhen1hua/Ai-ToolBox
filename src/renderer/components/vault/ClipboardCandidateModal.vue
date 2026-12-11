@@ -36,6 +36,7 @@
 import { computed, ref, watch } from 'vue'
 import { NAlert, NButton, NInput, NModal, NSelect, NSpace, useMessage } from 'naive-ui'
 import type { VaultCategory, VaultClipboardCandidate, VaultSource } from '@shared/types/vault'
+import { isValidSecretName, sanitizeSecretName } from '@shared/types/vault'
 
 const props = defineProps<{
   show: boolean
@@ -75,17 +76,24 @@ const maskedValue = computed(() => {
 watch(() => props.show, show => {
   if (!show || !props.candidate) return
   const source = props.sources.find(item => item.id === props.candidate?.sourceId)
-  name.value = source ? `${source.name} 密钥` : '新密钥'
+  // 来源名可能带空格（如 Google Gemini），预填时先整理成合法名称，避免一保存就被校验拒绝
+  name.value = source ? sanitizeSecretName(`${source.name} 密钥`) : '新密钥'
   categoryId.value = props.candidate.categoryId || props.categories[0]?.id || null
   sourceId.value = props.candidate.sourceId || props.sources[0]?.id || null
 })
 
 async function save() {
   if (!props.candidate || !canSave.value) return
+  // 用户可能手动输入空格等非法字符：先整理再入库，实在不合法就明确提示
+  const finalName = sanitizeSecretName(name.value)
+  if (!isValidSecretName(finalName)) {
+    message.error('名称不能为空，且只能包含中文、字母、数字、点、下划线和短横线')
+    return
+  }
   saving.value = true
   try {
     await window.electronAPI.vault.addSecret({
-      name: name.value.trim(),
+      name: finalName,
       categoryId: categoryId.value!,
       sourceId: sourceId.value!,
       value: props.candidate.value

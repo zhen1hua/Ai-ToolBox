@@ -7,7 +7,8 @@ const h = vi.hoisted(() => ({
   known: new Set<string>(),
   match: null as null | { sourceId: string; sourceName: string; categoryId: string; scope: string },
   sent: [] as { channel: string; payload: any }[],
-  readCount: 0
+  readCount: 0,
+  matchArg: ''
 }))
 
 vi.mock('electron', () => ({
@@ -31,7 +32,10 @@ vi.mock('../../src/main/vault/vault-store', () => ({
   vaultStore: {
     getClipboardWatchEnabled: async () => h.enabled,
     isKnownSecretValue: async (value: string) => h.known.has(value),
-    matchSecretPattern: async () => h.match
+    matchSecretPattern: async (value: string) => {
+      h.matchArg = value
+      return h.match
+    }
   }
 }))
 
@@ -53,6 +57,7 @@ describe('剪贴板密钥检测', () => {
     h.match = null
     h.sent = []
     h.readCount = 0
+    h.matchArg = ''
   })
 
   it('开关关闭时不读剪贴板、不推送', async () => {
@@ -102,18 +107,34 @@ describe('剪贴板密钥检测', () => {
     expect(h.sent).toHaveLength(1)
   })
 
-  it('用户忽略后同一内容不再提示', async () => {
+  it('尾部带换行或空白的密钥仍能识别（复制自网页/终端常见）', async () => {
+    const watcher = new ClipboardWatcher()
+    h.enabled = true
+    h.text = `  ${SK_KEY}\n`
+    h.match = OPENAI_MATCH
+    await tickOnce(watcher)
+    expect(h.sent).toHaveLength(1)
+    // 比对与候选值都用规范化后的内容，不把换行存进密钥库
+    expect(h.matchArg).toBe(SK_KEY)
+    expect(h.sent[0].payload.value).toBe(SK_KEY)
+  })
+
+  it('重新复制同一把密钥会再次询问', async () => {
     const watcher = new ClipboardWatcher()
     h.enabled = true
     h.text = SK_KEY
     h.match = OPENAI_MATCH
     await tickOnce(watcher)
-    watcher.dismiss(SK_KEY)
+    // 用户关掉弹窗后剪贴板被别的内容覆盖，再复制一次同样的密钥
     h.text = ''
     await tickOnce(watcher)
-    h.text = SK_KEY
+    h.text = 'unrelated long text that is not a secret'
+    h.match = null
     await tickOnce(watcher)
-    expect(h.sent).toHaveLength(1)
+    h.text = SK_KEY
+    h.match = OPENAI_MATCH
+    await tickOnce(watcher)
+    expect(h.sent).toHaveLength(2)
   })
 
   it('过短或无匹配的内容不提示', async () => {
@@ -126,6 +147,30 @@ describe('剪贴板密钥检测', () => {
     h.match = null
     await tickOnce(watcher)
     expect(h.sent).toHaveLength(0)
+  })
+
+  it('命中时先触发 onDetected（提前唤出窗口），再推候选事件', async () => {
+    const watcher = new ClipboardWatcher()
+    h.enabled = true
+    h.text = SK_KEY
+    h.match = OPENAI_MATCH
+    const order: string[] = []
+    watcher.onDetected = () => order.push('detected')
+    const originalLen = h.sent.length
+    await tickOnce(watcher)
+    order.push('sent:' + (h.sent.length - originalLen))
+    expect(order).toEqual(['detected', 'sent:1'])
+  })
+
+  it('未命中时不触发 onDetected，避免无谓地把窗口拉出来', async () => {
+    const watcher = new ClipboardWatcher()
+    h.enabled = true
+    h.text = 'plain text without any secret'
+    h.match = null
+    let called = 0
+    watcher.onDetected = () => { called += 1 }
+    await tickOnce(watcher)
+    expect(called).toBe(0)
   })
 
   it('关闭开关后不再推送', async () => {

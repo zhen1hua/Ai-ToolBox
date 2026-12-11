@@ -2162,9 +2162,14 @@
   "vaultClipboard": {
     "enable": "剪貼簿密鑰偵測",
     "enableTip": "開啟後，當剪貼簿中出現疑似新密鑰時會自動彈窗詢問是否儲存；與已存密鑰相同的不會提示。",
+    "alwaysOnTop": "彈窗瞬間置頂",
+    "alwaysOnTopTip": "開啟後，密鑰偵測彈窗出現的瞬間會置於所有視窗之上，維持下方設定時長後自動取消置頂；應用若已最小化或縮到托盤，也會自動喚出。預設關閉。",
     "calibrateTitle": "辨識規則校正",
     "calibrateTip": "為自訂來源產生剪貼簿辨識規則。勾選已存密鑰樣本，由大模型分析後產生正則，確認後寫入；已能正確辨識的可不勾選。",
     "calibrateButton": "開始校正",
-    "calibrateDisabled": "請先開啟剪貼簿密鑰偵測"
+    "calibrateDisabled": "請先開啟剪貼簿密鑰偵測",
+    "alwaysOnTopMs": "置頂維持時長",
+    "alwaysOnTopMsTip": "彈窗置頂多久後自動取消。太短可能看不到置頂效果，太長會一直壓在其他視窗之上。預設 1 秒。",
+    "secondsUnit": "秒"
   }
 }

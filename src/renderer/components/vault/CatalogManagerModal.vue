@@ -122,13 +122,21 @@ function openPrompt(action: PromptAction, item?: VaultCategory | VaultSource) {
     promptTitle.value = '新建来源平台'
     promptFields.value = [
       { key: 'name', label: '来源名称', placeholder: '例如 OpenAI' },
-      { key: 'url', label: '密钥申请地址（选填）', placeholder: 'https://...', required: false }
+      { key: 'url', label: '密钥申请地址（选填）', placeholder: 'https://...', required: false },
+      { key: 'probeUrl', label: '校验接口（选填，{key} 会替换成密钥）', placeholder: 'https://api.example.com/v1/models', required: false }
     ]
   } else {
     promptTitle.value = item?.builtin ? '编辑内置来源' : '编辑来源'
     promptFields.value = [
       { key: 'name', label: '来源名称', initialValue: item?.name },
-      { key: 'url', label: '密钥申请地址 / 官网（选填）', placeholder: 'https://...', initialValue: (item as VaultSource | undefined)?.url, required: false }
+      { key: 'url', label: '密钥申请地址 / 官网（选填）', placeholder: 'https://...', initialValue: (item as VaultSource | undefined)?.url, required: false },
+      {
+        key: 'probeUrl',
+        label: '校验接口（选填，{key} 会替换成密钥）',
+        placeholder: 'https://api.example.com/v1/models',
+        initialValue: (item as VaultSource | undefined)?.probeUrl,
+        required: false
+      }
     ]
   }
   promptShow.value = true
@@ -150,13 +158,17 @@ async function handlePrompt(values: Record<string, string>) {
         }
         break
       case 'addSource':
-        await api.addSource({ name, url: values.url?.trim() })
+        await api.addSource({ name, url: values.url?.trim(), probeUrl: values.probeUrl?.trim() })
         message.success('来源已添加')
         break
       case 'editSource': {
         const source = props.sources.find(item => item.id === promptTargetId.value)
-        const patch: { name: string; url: string | undefined } = { name, url: values.url?.trim() || undefined }
-        if (name !== source?.name || patch.url !== source?.url) {
+        const patch: { name: string; url: string | undefined; probeUrl: string | undefined } = {
+          name,
+          url: values.url?.trim() || undefined,
+          probeUrl: values.probeUrl?.trim() || undefined
+        }
+        if (name !== source?.name || patch.url !== source?.url || patch.probeUrl !== source?.probeUrl) {
           await api.updateSource(promptTargetId.value, patch)
         }
         break

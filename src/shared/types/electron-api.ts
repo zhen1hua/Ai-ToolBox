@@ -31,6 +31,7 @@ import type {
 import type {
   VaultCategory,
   VaultClipboardCandidate,
+  VaultProbeResult,
   VaultSecret,
   VaultSecretInput,
   VaultSnapshot,
@@ -837,16 +838,24 @@ export default interface ElectronApi {
     updateSecret: (id: string, patch: Partial<VaultSecretInput>) => Promise<VaultSecret>
     revealSecret: (id: string) => Promise<string>
     deleteSecret: (id: string) => Promise<void>
+    /** 测试密钥是否有效：只调用各平台的只读接口，不消耗额度；结论同时写入该密钥的 lastCheck */
+    probeSecret: (id: string) => Promise<VaultProbeResult>
     addCategory: (name: string) => Promise<VaultCategory>
     updateCategory: (id: string, patch: { name?: string; hidden?: boolean }) => Promise<VaultCategory>
     deleteCategory: (id: string) => Promise<void>
-    addSource: (input: { name: string; url?: string; note?: string; pattern?: string }) => Promise<VaultSource>
-    updateSource: (id: string, patch: { name?: string; url?: string; hidden?: boolean; note?: string; pattern?: string }) => Promise<VaultSource>
+    addSource: (input: { name: string; url?: string; note?: string; probeUrl?: string }) => Promise<VaultSource>
+    updateSource: (id: string, patch: { name?: string; url?: string; hidden?: boolean; note?: string; pattern?: string; probeUrl?: string }) => Promise<VaultSource>
     deleteSource: (id: string) => Promise<void>
     getClipboardWatchEnabled: () => Promise<boolean>
     setClipboardWatchEnabled: (enabled: boolean) => Promise<boolean>
+    getClipboardModalAlwaysOnTop: () => Promise<boolean>
+    setClipboardModalAlwaysOnTop: (enabled: boolean) => Promise<boolean>
+    /** 弹窗置顶保持时长（毫秒），到点自动取消置顶，默认 1000 */
+    getClipboardModalOnTopMs: () => Promise<number>
+    setClipboardModalOnTopMs: (ms: number) => Promise<number>
+    /** 告知主进程弹窗显示状态，用于按设置临时置顶窗口 */
+    setClipboardModalVisible: (visible: boolean) => void
     onClipboardCandidate: (callback: (candidate: VaultClipboardCandidate) => void) => () => void
-    dismissClipboardCandidate: (value: string) => void
     getCalibrationSamples: (sourceId: string) => Promise<{ id: string; name: string; value: string }[]>
     applyCalibration: (input: { sourceId: string; mode: 'source' | 'per-secret'; pattern?: string; perSecret?: { id: string; pattern: string }[] }) => Promise<void>
   }

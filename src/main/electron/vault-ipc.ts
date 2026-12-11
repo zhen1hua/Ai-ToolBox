@@ -2,10 +2,17 @@
  * 密钥存储 IPC：只暴露白名单动作，密文与主密钥永不跨过这座桥。
  * 校验和加密都在 vaultStore 里完成，渲染进程拿不到密钥文件与数据库路径。
  */
-import { ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, net } from 'electron'
 import type { VaultSecretInput } from '@shared/types/vault'
 import { vaultStore } from '../vault/vault-store'
 import { clipboardWatcher } from '../vault/clipboard-watcher'
+import { probeSecretValue, type ProbeFetch } from '../vault/secret-probe'
+
+/**
+ * 走 Electron 的 net.fetch：继承 defaultSession 上配置的代理，
+ * 用户在设置里挂的代理对密钥校验同样生效。
+ */
+const probeFetch: ProbeFetch = (url, init) => net.fetch(url, init)
 
 export function registerVaultIpcHandlers(): void {
   ipcMain.handle('vault:status', () => vaultStore.getStatus())
@@ -16,6 +23,17 @@ export function registerVaultIpcHandlers(): void {
   ipcMain.handle('vault:secret:update', (_event, id: string, patch: Partial<VaultSecretInput>) => vaultStore.updateSecret(id, patch))
   ipcMain.handle('vault:secret:reveal', (_event, id: string) => vaultStore.revealSecret(id))
   ipcMain.handle('vault:secret:delete', (_event, id: string) => vaultStore.deleteSecret(id))
+
+  // 测试密钥是否有效：解密 → 只读校验 → 记录结论。明文不出主进程。
+  ipcMain.handle('vault:secret:probe', async (_event, id: string) => {
+    const input = await vaultStore.getProbeInput(id)
+    const check = await probeSecretValue(
+      { sourceId: input.sourceId, probeUrl: input.probeUrl, value: input.value },
+      { fetchImpl: probeFetch }
+    )
+    await vaultStore.setSecretCheck(id, check)
+    return { id, ...check }
+  })
 
   ipcMain.handle('vault:category:add', (_event, name: string) => vaultStore.addCategory(name))
   ipcMain.handle('vault:category:update', (_event, id: string, patch: { name?: string; hidden?: boolean }) => vaultStore.updateCategory(id, patch))
@@ -28,7 +46,31 @@ export function registerVaultIpcHandlers(): void {
   // 剪贴板检测
   ipcMain.handle('vault:clipboard:get-enabled', () => vaultStore.getClipboardWatchEnabled())
   ipcMain.handle('vault:clipboard:set-enabled', (_event, enabled: boolean) => vaultStore.setClipboardWatchEnabled(enabled))
-  ipcMain.on('vault:clipboard:dismiss', (_event, value: string) => clipboardWatcher.dismiss(value))
+  ipcMain.handle('vault:clipboard:get-always-on-top', () => vaultStore.getClipboardModalAlwaysOnTop())
+  ipcMain.handle('vault:clipboard:get-on-top-ms', () => vaultStore.getClipboardModalOnTopMs())
+  ipcMain.handle('vault:clipboard:set-on-top-ms', async (_event, ms: number) => {
+    const next = await vaultStore.setClipboardModalOnTopMs(ms)
+    // 时长改动在弹窗正显示时也立刻生效：按新时长重新计时
+    if (modalVisible && (await vaultStore.getClipboardModalAlwaysOnTop())) await pulseAlwaysOnTop()
+    return next
+  })
+  ipcMain.handle('vault:clipboard:set-always-on-top', async (_event, enabled: boolean) => {
+    const next = await vaultStore.setClipboardModalAlwaysOnTop(enabled)
+    // 弹窗正开着时改设置：打开就补一次脉冲，关掉则立刻恢复原层级
+    if (modalVisible) {
+      if (next) await pulseAlwaysOnTop()
+      else restorePinnedWindows()
+    }
+    return next
+  })
+  // 弹窗显示状态：弹出的瞬间短暂提到最上层，随即自动取消置顶
+  ipcMain.on('vault:clipboard:modal-visible', (_event, visible: boolean) => {
+    const next = visible === true
+    if (next === modalVisible) return
+    modalVisible = next
+    if (next) void pulseAlwaysOnTop()
+    else restorePinnedWindows()
+  })
 
   // 正则校正：样本读取与规则写入（AI 调用在渲染进程复用现有通道）
   ipcMain.handle('vault:calibration:samples', (_event, sourceId: string) => vaultStore.getSecretsForCalibration(sourceId))
@@ -41,6 +83,71 @@ export function registerVaultIpcHandlers(): void {
 
   // 定时器常驻，开关在 tick 内检查
   clipboardWatcher.start()
+  // 命中候选的瞬间就把窗口唤出并置顶，避免「先出主窗口、一秒后才出弹窗」
+  clipboardWatcher.onDetected = () => {
+    void pulseAlwaysOnTop()
+  }
+}
+
+/** 弹窗是否正在显示（渲染进程上报） */
+let modalVisible = false
+/** 置顶前的原始状态（按窗口 id 记录），脉冲结束后精确恢复 */
+const pinnedWindows = new Map<number, boolean>()
+/** 脉冲结束后的恢复定时器 */
+let restoreTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * 置顶时长的兜底值：真实时长由用户在设置里配置（默认 1 秒），
+ * 读取失败时退回这个值，避免出现永久置顶。
+ */
+const ON_TOP_PULSE_FALLBACK_MS = 1000
+
+/** 恢复所有被临时置顶的窗口到用户原本的设置 */
+function restorePinnedWindows(): void {
+  if (restoreTimer) {
+    clearTimeout(restoreTimer)
+    restoreTimer = null
+  }
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue
+    const previous = pinnedWindows.get(win.id)
+    if (previous === undefined) continue
+    win.setAlwaysOnTop(previous)
+  }
+  pinnedWindows.clear()
+}
+
+/**
+ * 检测到候选时的「脉冲置顶」：先把窗口唤出（最小化/托盘时尤其需要），
+ * 再提到最上层，保持用户设定时长后自动取消。
+ * 置顶本身只在用户开启「弹窗置顶」时生效；唤出窗口则始终执行，
+ * 否则窗口在托盘里时用户根本看不到弹窗。
+ */
+async function pulseAlwaysOnTop(): Promise<void> {
+  let enabled = false
+  let holdMs = ON_TOP_PULSE_FALLBACK_MS
+  try {
+    enabled = await vaultStore.getClipboardModalAlwaysOnTop()
+    if (enabled) holdMs = await vaultStore.getClipboardModalOnTopMs()
+  } catch {
+    enabled = false
+  }
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue
+    if (win.isMinimized()) win.restore()
+    if (!win.isVisible()) win.showInactive()
+    if (!enabled) continue
+    if (!pinnedWindows.has(win.id)) pinnedWindows.set(win.id, win.isAlwaysOnTop())
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.moveTop()
+  }
+  if (!enabled) return
+  if (restoreTimer) clearTimeout(restoreTimer)
+  restoreTimer = setTimeout(() => {
+    restoreTimer = null
+    // 弹窗仍开着也不再置顶：只保留弹出瞬间的那一下
+    restorePinnedWindows()
+  }, holdMs)
 }
 
 async function applyCalibration(input: {

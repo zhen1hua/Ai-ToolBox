@@ -2162,9 +2162,14 @@
   "vaultClipboard": {
     "enable": "Rilevamento secret negli appunti",
     "enableTip": "Quando attivo, un prompt chiede se salvare un nuovo secret rilevato negli appunti. I valori gia salvati vengono ignorati.",
+    "alwaysOnTop": "Porta il popup in primo piano per un istante",
+    "alwaysOnTopTip": "Quando appare il popup di rilevamento, la finestra viene portata brevemente sopra tutte le altre per la durata indicata sotto, poi il blocco in primo piano viene rimosso automaticamente. Se l'app e minimizzata o nella tray, viene riportata in primo piano. Disattivato per impostazione predefinita.",
     "calibrateTitle": "Calibrazione regole di riconoscimento",
     "calibrateTip": "Genera regole di riconoscimento per le origini personalizzate. Seleziona i campioni salvati, lascia che il modello crei una regex e conferma per applicare. Salta i campioni gia riconosciuti.",
     "calibrateButton": "Avvia calibrazione",
-    "calibrateDisabled": "Abilita prima il rilevamento degli appunti"
+    "calibrateDisabled": "Abilita prima il rilevamento degli appunti",
+    "alwaysOnTopMs": "Mantieni in primo piano per",
+    "alwaysOnTopMsTip": "Per quanto tempo il popup resta sopra le altre finestre prima che il blocco venga rimosso. Troppo breve puo essere invisibile; troppo lungo continua a coprire le altre finestre. Predefinito 1 secondo.",
+    "secondsUnit": "s"
   }
 }

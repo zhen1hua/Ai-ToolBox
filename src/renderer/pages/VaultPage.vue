@@ -6,6 +6,10 @@
         <p class="vault-page__desc">集中保存只展示一次的密钥，来源平台始终可查，复制即可调用。</p>
       </div>
       <NSpace>
+        <NButton :disabled="filteredSecrets.length === 0 || batchRunning" :loading="batchRunning" @click="probeBatch">
+          <template #icon><NIcon><ShieldCheck /></NIcon></template>
+          {{ batchRunning ? `测试中 ${batchProgress.done}/${batchProgress.total}` : '批量测试' }}
+        </NButton>
         <NButton type="primary" :disabled="!status?.encryptionAvailable" @click="openCreate">
           <template #icon><NIcon><Plus /></NIcon></template>
           新增密钥
@@ -55,11 +59,12 @@
           <table class="vault-table">
             <thead>
               <tr>
-                <th style="width: 22%">名称</th>
-                <th style="width: 16%">来源平台</th>
-                <th style="width: 14%">官网</th>
-                <th style="width: 20%">密钥值</th>
-                <th style="width: 12%">添加时间</th>
+                <th style="width: 19%">名称</th>
+                <th style="width: 13%">来源平台</th>
+                <th style="width: 8%">官网</th>
+                <th style="width: 12%">状态</th>
+                <th style="width: 16%">密钥值</th>
+                <th style="width: 10%">添加时间</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -85,6 +90,21 @@
                   <span v-else class="vault-table__site-empty">—</span>
                 </td>
                 <td>
+                  <div v-if="secret.lastCheck" class="vault-table__check-cell">
+                    <NTag
+                      size="small"
+                      :bordered="false"
+                      :type="checkType(secret.lastCheck.status)"
+                      class="vault-table__check"
+                      :title="checkTitle(secret)"
+                    >{{ CHECK_LABELS[secret.lastCheck.status] }}</NTag>
+                    <span v-if="secret.lastCheck.balance" class="vault-table__balance" :title="checkTitle(secret)">
+                      {{ formatBalance(secret.lastCheck.balance) }}
+                    </span>
+                  </div>
+                  <span v-else class="vault-table__site-empty">未测试</span>
+                </td>
+                <td>
                   <span v-if="revealedValues[secret.id]" class="vault-table__value">{{ revealedValues[secret.id] }}</span>
                   <span v-else class="vault-table__value vault-table__value--masked">••••••••</span>
                 </td>
@@ -95,6 +115,13 @@
                     <NButton size="tiny" quaternary @click="toggleReveal(secret)">
                       {{ revealedValues[secret.id] ? '隐藏' : '显示' }}
                     </NButton>
+                    <NButton
+                      size="tiny"
+                      quaternary
+                      :loading="testing.has(secret.id)"
+                      :disabled="batchRunning"
+                      @click="probeOne(secret, true)"
+                    >测试</NButton>
                     <NButton size="tiny" quaternary @click="openEdit(secret)">编辑</NButton>
                     <NPopconfirm @positive-click="removeSecret(secret)">
                       <template #trigger><NButton size="tiny" quaternary type="error">删除</NButton></template>
@@ -137,12 +164,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   NAlert, NButton, NEmpty, NIcon, NInput, NPopconfirm, NSpace, NTag, useMessage
 } from 'naive-ui'
-import { Folder, Plus, Settings } from '@vicons/tabler'
-import type { VaultCategory, VaultSecret, VaultSnapshot, VaultSource, VaultStatus } from '@shared/types/vault'
+import { Folder, Plus, Settings, ShieldCheck } from '@vicons/tabler'
+import {
+  SECRET_PROBE_STATUSES,
+  type SecretProbeStatus,
+  type VaultCategory,
+  type VaultProbeResult,
+  type VaultSecret,
+  type VaultSnapshot,
+  type VaultSource,
+  type VaultStatus
+} from '@shared/types/vault'
 import { openExternalUrl } from '~/lib/platform/shell'
 import SecretFormModal from '~/components/vault/SecretFormModal.vue'
 import CatalogManagerModal from '~/components/vault/CatalogManagerModal.vue'
@@ -251,6 +287,132 @@ async function toggleReveal(secret: VaultSecret) {
   }
 }
 
+// ---------------- 测试密钥是否有效 ----------------
+
+const CHECK_LABELS: Record<SecretProbeStatus, string> = {
+  valid: '可用',
+  invalid: '无效',
+  quota: '额度不足',
+  rate_limit: '限流',
+  permission: '权限受限',
+  banned: '账号停用',
+  error: '连接失败',
+  unsupported: '不支持'
+}
+const CHECK_TYPES: Record<SecretProbeStatus, 'success' | 'error' | 'warning' | 'default'> = {
+  valid: 'success',
+  invalid: 'error',
+  quota: 'warning',
+  rate_limit: 'warning',
+  permission: 'warning',
+  banned: 'error',
+  error: 'default',
+  unsupported: 'default'
+}
+
+/** 正在测试中的密钥 id，用于按钮 loading */
+const testing = reactive(new Set<string>())
+const batchRunning = ref(false)
+const batchProgress = ref({ done: 0, total: 0 })
+/** 并发数：太高容易被平台限流，4 条同时足够快 */
+const PROBE_CONCURRENCY = 4
+
+function checkType(status: SecretProbeStatus) {
+  return CHECK_TYPES[status] ?? 'default'
+}
+
+function formatDateTime(value: string): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (num: number) => String(num).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function formatBalance(balance: { amount: number; currency: string }): string {
+  const symbol = balance.currency === 'CNY' ? '¥' : balance.currency === 'USD' ? '$' : `${balance.currency} `
+  return `${symbol}${balance.amount.toFixed(2)}`
+}
+
+function checkTitle(secret: VaultSecret): string {
+  const check = secret.lastCheck
+  if (!check) return ''
+  const lines = [formatDateTime(check.at), check.message]
+  if (check.balance) lines.push(`余额：${formatBalance(check.balance)}`)
+  return lines.filter(Boolean).join('\n')
+}
+
+/** 把探测结果写回列表项（不整表刷新，避免列表跳动） */
+function applyCheck(result: VaultProbeResult) {
+  const target = snapshot.value.secrets.find(item => item.id === result.id)
+  if (!target) return
+  target.lastCheck = {
+    at: result.at,
+    status: result.status,
+    message: result.message,
+    ...(result.httpStatus !== undefined ? { httpStatus: result.httpStatus } : {}),
+    ...(result.balance ? { balance: result.balance } : {})
+  }
+}
+
+async function probeOne(secret: VaultSecret, notify = false): Promise<VaultProbeResult | null> {
+  if (testing.has(secret.id)) return null
+  testing.add(secret.id)
+  try {
+    const result = await window.electronAPI.vault.probeSecret(secret.id)
+    applyCheck(result)
+    if (notify) {
+      const detail = result.message ? `：${result.message}` : ''
+      if (result.status === 'valid') message.success(`「${secret.name}」可以使用`)
+      else if (result.status === 'unsupported') message.warning(`「${secret.name}」${result.message}`)
+      else message.error(`「${secret.name}」${CHECK_LABELS[result.status]}${detail}`)
+    }
+    return result
+  } catch (error) {
+    if (notify) message.error(`测试失败：${(error as Error).message}`)
+    return null
+  } finally {
+    testing.delete(secret.id)
+  }
+}
+
+function summarize(results: VaultProbeResult[]): string {
+  const counts = new Map<SecretProbeStatus, number>()
+  for (const item of results) counts.set(item.status, (counts.get(item.status) ?? 0) + 1)
+  return SECRET_PROBE_STATUSES
+    .filter(status => counts.has(status))
+    .map(status => `${CHECK_LABELS[status]} ${counts.get(status)}`)
+    .join(' · ')
+}
+
+/** 一键批量测试当前列表（尊重分类与搜索过滤），并发探测并实时刷新状态列 */
+async function probeBatch() {
+  if (batchRunning.value) return
+  const list = [...filteredSecrets.value]
+  if (list.length === 0) return
+  batchRunning.value = true
+  batchProgress.value = { done: 0, total: list.length }
+  const results: VaultProbeResult[] = []
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < list.length) {
+      const item = list[cursor]
+      cursor += 1
+      const result = await probeOne(item)
+      if (result) results.push(result)
+      batchProgress.value = { done: batchProgress.value.done + 1, total: list.length }
+    }
+  }
+  try {
+    const lanes = Math.min(PROBE_CONCURRENCY, list.length)
+    await Promise.all(Array.from({ length: lanes }, () => worker()))
+    const summary = summarize(results)
+    if (summary) message.success(`测试完成：${summary}`)
+  } finally {
+    batchRunning.value = false
+  }
+}
+
 async function removeSecret(secret: VaultSecret) {
   try {
     await window.electronAPI.vault.deleteSecret(secret.id)
@@ -314,5 +476,7 @@ onBeforeUnmount(() => {
 .vault-table__time { color: var(--content-tertiary); white-space: nowrap; }
 .vault-table__site { padding: 0; }
 .vault-table__site-empty { color: var(--content-tertiary); }
+.vault-table__check-cell { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vault-table__balance { font-size: 11px; color: var(--content-tertiary); font-variant-numeric: tabular-nums; }
 .vault-page__hint { flex: none; margin-top: 12px; padding: 9px 12px; border-radius: var(--radius-small); background: var(--accent-soft); color: var(--accent-primary); font-size: 12px; line-height: 1.5; }
 </style>

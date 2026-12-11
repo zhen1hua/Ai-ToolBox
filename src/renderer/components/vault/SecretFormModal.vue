@@ -60,6 +60,7 @@
 import { computed, ref, watch } from 'vue'
 import { NAlert, NButton, NInput, NModal, NSelect, NSpace, useMessage } from 'naive-ui'
 import type { VaultCategory, VaultSecret, VaultSource } from '@shared/types/vault'
+import { isValidSecretName, sanitizeSecretName } from '@shared/types/vault'
 import VaultTextInputModal from './VaultTextInputModal.vue'
 
 const props = defineProps<{
@@ -137,11 +138,14 @@ async function handlePrompt(values: Record<string, string>) {
 }
 
 async function save() {
-  const { name, categoryId, sourceId, value, note } = form.value
-  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) {
-    message.warning('名称只能包含字母、数字、点、下划线和短横线（1-64 字符）')
+  const { categoryId, sourceId, value, note } = form.value
+  // 名称允许中文：只整理非法字符（空格、标点折成短横线），规则与主进程同一份
+  const name = sanitizeSecretName(form.value.name)
+  if (!isValidSecretName(name)) {
+    message.warning('名称不能为空，只能包含中文、字母、数字、点、下划线和短横线（1-64 字符）')
     return
   }
+  form.value.name = name
   if (!categoryId || !sourceId) {
     message.warning('请选择分类和来源平台')
     return

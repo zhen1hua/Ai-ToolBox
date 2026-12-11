@@ -220,6 +220,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateSecret: (id: string, patch: any) => ipcRenderer.invoke('vault:secret:update', id, patch),
     revealSecret: (id: string) => ipcRenderer.invoke('vault:secret:reveal', id),
     deleteSecret: (id: string) => ipcRenderer.invoke('vault:secret:delete', id),
+    probeSecret: (id: string) => ipcRenderer.invoke('vault:secret:probe', id),
     addCategory: (name: string) => ipcRenderer.invoke('vault:category:add', name),
     updateCategory: (id: string, patch: any) => ipcRenderer.invoke('vault:category:update', id, patch),
     deleteCategory: (id: string) => ipcRenderer.invoke('vault:category:delete', id),
@@ -228,12 +229,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deleteSource: (id: string) => ipcRenderer.invoke('vault:source:delete', id),
     getClipboardWatchEnabled: () => ipcRenderer.invoke('vault:clipboard:get-enabled'),
     setClipboardWatchEnabled: (enabled: boolean) => ipcRenderer.invoke('vault:clipboard:set-enabled', enabled),
+    getClipboardModalAlwaysOnTop: () => ipcRenderer.invoke('vault:clipboard:get-always-on-top'),
+    setClipboardModalAlwaysOnTop: (enabled: boolean) => ipcRenderer.invoke('vault:clipboard:set-always-on-top', enabled),
+    getClipboardModalOnTopMs: () => ipcRenderer.invoke('vault:clipboard:get-on-top-ms'),
+    setClipboardModalOnTopMs: (ms: number) => ipcRenderer.invoke('vault:clipboard:set-on-top-ms', ms),
+    setClipboardModalVisible: (visible: boolean) => ipcRenderer.send('vault:clipboard:modal-visible', visible),
     onClipboardCandidate: (callback: (candidate: any) => void) => {
       const listener = (_event: any, candidate: any) => callback(candidate)
       ipcRenderer.on('vault:clipboard-candidate', listener)
       return () => ipcRenderer.removeListener('vault:clipboard-candidate', listener)
     },
-    dismissClipboardCandidate: (value: string) => ipcRenderer.send('vault:clipboard:dismiss', value),
     getCalibrationSamples: (sourceId: string) => ipcRenderer.invoke('vault:calibration:samples', sourceId),
     applyCalibration: (input: any) => ipcRenderer.invoke('vault:calibration:apply', input),
   },

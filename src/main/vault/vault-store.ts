@@ -15,10 +15,12 @@ import {
   PRESET_CATEGORIES,
   PRESET_SOURCES,
   isNonEmptyName,
+  isSecretProbeStatus,
   isValidPattern,
   isValidSecretName,
   type VaultCategory,
   type VaultSecret,
+  type VaultSecretCheck,
   type VaultSecretInput,
   type VaultSecretRecord,
   type VaultSnapshot,
@@ -42,6 +44,21 @@ interface VaultFile {
   secrets: VaultSecretRecord[]
   /** 剪贴板密钥检测开关，默认关闭，避免开箱即弹窗 */
   clipboardWatchEnabled: boolean
+  /** 检测弹窗是否置顶于所有窗口之上，默认关闭（避免强制抢焦点） */
+  clipboardModalAlwaysOnTop: boolean
+  /** 弹窗置顶保持时长（毫秒），到点自动取消置顶，默认 1000 */
+  clipboardModalOnTopMs: number
+}
+
+/** 置顶时长的允许区间：太短看不到置顶效果，太长又会变成长期压在所有窗口之上 */
+export const ON_TOP_MS_MIN = 200
+export const ON_TOP_MS_MAX = 10000
+export const ON_TOP_MS_DEFAULT = 1000
+
+function normalizeOnTopMs(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(num)) return ON_TOP_MS_DEFAULT
+  return Math.min(ON_TOP_MS_MAX, Math.max(ON_TOP_MS_MIN, Math.round(num)))
 }
 
 function emptyFile(): VaultFile {
@@ -50,12 +67,72 @@ function emptyFile(): VaultFile {
     categories: PRESET_CATEGORIES.map(item => ({ ...item })),
     sources: PRESET_SOURCES.map(item => ({ ...item })),
     secrets: [],
-    clipboardWatchEnabled: false
+    clipboardWatchEnabled: false,
+    clipboardModalAlwaysOnTop: false,
+    clipboardModalOnTopMs: ON_TOP_MS_DEFAULT
   }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * 补齐新版本新增的预置分类 / 来源。
+ * 老用户的 vault.json 里不会自动出现新厂商，这里在读取时合并：
+ * - 已有条目保留用户改过的名称、隐藏状态、官网、识别正则（只在该字段缺失时用预设补）
+ * - 排序跟随最新预设，保证分组顺序稳定
+ * - 用户自建条目原样排在后面
+ */
+function mergePresetCategories(existing: VaultCategory[]): VaultCategory[] {
+  const byId = new Map(existing.map(item => [item.id, item]))
+  const merged = PRESET_CATEGORIES.map(preset => {
+    const current = byId.get(preset.id)
+    if (!current) return { ...preset }
+    byId.delete(preset.id)
+    return {
+      ...preset,
+      name: current.name || preset.name,
+      hidden: current.hidden,
+      order: preset.order
+    }
+  })
+  return [...merged, ...[...byId.values()].sort((a, b) => a.order - b.order)]
+}
+
+function mergePresetSources(existing: VaultSource[]): VaultSource[] {
+  const byId = new Map(existing.map(item => [item.id, item]))
+  const merged = PRESET_SOURCES.map(preset => {
+    const current = byId.get(preset.id)
+    if (!current) return { ...preset }
+    byId.delete(preset.id)
+    return {
+      ...preset,
+      name: current.name || preset.name,
+      hidden: current.hidden,
+      url: current.url ?? preset.url,
+      note: current.note ?? preset.note,
+      pattern: current.pattern ?? preset.pattern,
+      probeUrl: current.probeUrl ?? preset.probeUrl,
+      order: preset.order
+    }
+  })
+  return [...merged, ...[...byId.values()].sort((a, b) => a.order - b.order)]
+}
+
+/** 只保留结构完整的探测结论，字段被手改坏时直接丢弃 */
+function normalizeCheck(raw: unknown): VaultSecretCheck | undefined {
+  if (!isRecord(raw) || !isSecretProbeStatus(raw.status)) return undefined
+  const balance = isRecord(raw.balance) && Number.isFinite(Number(raw.balance.amount))
+    ? { amount: Number(raw.balance.amount), currency: typeof raw.balance.currency === 'string' ? raw.balance.currency : 'CNY' }
+    : undefined
+  return {
+    at: typeof raw.at === 'string' ? raw.at : '',
+    status: raw.status,
+    message: typeof raw.message === 'string' ? raw.message.slice(0, 300) : '',
+    ...(typeof raw.httpStatus === 'number' && Number.isFinite(raw.httpStatus) ? { httpStatus: raw.httpStatus } : {}),
+    ...(balance ? { balance } : {})
+  }
 }
 
 function normalizeFile(raw: unknown): VaultFile {
@@ -70,6 +147,7 @@ function normalizeFile(raw: unknown): VaultFile {
       order: typeof item.order === 'number' ? item.order : 999
     })).filter(item => item.id && item.name)
   }
+  base.categories = mergePresetCategories(base.categories)
   if (Array.isArray(raw.sources)) {
     base.sources = (raw.sources as unknown[]).filter(isRecord).map(item => ({
       id: String(item.id ?? ''),
@@ -79,9 +157,11 @@ function normalizeFile(raw: unknown): VaultFile {
       url: typeof item.url === 'string' ? item.url : undefined,
       note: typeof item.note === 'string' ? item.note : undefined,
       pattern: typeof item.pattern === 'string' && item.pattern.length > 0 && item.pattern.length <= 512 ? item.pattern : undefined,
+      probeUrl: typeof item.probeUrl === 'string' && item.probeUrl.length > 0 && item.probeUrl.length <= 1024 ? item.probeUrl : undefined,
       order: typeof item.order === 'number' ? item.order : 999
     })).filter(item => item.id && item.name)
   }
+  base.sources = mergePresetSources(base.sources)
   if (Array.isArray(raw.secrets)) {
     base.secrets = (raw.secrets as unknown[]).filter(isRecord).map(item => ({
       id: String(item.id ?? ''),
@@ -92,10 +172,13 @@ function normalizeFile(raw: unknown): VaultFile {
       createdAt: String(item.createdAt ?? ''),
       updatedAt: String(item.updatedAt ?? ''),
       encrypted: String(item.encrypted ?? ''),
-      pattern: typeof item.pattern === 'string' && item.pattern.length > 0 && item.pattern.length <= 512 ? item.pattern : undefined
+      pattern: typeof item.pattern === 'string' && item.pattern.length > 0 && item.pattern.length <= 512 ? item.pattern : undefined,
+      lastCheck: normalizeCheck(item.lastCheck)
     })).filter(item => item.id && item.name && item.encrypted)
   }
   base.clipboardWatchEnabled = raw.clipboardWatchEnabled === true
+  base.clipboardModalAlwaysOnTop = raw.clipboardModalAlwaysOnTop === true
+  base.clipboardModalOnTopMs = normalizeOnTopMs(raw.clipboardModalOnTopMs)
   return base
 }
 
@@ -276,6 +359,8 @@ export class VaultStore {
       sourceId,
       note: patch.note === undefined ? old.note : String(patch.note),
       encrypted,
+      // 密钥值变了，上一次的有效性结论就作废
+      lastCheck: typeof patch.value === 'string' && patch.value ? undefined : old.lastCheck,
       updatedAt: new Date().toISOString()
     }
     const secrets = [...file.secrets]
@@ -289,6 +374,44 @@ export class VaultStore {
     const record = file.secrets.find(item => item.id === id)
     if (!record) throw new Error('密钥不存在')
     return decryptSecretValue(record.encrypted, await this.getKey())
+  }
+
+  /**
+   * 探测用：一次性取出来源、校验地址与明文，供主进程内的 secret-probe 使用。
+   * 明文只在这里短暂停留，绝不返回渲染进程。
+   */
+  async getProbeInput(id: string): Promise<{ id: string; sourceId: string; probeUrl?: string; value: string }> {
+    const file = await this.readFile()
+    const record = file.secrets.find(item => item.id === id)
+    if (!record) throw new Error('密钥不存在')
+    const source = file.sources.find(item => item.id === record.sourceId)
+    return {
+      id: record.id,
+      sourceId: record.sourceId,
+      probeUrl: source?.probeUrl,
+      value: decryptSecretValue(record.encrypted, await this.getKey())
+    }
+  }
+
+  /**
+   * 批量测试会并发调用，这里用一条串行队列保证「读-改-写」不互相覆盖，
+   * 否则多个结果返回时会丢掉部分 lastCheck。
+   */
+  private checkQueue: Promise<unknown> = Promise.resolve()
+
+  async setSecretCheck(id: string, check: VaultSecretCheck): Promise<VaultSecret> {
+    const task = this.checkQueue.then(async () => {
+      const file = await this.readFile()
+      const index = file.secrets.findIndex(item => item.id === id)
+      if (index < 0) throw new Error('密钥不存在')
+      const updated: VaultSecretRecord = { ...file.secrets[index], lastCheck: normalizeCheck(check) }
+      const secrets = [...file.secrets]
+      secrets[index] = updated
+      await this.writeFile({ ...file, secrets })
+      return toPublic(updated)
+    })
+    this.checkQueue = task.catch(() => undefined)
+    return task
   }
 
   async deleteSecret(id: string): Promise<void> {
@@ -344,7 +467,7 @@ export class VaultStore {
     await this.writeFile({ ...file, categories: file.categories.filter(item => item.id !== id) })
   }
 
-  async addSource(input: { name: unknown; url?: string; note?: string }): Promise<VaultSource> {
+  async addSource(input: { name: unknown; url?: string; note?: string; probeUrl?: string }): Promise<VaultSource> {
     if (!isNonEmptyName(input?.name)) throw new Error('来源名称不能为空且不能超过 64 字符')
     const name = input.name.trim()
     const file = await this.readFile()
@@ -356,13 +479,14 @@ export class VaultStore {
       hidden: false,
       url: typeof input.url === 'string' && input.url.trim() ? input.url.trim() : undefined,
       note: typeof input.note === 'string' && input.note.trim() ? input.note.trim() : undefined,
+      probeUrl: typeof input.probeUrl === 'string' && input.probeUrl.trim() ? input.probeUrl.trim() : undefined,
       order: Math.max(0, ...file.sources.map(item => item.order)) + 10
     }
     await this.writeFile({ ...file, sources: [...file.sources, source] })
     return source
   }
 
-  async updateSource(id: string, patch: { name?: unknown; url?: unknown; hidden?: unknown; note?: unknown }): Promise<VaultSource> {
+  async updateSource(id: string, patch: { name?: unknown; url?: unknown; hidden?: unknown; note?: unknown; probeUrl?: unknown }): Promise<VaultSource> {
     const file = await this.readFile()
     const index = file.sources.findIndex(item => item.id === id)
     if (index < 0) throw new Error('来源不存在')
@@ -375,11 +499,14 @@ export class VaultStore {
     }
     const cleanOptional = (value: unknown): string | undefined =>
       typeof value === 'string' && value.trim() ? value.trim() : undefined
+    const probeUrl = patch.probeUrl === undefined ? old.probeUrl : cleanOptional(patch.probeUrl)
+    if (probeUrl && !/^https?:\/\//i.test(probeUrl)) throw new Error('校验接口地址必须以 http:// 或 https:// 开头')
     const updated: VaultSource = {
       ...old,
       name,
       url: patch.url === undefined ? old.url : cleanOptional(patch.url),
       note: patch.note === undefined ? old.note : cleanOptional(patch.note),
+      probeUrl,
       hidden: patch.hidden === undefined ? old.hidden : patch.hidden === true
     }
     const sources = [...file.sources]
@@ -408,6 +535,31 @@ export class VaultStore {
     const file = await this.readFile()
     const next = enabled === true
     await this.writeFile({ ...file, clipboardWatchEnabled: next })
+    return next
+  }
+
+  async getClipboardModalAlwaysOnTop(): Promise<boolean> {
+    const file = await this.readFile()
+    return file.clipboardModalAlwaysOnTop
+  }
+
+  async setClipboardModalAlwaysOnTop(enabled: unknown): Promise<boolean> {
+    const file = await this.readFile()
+    const next = enabled === true
+    await this.writeFile({ ...file, clipboardModalAlwaysOnTop: next })
+    return next
+  }
+
+  /** 弹窗置顶保持时长（毫秒）：到点由主进程自动取消置顶 */
+  async getClipboardModalOnTopMs(): Promise<number> {
+    const file = await this.readFile()
+    return file.clipboardModalOnTopMs
+  }
+
+  async setClipboardModalOnTopMs(ms: unknown): Promise<number> {
+    const file = await this.readFile()
+    const next = normalizeOnTopMs(ms)
+    await this.writeFile({ ...file, clipboardModalOnTopMs: next })
     return next
   }
 

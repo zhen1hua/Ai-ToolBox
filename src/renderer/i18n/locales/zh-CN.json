@@ -2162,9 +2162,14 @@
   "vaultClipboard": {
     "enable": "剪贴板密钥检测",
     "enableTip": "开启后，当剪贴板中出现疑似新密钥时会自动弹窗询问是否保存；与已存密钥相同的不会提示。",
+    "alwaysOnTop": "弹窗瞬间置顶",
+    "alwaysOnTopTip": "开启后，密钥检测弹窗出现的瞬间会置于所有窗口之上，保持下方设定时长后自动取消置顶；应用若已最小化或缩到托盘，也会自动唤出。默认关闭。",
     "calibrateTitle": "识别规则校正",
     "calibrateTip": "为自定义来源生成剪贴板识别规则。勾选已存密钥样本，由大模型分析后生成正则，确认后写入；已能正确识别的可不勾选。",
     "calibrateButton": "开始校正",
-    "calibrateDisabled": "请先开启剪贴板密钥检测"
+    "calibrateDisabled": "请先开启剪贴板密钥检测",
+    "alwaysOnTopMs": "置顶保持时长",
+    "alwaysOnTopMsTip": "弹窗置顶持续多久后自动取消。太短可能看不到置顶效果，太长会一直压在其他窗口之上。默认 1 秒。",
+    "secondsUnit": "秒"
   }
 }

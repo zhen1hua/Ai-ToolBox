@@ -29,7 +29,7 @@ const electronMock = vi.hoisted(() => {
 vi.mock('electron', () => electronMock)
 
 import { VaultStore } from '../../src/main/vault/vault-store'
-import { PRESET_SOURCES } from '../../src/shared/types/vault'
+import { PRESET_SOURCES, sanitizeSecretName } from '../../src/shared/types/vault'
 
 const SECRET = 'sk-test-only-once-123456'
 
@@ -96,8 +96,24 @@ describe('密钥存储服务', () => {
     }
   })
 
-  it('预置分类与来源不可删除；有密钥引用时自定义项也不可删除', async () => {
-    await expect(store.deleteCategory('llm')).rejects.toThrow('预置分类')
+  it('预置来源名带空格时，预填名称经整理后可通过校验', async () => {
+    // 剪贴板候选弹窗按「来源名 + 密钥」预填，Google Gemini 这类来源名自带空格
+    expect(sanitizeSecretName('OpenAI 密钥')).toBe('OpenAI-密钥')
+    expect(sanitizeSecretName('Google Gemini 密钥')).toBe('Google-Gemini-密钥')
+    expect(sanitizeSecretName('  前后空白  ')).toBe('前后空白')
+    expect(sanitizeSecretName('a  b')).toBe('a-b')
+    expect(sanitizeSecretName('🔑')).toBe('')
+    // 整理结果必须能直接入库
+    const record = await store.addSecret({
+      name: sanitizeSecretName('Google Gemini 密钥'),
+      categoryId: 'llm',
+      sourceId: 'openai',
+      value: SECRET
+    })
+    expect(record.name).toBe('Google-Gemini-密钥')
+  })
+
+  it('预置分类与来源不可删除；有密钥引用时自定义项也不可删除', async () => {    await expect(store.deleteCategory('llm')).rejects.toThrow('预置分类')
     await expect(store.deleteSource('openai')).rejects.toThrow('预置来源')
 
     const category = await store.addCategory('音频处理')
@@ -143,6 +159,27 @@ describe('密钥存储服务', () => {
     expect(await reloaded.getClipboardWatchEnabled()).toBe(true)
   })
 
+  it('弹窗置顶默认关闭，可持久化', async () => {
+    expect(await store.getClipboardModalAlwaysOnTop()).toBe(false)
+    expect(await store.setClipboardModalAlwaysOnTop(true)).toBe(true)
+    expect(await store.getClipboardModalAlwaysOnTop()).toBe(true)
+    const reloaded = new VaultStore(dir, electronMock.safeStorage)
+    expect(await reloaded.getClipboardModalAlwaysOnTop()).toBe(true)
+    // 置顶是独立的偏好，不应连带改检测开关
+    expect(await reloaded.getClipboardWatchEnabled()).toBe(false)
+  })
+
+  it('置顶保持时长默认 1 秒，可改并限制在允许区间', async () => {
+    expect(await store.getClipboardModalOnTopMs()).toBe(1000)
+    expect(await store.setClipboardModalOnTopMs(2500)).toBe(2500)
+    const reloaded = new VaultStore(dir, electronMock.safeStorage)
+    expect(await reloaded.getClipboardModalOnTopMs()).toBe(2500)
+    // 越界与非法值被收敛到区间内，绝不出现「永久置顶」
+    expect(await store.setClipboardModalOnTopMs(0)).toBe(200)
+    expect(await store.setClipboardModalOnTopMs(999999)).toBe(10000)
+    expect(await store.setClipboardModalOnTopMs('abc' as unknown as number)).toBe(1000)
+  })
+
   it('A 精确值去重：已知密钥返回 true，未知返回 false', async () => {
     await store.addSecret({ name: 'KEY1', categoryId: 'llm', sourceId: 'openai', value: SECRET })
     expect(await store.isKnownSecretValue(SECRET)).toBe(true)
@@ -179,5 +216,83 @@ describe('密钥存储服务', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].value).toBe(SECRET)
     expect(rows[0].name).toBe('A')
+  })
+
+  it('升级后自动补齐新增的预置分类与来源，同时保留用户改过的字段', async () => {
+    const legacy = {
+      version: 1,
+      categories: [{ id: 'llm', name: '大模型', builtin: true, hidden: false, order: 10 }],
+      sources: [
+        { id: 'openai', name: '我的 OpenAI', builtin: true, hidden: true, url: 'https://example.com', order: 10 }
+      ],
+      secrets: []
+    }
+    fs.writeFileSync(path.join(dir, 'vault.json'), JSON.stringify(legacy), 'utf8')
+    const fresh = new VaultStore(dir, electronMock.safeStorage)
+    const catalog = await fresh.getCatalog()
+    const openai = catalog.sources.find(item => item.id === 'openai')
+    // 用户改名、官网、隐藏状态都保留
+    expect(openai?.name).toBe('我的 OpenAI')
+    expect(openai?.url).toBe('https://example.com')
+    expect(openai?.hidden).toBe(true)
+    // 新版本新增的平台与分类被补齐
+    expect(catalog.sources.map(item => item.id)).toContain('siliconflow')
+    expect(catalog.sources.map(item => item.id)).toContain('stripe')
+    expect(catalog.categories.map(item => item.id)).toContain('data')
+    // 用户改名过的分类名不被预设覆盖
+    expect(catalog.categories.find(item => item.id === 'llm')?.name).toBe('大模型')
+    expect(PRESET_SOURCES.length).toBeGreaterThan(40)
+  })
+
+  it('来源可保存校验接口地址，非法协议被拒绝', async () => {
+    const source = await store.addSource({ name: '自建网关', probeUrl: ' https://gw.example.com/v1/models?key={key} ' })
+    expect(source.probeUrl).toBe('https://gw.example.com/v1/models?key={key}')
+    await expect(store.updateSource(source.id, { probeUrl: 'ftp://gw.example.com' })).rejects.toThrow('http')
+    const cleared = await store.updateSource(source.id, { probeUrl: '' })
+    expect(cleared.probeUrl).toBeUndefined()
+  })
+
+  it('探测输入带上来源的校验地址与明文', async () => {
+    const source = await store.addSource({ name: '自建网关 2', probeUrl: 'https://gw.example.com/models' })
+    const secret = await store.addSecret({ name: 'X', categoryId: 'llm', sourceId: source.id, value: SECRET })
+    const input = await store.getProbeInput(secret.id)
+    expect(input.probeUrl).toBe('https://gw.example.com/models')
+    expect(input.value).toBe(SECRET)
+    expect(input.sourceId).toBe(source.id)
+  })
+
+  it('保存测试结论，重启后仍在，改密钥值后自动作废', async () => {
+    const secret = await store.addSecret({ name: '可测', categoryId: 'llm', sourceId: 'openai', value: SECRET })
+    await store.setSecretCheck(secret.id, {
+      at: '2026-12-11T06:00:00.000Z',
+      status: 'valid',
+      message: '密钥有效',
+      httpStatus: 200,
+      balance: { amount: 1.5, currency: 'USD' }
+    })
+    const snapshot = await store.getSnapshot()
+    expect(snapshot.secrets[0].lastCheck).toMatchObject({
+      status: 'valid',
+      httpStatus: 200,
+      balance: { amount: 1.5, currency: 'USD' }
+    })
+
+    const reloaded = new VaultStore(dir, electronMock.safeStorage)
+    expect((await reloaded.getSnapshot()).secrets[0].lastCheck?.status).toBe('valid')
+
+    await store.updateSecret(secret.id, { value: 'another-value-123456' })
+    expect((await store.getSnapshot()).secrets[0].lastCheck).toBeUndefined()
+  })
+
+  it('并发写入测试结论不会互相覆盖', async () => {
+    const first = await store.addSecret({ name: 'A1', categoryId: 'llm', sourceId: 'openai', value: 'a'.repeat(24) })
+    const second = await store.addSecret({ name: 'B1', categoryId: 'llm', sourceId: 'openai', value: 'b'.repeat(24) })
+    await Promise.all([
+      store.setSecretCheck(first.id, { at: '2026-12-11T06:00:00.000Z', status: 'valid', message: '密钥有效' }),
+      store.setSecretCheck(second.id, { at: '2026-12-11T06:00:00.000Z', status: 'invalid', message: '密钥无效' })
+    ])
+    const snapshot = await store.getSnapshot()
+    expect(snapshot.secrets.find(item => item.id === first.id)?.lastCheck?.status).toBe('valid')
+    expect(snapshot.secrets.find(item => item.id === second.id)?.lastCheck?.status).toBe('invalid')
   })
 })

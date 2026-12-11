@@ -17,7 +17,7 @@
  * 密钥存储页（VaultPage）此时并未挂载。因此监听和弹窗必须挂在应用根部，
  * 否则只有停留在密钥存储页时才会弹。
  */
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMessage } from 'naive-ui'
 import type { VaultCategory, VaultClipboardCandidate, VaultSource } from '@shared/types/vault'
 import ClipboardCandidateModal from './ClipboardCandidateModal.vue'
@@ -50,13 +50,15 @@ function handleSaved() {
   notifyVaultChanged()
 }
 
-function handleDismissed(value: string) {
-  window.electronAPI.vault.dismissClipboardCandidate(value)
+function handleDismissed() {
+  // 忽略不做长期记录：用户之后重新复制同一把密钥，仍应再次询问
   candidate.value = null
   show.value = false
 }
 
 onMounted(() => {
+  // 提前拉好分类/来源，命中时直接弹窗，不用再等一次 IPC 往返
+  void loadCatalog()
   unsubscribe = window.electronAPI.vault.onClipboardCandidate(async next => {
     // 同一内容已经在弹窗里就不再打断用户
     if (show.value) return
@@ -66,8 +68,14 @@ onMounted(() => {
   })
 })
 
+/** 弹窗显示期间按设置临时置顶窗口，关闭后恢复（设置在主进程读取） */
+watch(show, value => {
+  window.electronAPI.vault.setClipboardModalVisible(value)
+})
+
 onBeforeUnmount(() => {
   unsubscribe?.()
   unsubscribe = null
+  window.electronAPI.vault.setClipboardModalVisible(false)
 })
 </script>
