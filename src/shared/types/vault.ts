@@ -183,6 +183,9 @@ export const PRESET_CATEGORIES: readonly VaultCategory[] = [
   { id: 'payment', name: '支付与商务', builtin: true, hidden: false, order: 110 }
 ]
 
+/** 32 位小写十六进制：Gitee 私人令牌、AssemblyAI、Azure 语音等都是这个形状，无法唯一识别 */
+const HEX32 = '^[0-9a-f]{32}$'
+
 /**
  * 内置来源的剪贴板识别正则（保守匹配，^...$ 整串锚定，避免把含 token 的普通文本误判为密钥）。
  * 这些是"常见密钥形态"的启发式规则，仅用于提示用户，不保证覆盖所有平台；用户可在来源管理里修改。
@@ -194,7 +197,7 @@ export const COMMON_SECRET_PATTERN = {
   anthropic: '^sk-ant-[A-Za-z0-9_-]{16,}$',
   gemini: '^AIza[A-Za-z0-9_-]{30,}$',
   github: '^(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|gho_[A-Za-z0-9]{36}|ghu_[A-Za-z0-9]{36})$',
-  gitee: '^[A-Za-z0-9]{32}$',
+  gitee: HEX32,
   openrouter: '^sk-or-v1-[A-Za-z0-9]{32,}$',
   groq: '^gsk_[A-Za-z0-9]{40,}$',
   xai: '^xai-[A-Za-z0-9]{40,}$',
@@ -226,11 +229,16 @@ export const COMMON_SECRET_PATTERN = {
    * 百川、Stability 等厂商的密钥都是 sk- + 随机串，字面上无法区分。
    * 归入「弱规则」：命中后不直接定来源，而是在弹窗里列出候选请用户确认。
    */
-  genericSk: '^sk-[A-Za-z0-9]{32,}$'
+  genericSk: '^sk-[A-Za-z0-9]{32,}$',
+  /** 32 位小写 hex：Gitee / AssemblyAI / Azure 语音共用，同样只能列候选 */
+  genericHex32: HEX32
 } as const
 
-/** 弱规则：只能说明「这是一把 sk- 形态的密钥」，不足以唯一确定来源 */
-export const WEAK_SECRET_PATTERNS: readonly string[] = [COMMON_SECRET_PATTERN.genericSk]
+/** 弱规则：只能说明「这是一把某种形态的密钥」，不足以唯一确定来源 */
+export const WEAK_SECRET_PATTERNS: readonly string[] = [
+  COMMON_SECRET_PATTERN.genericSk,
+  COMMON_SECRET_PATTERN.genericHex32
+]
 
 export function isWeakSecretPattern(pattern: string | undefined): boolean {
   return typeof pattern === 'string' && WEAK_SECRET_PATTERNS.includes(pattern)
@@ -306,8 +314,8 @@ const PRESET_SOURCE_ROWS: readonly PresetSourceRow[] = [
 
   // -------- 语音 / 音频 --------
   { id: 'elevenlabs', name: 'ElevenLabs', url: 'https://elevenlabs.io/app/settings/api-keys', probeUrl: 'https://api.elevenlabs.io/v1/user', pattern: COMMON_SECRET_PATTERN.elevenlabs },
-  { id: 'assemblyai', name: 'AssemblyAI', url: 'https://www.assemblyai.com/dashboard/api-keys', probeUrl: 'https://api.assemblyai.com/v2/account' },
-  { id: 'azure-speech', name: 'Azure 语音', url: 'https://portal.azure.com' },
+  { id: 'assemblyai', name: 'AssemblyAI', url: 'https://www.assemblyai.com/dashboard/api-keys', probeUrl: 'https://api.assemblyai.com/v2/account', pattern: COMMON_SECRET_PATTERN.genericHex32 },
+  { id: 'azure-speech', name: 'Azure 语音', url: 'https://portal.azure.com', pattern: COMMON_SECRET_PATTERN.genericHex32 },
 
   // -------- 翻译 --------
   { id: 'deepl', name: 'DeepL', url: 'https://www.deepl.com/pro-api', probeUrl: 'https://api-free.deepl.com/v2/usage', pattern: COMMON_SECRET_PATTERN.deepl },

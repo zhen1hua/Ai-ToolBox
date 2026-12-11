@@ -110,7 +110,9 @@ const LEGACY_PRESET_PATTERNS: Record<string, readonly string[]> = {
   // 旧版把老版 OpenAI 的 sk- 泛匹配当成 OpenAI，会把 DeepSeek / 通义等的密钥一起吞掉
   openai: ['^sk-(proj-)?[A-Za-z0-9_-]{16,}$'],
   // 旧版把 Stability 的 sk-40 位当强规则，会误认老版 OpenAI 密钥
-  stability: ['^sk-[A-Za-z0-9]{40,}$']
+  stability: ['^sk-[A-Za-z0-9]{40,}$'],
+  // 旧版 Gitee 用「任意 32 位字母数字」，会把别的 32 位串一并认成 Gitee
+  gitee: ['^[A-Za-z0-9]{32}$']
 }
 
 function isLegacyPresetPattern(id: string, pattern: string | undefined): boolean {
@@ -668,6 +670,12 @@ export class VaultStore {
     // 强规则（前缀唯一）只要命中就直接认定，例如 Stability 的 sk-40 位、AWS 的 AKIA
     const strong = hits.filter(item => !item.weak)
     const pool = strong.length > 0 ? strong : hits
+    // 弱规则排序：用户已经存过哪家，就更可能又复制了哪家（稳定排序，同分保持预置顺序）
+    if (!strong.length && pool.length > 1) {
+      const used = new Map<string, number>()
+      for (const record of file.secrets) used.set(record.sourceId, (used.get(record.sourceId) ?? 0) + 1)
+      pool.sort((a, b) => (used.get(b.source.id) ?? 0) - (used.get(a.source.id) ?? 0))
+    }
     const primary = pool[0].source
     const categoryOf = (sourceId: string): string =>
       file.secrets.find(item => item.sourceId === sourceId)?.categoryId ??

@@ -240,6 +240,15 @@ describe('密钥存储服务', () => {
       expect.arrayContaining(['qwen', 'kimi', 'siliconflow', 'baichuan', 'stability'])
     )
 
+    // 32 位小写 hex 同样是多家共用：Gitee / AssemblyAI / Azure 语音
+    // 已经存过 Gitee 密钥的用户，预填会优先落回 Gitee
+    await store.addSecret({ name: 'G', categoryId: 'devops', sourceId: 'gitee', value: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' })
+    const hex = await store.matchSecretPattern('2674bc962e452205040546b6fb595dd5')
+    expect(hex?.sourceId).toBe('gitee')
+    expect(hex?.alternatives?.map(item => item.sourceId)).toEqual(
+      expect.arrayContaining(['assemblyai', 'azure-speech'])
+    )
+
     // 带独立前缀的强规则命中即认定，不再让用户选
     expect((await store.matchSecretPattern('sk-proj-abcdefghijklmnopqrstuvwxyz'))?.sourceId).toBe('openai')
     expect((await store.matchSecretPattern('glpat-abcdefghij1234567890'))?.sourceId).toBe('gitlab')
