@@ -37,7 +37,15 @@ export function registerVaultIpcHandlers(): void {
 
   // 跨设备同步：整包用备份口令封印，明文只在主进程内存里停留
   ipcMain.handle('vault:sync:export-package', async (): Promise<VaultSyncPackage | null> => {
-    const password = await backupPasswordService.getPassword()
+    // 口令文件损坏 / 系统钥匙串不可用时 getPassword 会抛错。设置同步是「一次性采集
+    // 全部条目」的，这里让它降级成「本机没有这条设置」，别把其它设置一起拖挂。
+    let password: string | null = null
+    try {
+      password = await backupPasswordService.getPassword()
+    } catch (error) {
+      console.warn('[vault] 读取备份口令失败，本轮跳过密钥库同步:', error)
+      return null
+    }
     if (!password) return null
     return vaultStore.exportSyncPackage(password)
   })
