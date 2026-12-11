@@ -129,6 +129,31 @@ function isLegacyPresetPattern(id: string, pattern: string | undefined): boolean
   return (LEGACY_PRESET_PATTERNS[id] ?? []).includes(pattern)
 }
 
+/**
+ * 旧版预置校验地址 → 新地址的迁移表。
+ *
+ * 只迁移「恰好等于旧默认值」的项：用户自己填过别的地址就认为他知道自己在干什么，
+ * 不覆盖（这是「预置值可以改」的前提）。没有这张表，预置地址改对了老用户也拿不到，
+ * 还得手动去弹窗里改一遍。
+ */
+const LEGACY_PRESET_PROBE_URLS: Record<string, readonly string[]> = {
+  // 旧值指向商汤大装置接口（api.sensenova.cn）。个人版密钥来自 token 平台，
+  // 在大装置那边是「认证通过但无权访问」→ 403，会被判定成权限受限。
+  sensenova: ['https://api.sensenova.cn/v1/llm/models'],
+  // 下面几家旧值都是「公开接口」，无效密钥也返回 200，导致探测永远显示可用
+  modelscope: ['https://api-inference.modelscope.cn/v1/models'],
+  nvidia: ['https://integrate.api.nvidia.com/v1/models'],
+  novita: ['https://api.novita.ai/v3/openai/models'],
+  assemblyai: ['https://api.assemblyai.com/v2/account'],
+  // 旧值返回的是官网 HTML 页面，根本没有可用的校验接口（新预置已清空 → 迁移后显示「不支持」）
+  mobvoi: ['https://openapi.mobvoi.com/v1/models']
+}
+
+function isLegacyPresetProbeUrl(id: string, url: string | undefined): boolean {
+  if (!url) return false
+  return (LEGACY_PRESET_PROBE_URLS[id] ?? []).includes(url)
+}
+
 function mergePresetSources(existing: VaultSource[]): VaultSource[] {
   const byId = new Map(existing.map(item => [item.id, item]))
   const merged = PRESET_SOURCES.map(preset => {
@@ -144,7 +169,9 @@ function mergePresetSources(existing: VaultSource[]): VaultSource[] {
       pattern: isLegacyPresetPattern(preset.id, current.pattern)
         ? preset.pattern
         : (current.pattern ?? preset.pattern),
-      probeUrl: current.probeUrl ?? preset.probeUrl,
+      probeUrl: isLegacyPresetProbeUrl(preset.id, current.probeUrl)
+        ? preset.probeUrl
+        : (current.probeUrl ?? preset.probeUrl),
       probeAuth: current.probeAuth ?? preset.probeAuth,
       probeHeader: current.probeHeader ?? preset.probeHeader,
       order: preset.order,

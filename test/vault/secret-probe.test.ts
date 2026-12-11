@@ -220,7 +220,28 @@ describe('probeSecretValue', () => {
 
   it('商汤等小厂商使用各自的模型列表接口', async () => {
     const { fetchImpl, calls } = stubFetch(200, '{}')
+    // 个人版密钥属于 token 平台；大装置的 /v1/llm/models 对它只回 403
     await probeSecretValue({ sourceId: 'sensenova', value: 'sk-sensenova' }, { fetchImpl })
-    expect(calls[0].url).toBe('https://api.sensenova.cn/v1/llm/models')
+    expect(calls[0].url).toBe('https://token.sensenova.cn/v1/models')
+  })
+
+  it('公开接口不能当作校验地址（假密钥也返回 200，等于永远显示可用）', async () => {
+    // 这几家旧地址都是公开模型列表/官网页面，已换成需要鉴权的只读接口
+    const expectations: Record<string, string> = {
+      modelscope: 'https://modelscope.cn/api/v1/users/me',
+      nvidia: 'https://api.nvcf.nvidia.com/v2/nvcf/functions',
+      novita: 'https://api.novita.ai/v3/user/balance',
+      assemblyai: 'https://api.assemblyai.com/v2/transcript?limit=1'
+    }
+    for (const [sourceId, url] of Object.entries(expectations)) {
+      const { fetchImpl, calls } = stubFetch(200, '{}')
+      await probeSecretValue({ sourceId, value: 'sk-test-value-123456' }, { fetchImpl })
+      expect(calls[0].url).toBe(url)
+    }
+    // 出门问问没有可用的只读校验接口，不配地址 → 明确报「不支持」而不是假可用
+    const { fetchImpl, calls } = stubFetch(200, '{}')
+    const result = await probeSecretValue({ sourceId: 'mobvoi', value: 'sk-test-value-123456' }, { fetchImpl })
+    expect(result.status).toBe('unsupported')
+    expect(calls).toHaveLength(0)
   })
 })

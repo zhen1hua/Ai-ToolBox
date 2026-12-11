@@ -147,20 +147,23 @@ const PROBES: Record<string, ProbeSpec> = {
   hunyuan: { url: 'https://api.hunyuan.cloud.tencent.com/v1/models' },
   spark: { url: 'https://spark-api-open.xf-yun.com/v1/models' },
   ai360: { url: 'https://api.360.cn/v1/models' },
-  modelscope: { url: 'https://api-inference.modelscope.cn/v1/models' },
-  sensenova: { url: 'https://api.sensenova.cn/v1/llm/models' },
+  // 模型列表接口是公开的（不带 key 也 200），拿它校验会永远显示可用；改用户信息接口
+  modelscope: { url: 'https://modelscope.cn/api/v1/users/me' },
+  // 个人版密钥属于 token 平台；大装置的 /v1/llm/models 对它返回 403
+  sensenova: { url: 'https://token.sensenova.cn/v1/models' },
   modelbest: { url: 'https://api.modelbest.cn/v1/models' },
   internlm: { url: 'https://internlm.intern-ai.org.cn/api/v1/models' },
-  mobvoi: { url: 'https://openapi.mobvoi.com/v1/models' },
   groq: { url: 'https://api.groq.com/openai/v1/models' },
   mistral: { url: 'https://api.mistral.ai/v1/models' },
   xai: { url: 'https://api.x.ai/v1/models' },
   cohere: { url: 'https://api.cohere.com/v1/models' },
   together: { url: 'https://api.together.xyz/v1/models' },
   fireworks: { url: 'https://api.fireworks.ai/inference/v1/models' },
-  nvidia: { url: 'https://integrate.api.nvidia.com/v1/models' },
+  // integrate.api.nvidia.com/v1/models 无需鉴权，假 key 也 200；换需要鉴权的 functions 列表
+  nvidia: { url: 'https://api.nvcf.nvidia.com/v2/nvcf/functions' },
   poe: { url: 'https://api.poe.com/v1/models' },
-  novita: { url: 'https://api.novita.ai/v3/openai/models' },
+  // 同样是公开模型列表，改余额接口（无效 key 回 403 INVALID_API_KEY）
+  novita: { url: 'https://api.novita.ai/v3/user/balance' },
   'github-models': { url: 'https://models.github.ai/catalog/models' },
 
   anthropic: {
@@ -246,7 +249,8 @@ const PROBES: Record<string, ProbeSpec> = {
     auth: key => ({ 'xi-api-key': key })
   },
   assemblyai: {
-    url: 'https://api.assemblyai.com/v2/account',
+    // /v2/account 对无效 token 也回 200 {}，等于永远有效；改 transcript 列表
+    url: 'https://api.assemblyai.com/v2/transcript?limit=1',
     auth: key => ({ authorization: key })
   },
   stability: { url: 'https://api.stability.ai/v1/user/account' },

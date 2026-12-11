@@ -349,11 +349,11 @@ const PRESET_SOURCE_ROWS: readonly PresetSourceRow[] = [
   { id: 'spark', name: '讯飞星火', url: 'https://console.xfyun.cn/services/bmx1', probeUrl: 'https://spark-api-open.xf-yun.com/v1/models' },
   { id: 'ai360', name: '360 智脑', url: 'https://ai.360.com/platform/apis', probeUrl: 'https://api.360.cn/v1/models' },
   { id: 'siliconflow', name: '硅基流动', url: 'https://cloud.siliconflow.cn/account/ak', probeUrl: 'https://api.siliconflow.cn/v1/user/info', pattern: COMMON_SECRET_PATTERN.genericSk },
-  { id: 'modelscope', name: '魔搭 ModelScope', url: 'https://modelscope.cn/my/myaccesstoken', probeUrl: 'https://api-inference.modelscope.cn/v1/models' },
-  { id: 'sensenova', name: '商汤日日新', url: 'https://platform.sensenova.cn/console/api-key', probeUrl: 'https://api.sensenova.cn/v1/llm/models' },
+  { id: 'modelscope', name: '魔搭 ModelScope', url: 'https://modelscope.cn/my/myaccesstoken', probeUrl: 'https://modelscope.cn/api/v1/users/me' },
+  { id: 'sensenova', name: '商汤日日新', url: 'https://platform.sensenova.cn/console/api-key', probeUrl: 'https://token.sensenova.cn/v1/models' },
   { id: 'modelbest', name: '面壁智能 MiniCPM', url: 'https://platform.modelbest.cn', probeUrl: 'https://api.modelbest.cn/v1/models' },
   { id: 'internlm', name: '书生浦语 InternLM', url: 'https://internlm.intern-ai.org.cn', probeUrl: 'https://internlm.intern-ai.org.cn/api/v1/models' },
-  { id: 'mobvoi', name: '出门问问', url: 'https://openapi.mobvoi.com', probeUrl: 'https://openapi.mobvoi.com/v1/models' },
+  { id: 'mobvoi', name: '出门问问', url: 'https://openapi.mobvoi.com' },
   { id: 'tiangong', name: '昆仑万维天工', url: 'https://model-platform.tiangong.cn' },
   { id: 'langboat', name: '澜舟科技', url: 'https://www.langboat.com' },
   { id: 'pangu', name: '华为盘古', url: 'https://www.huaweicloud.com/product/pangu.html' },
@@ -367,10 +367,10 @@ const PRESET_SOURCE_ROWS: readonly PresetSourceRow[] = [
   { id: 'together', name: 'Together AI', url: 'https://api.together.xyz/settings/api-keys', probeUrl: 'https://api.together.xyz/v1/models' },
   { id: 'fireworks', name: 'Fireworks AI', url: 'https://fireworks.ai/account/api-keys', probeUrl: 'https://api.fireworks.ai/inference/v1/models' },
   { id: 'perplexity', name: 'Perplexity', url: 'https://www.perplexity.ai/settings/api', pattern: COMMON_SECRET_PATTERN.perplexity },
-  { id: 'nvidia', name: 'NVIDIA NIM', url: 'https://build.nvidia.com', probeUrl: 'https://integrate.api.nvidia.com/v1/models', pattern: COMMON_SECRET_PATTERN.nvidia },
+  { id: 'nvidia', name: 'NVIDIA NIM', url: 'https://build.nvidia.com', probeUrl: 'https://api.nvcf.nvidia.com/v2/nvcf/functions', pattern: COMMON_SECRET_PATTERN.nvidia },
   { id: 'huggingface', name: 'Hugging Face', url: 'https://huggingface.co/settings/tokens', probeUrl: 'https://huggingface.co/api/whoami-v2', pattern: COMMON_SECRET_PATTERN.huggingface },
   { id: 'poe', name: 'Poe', url: 'https://poe.com/api_key', probeUrl: 'https://api.poe.com/v1/models' },
-  { id: 'novita', name: 'Novita AI', url: 'https://novita.ai/settings/key-management', probeUrl: 'https://api.novita.ai/v3/openai/models' },
+  { id: 'novita', name: 'Novita AI', url: 'https://novita.ai/settings/key-management', probeUrl: 'https://api.novita.ai/v3/user/balance' },
   { id: 'openai-compatible', name: 'OpenAI 兼容 / 自建', note: '中转站或自建服务，可在来源管理里填写校验地址' },
 
   // -------- 生图 / 视频 --------
@@ -383,7 +383,7 @@ const PRESET_SOURCE_ROWS: readonly PresetSourceRow[] = [
 
   // -------- 语音 / 音频 --------
   { id: 'elevenlabs', name: 'ElevenLabs', url: 'https://elevenlabs.io/app/settings/api-keys', probeUrl: 'https://api.elevenlabs.io/v1/user', pattern: COMMON_SECRET_PATTERN.elevenlabs },
-  { id: 'assemblyai', name: 'AssemblyAI', url: 'https://www.assemblyai.com/dashboard/api-keys', probeUrl: 'https://api.assemblyai.com/v2/account', pattern: COMMON_SECRET_PATTERN.genericHex32 },
+  { id: 'assemblyai', name: 'AssemblyAI', url: 'https://www.assemblyai.com/dashboard/api-keys', probeUrl: 'https://api.assemblyai.com/v2/transcript?limit=1', pattern: COMMON_SECRET_PATTERN.genericHex32 },
   { id: 'azure-speech', name: 'Azure 语音', url: 'https://portal.azure.com', pattern: COMMON_SECRET_PATTERN.genericHex32 },
 
   // -------- 翻译 --------
