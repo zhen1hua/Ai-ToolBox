@@ -323,10 +323,10 @@ function openEdit(secret: VaultSecret) {
 async function copySecret(secret: VaultSecret) {
   try {
     const value = await window.electronAPI.vault.revealSecret(secret.id)
+    // 顺序反了会留一个洞：局域网剪贴板每 300ms 轮询一次，先写剪贴板再打标，
+    // 中间那几毫秒里 watcher 恰好读到就会把明文推给已配对设备。先打标再写。
+    await window.electronAPI.vault.markSecretCopied(secret.id).catch(() => undefined)
     await navigator.clipboard.writeText(value)
-    // 先登记敏感标记再提示：局域网剪贴板每 300ms 轮询一次，抢在它读到之前打标，
-    // 这份明文就不会被推给已配对设备。失败不影响复制本身。
-    void window.electronAPI.vault.markSecretCopied(secret.id).catch(() => undefined)
     message.success('已复制，15 秒后自动清空剪贴板')
     setTimeout(async () => {
       try {
