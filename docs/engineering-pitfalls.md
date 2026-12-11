@@ -545,3 +545,74 @@ remote（本项目就是 `origin=原作者, backup=自己`）。
 `readCommit` 只用在「已知确切 oid，读一个对象」的场合。
 另外这类本地遍历必须设上限（本项目取 500 条），超出就降级「算不出」，
 不要让一次检查随仓库大小线性变慢。
+
+## 十一、密钥库跨设备同步与剪贴板
+
+### 11.1 备份加密器默认只认「精确字段名」，后缀规则要自己传
+
+**现象**：`encryptBackupData({ plaintextSecret: json }, password)` 返回 `encryption: undefined`，
+数据原样返回，封包函数只能返回 null，看起来像「本机没有可同步的内容」。
+
+**根因**：`backup-crypto` 的默认判定是 `SENSITIVE_FIELD_NAMES.has(name)`（**精确匹配**），
+**不含**后缀规则。`apiKey` / `password` 这类能命中，`plaintextSecret` / `webdavPassword` 不能。
+后缀规则（`isSensitiveFieldName`）只在调用方显式传 `shouldEncrypt` 时才生效——
+设置同步正是这么传的（`settings-sync-payload.ts`）。
+
+**正确做法**：给加密器一个显式谓词，别依赖字段命名习惯：
+
+```ts
+encryptBackupData({ [SEALED_FIELD]: json }, password, {
+  shouldEncrypt: key => key === SEALED_FIELD
+})
+```
+
+新增敏感字段时要么改谓词，要么把名字改成 `password` / `token` / `secret` 等词根结尾，
+否则就会「看着像加密了，其实是明文」。
+
+### 11.2 同步条目的值必须可复现，否则每轮都判定「本机改过」
+
+**现象**：密钥库每轮自动同步都上传一次，对端每次都判定远端更新而重写本地密钥。
+
+**根因**：设置同步靠「明文值 checksum 有没有变」判断本机有无改动
+（`settings-sync.service.ts` 的 `collect`）。AES-GCM 的 salt/iv 每次随机，密文每次都不同，
+checksum 就永远在变。顺带还有性能问题：PBKDF2 21 万次迭代一次约 100ms。
+
+**正确做法**：在导出侧按「明文内容哈希」缓存封包，内容没变就返回同一个对象，
+密文与 checksum 一起稳定下来。
+
+### 11.3 目录项的跨设备合并需要 updatedAt，否则「只补缺」会吞掉用户配置
+
+**现象**：A 机给商汤日日新填了自定义校验接口，换到 B 机导入后还是预置的空值。
+
+**根因**：`VaultSource` / `VaultCategory` 原本没有时间戳，合并只能「按 id 只补缺」，
+而两边都有同名预置项（id 相同）时，用户的修改永远进不来。
+
+**正确做法**：给目录项加 `updatedAt`（写入时更新，预置默认值不带），
+合并按 `远端.updatedAt > 本地.updatedAt` 取新。预置默认值没有时间戳，
+所以对端的任何真实修改都会赢过本机的未改动状态。
+
+### 11.4 剪贴板敏感标记要「有效期内持续生效」，且不要留快照
+
+**现象**：手机网页入口一启动，「来」列表里就出现了刚才从密钥库复制的密钥。
+
+**根因**：两处漏拦——① 标记做成「一次性消费」，watcher 消费掉之后标记就没了；
+② watcher 虽然没广播，但仍把快照存进 `lastSnapshot`，而
+`service.startWebGateway` 会用 `watcher.current` 补发一次当前内容。
+
+**正确做法**：标记按 TTL 持续生效（`isSensitiveClipboardIdentity`，只查询不消费），
+被拦下的快照只记 `lastIdentity`（防止下一轮重复判定）、**清空 `lastSnapshot`**；
+网页入口的补发路径与「发送当前剪贴板」也要各自查一次这个标记。
+
+### 11.5 vitest 的 node 环境下没有完整的 Web Crypto
+
+**现象**：`getCrypto` 抛 `当前环境不支持 Web Crypto，无法加密备份`，
+而命令行 `node -e "typeof crypto.subtle"` 明明是 `object`。
+
+**根因**：全局 `test/setup.ts` 注入的假 `crypto` 只有 `getRandomValues`。
+
+**正确做法**：用到 `subtle` 的测试自己在 `beforeEach` 里换成真的：
+
+```ts
+import { webcrypto } from 'node:crypto'
+Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true })
+```
