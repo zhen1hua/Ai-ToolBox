@@ -196,14 +196,18 @@ type ConnectionFactory = (options: mysql.ConnectionOptions) => Promise<mysql.Con
 export function withQueryTimeout<T extends mysql.Connection>(connection: T): T {
   const inject = (args: unknown[]): unknown[] => {
     const [sql, paramsOrOptions, ...rest] = args;
-    if (paramsOrOptions === undefined) {
-      return [sql, { timeout: QUERY_TIMEOUT_MS }, ...rest];
+    // mysql2/promise 的 query/execute 只有 (query, params) 两个形参：第 3 个参数会被
+    // 整个丢弃，{ timeout } 放在第 2 位又会被当成 SQL values。必须把 sql/values/timeout
+    // 合并成单个 options 对象作为第 1 个参数，底层 createQuery 才会识别 timeout。
+    // 调用方本来就用单对象形态 query({ sql, values }) 时原样透传，由调用方自己控制。
+    if (sql !== null && typeof sql === 'object') return args;
+    if (paramsOrOptions !== undefined && !Array.isArray(paramsOrOptions)) {
+      // 非数组第二参数（如 named params）保留原形态，避免改变参数语义
+      return [sql, { timeout: QUERY_TIMEOUT_MS, ...(paramsOrOptions as object) }, ...rest];
     }
-    if (Array.isArray(paramsOrOptions)) {
-      return [sql, paramsOrOptions, { timeout: QUERY_TIMEOUT_MS }, ...rest];
-    }
-    // 已经是 options 对象（如 { timeout }）：合并超时，调用方显式传的优先
-    return [sql, { timeout: QUERY_TIMEOUT_MS, ...(paramsOrOptions as object) }, ...rest];
+    const options: Record<string, unknown> = { sql, timeout: QUERY_TIMEOUT_MS };
+    if (paramsOrOptions !== undefined) options.values = paramsOrOptions;
+    return [options, ...rest];
   };
   return new Proxy(connection, {
     get(target, prop, receiver) {

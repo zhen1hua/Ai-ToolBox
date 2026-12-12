@@ -32,9 +32,17 @@ interface FakeConnection {
   end: ReturnType<typeof vi.fn>
 }
 
-function createFakeConnection(queryImpl: (sql: string) => Promise<unknown>): FakeConnection {
+function createFakeConnection(queryImpl: (sql: string, values?: unknown[]) => Promise<unknown>): FakeConnection {
   return {
-    query: vi.fn(queryImpl),
+    query: vi.fn((first: unknown, second?: unknown) => {
+      // withQueryTimeout 会把 (sql, values) 合成单个 options 对象注入第一个参数，
+      // 假连接按真实 mysql2 的解析方式还原 SQL 与 values，保持原有按语句分支的断言。
+      if (first !== null && typeof first === 'object') {
+        const options = first as { sql?: string; values?: unknown[] }
+        return queryImpl(options.sql ?? '', options.values)
+      }
+      return queryImpl(String(first), Array.isArray(second) ? second : undefined)
+    }),
     end: vi.fn(async () => undefined)
   }
 }
