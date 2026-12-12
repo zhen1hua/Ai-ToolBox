@@ -276,6 +276,8 @@ export class AppLockService {
     return {
       hasPassword,
       unlocked: this.isUnlocked(stored),
+      // 同步口令可用性 = 本会话是否真正输过密码（免输期内重启后 sessionPassword 为空）
+      unlockedForSync: this.sessionPassword !== null,
       hasRecoveryCode: !!stored?.recovery.hash,
       ...(stored?.updatedAt ? { updatedAt: stored.updatedAt } : {}),
       cooldownMs,

@@ -10,6 +10,15 @@ export interface AppLockStatus {
   hasPassword: boolean
   /** 本次进程内是否已解锁；没有密码时恒为 true */
   unlocked: boolean
+  /**
+   * 同步口令（主口令）是否当前可用。
+   *
+   * 与 `unlocked` 的区别：`unlocked` 是「门禁视角」，免输期内重启也返回 true；
+   * `unlockedForSync` 是「加密视角」，只有本会话真正输过密码（sessionPassword
+   * 非空）才为 true。两者在「免输期内重启」会不一致 —— 界面显示已解锁，但
+   * 密钥库/加密备份的口令其实丢了，需要再输一次密码才能启用加密同步。
+   */
+  unlockedForSync: boolean
   /** 是否已登记恢复码（正常设置一定有；老数据缺字段时可能没有） */
   hasRecoveryCode: boolean
   /** 最近一次修改时间 */

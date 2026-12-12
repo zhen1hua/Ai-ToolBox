@@ -322,7 +322,8 @@ watch(detailPanelVisible, visible => {
 
 const openSettings = () => {
   closeDetailPanel();
-  emit('activate');
+  // 与 288 行的点击打开保持一致：显示的是 MySQL 就落到 MySQL 同步设置段
+  emit('activate', showsMysql.value ? 'mysql-sync' : 'cloud-backup');
 };
 
 const retrySyncNow = async () => {

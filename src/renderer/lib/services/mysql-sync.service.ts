@@ -80,6 +80,8 @@ export interface MysqlSettingsSyncProvider {
     status: 'ok' | 'unchanged' | 'no-password' | 'no-changes'
     bytes: Uint8Array | null
     checksum: string | null
+    /** 已设主口令但本会话无口令、未能采集的条目 id（当前只有 'vault'），供界面提示 */
+    pendingUnlockIds: string[]
   }>
   applyRemoteBytes(bytes: Uint8Array): Promise<{
     status: string
@@ -130,6 +132,8 @@ export interface MysqlSyncRunResult {
   configApplied?: boolean
   /** 本轮是否向 MySQL 推送了用户配置 */
   configPushed?: boolean
+  /** 本轮因「已设主口令但本会话无口令」而未采集的配置条目（当前只有 vault），供界面提示 */
+  configPendingUnlockIds?: string[]
   summary?: CloudSyncMergeSummary
   /** 需要用户在界面上选择保留哪一方的记录 */
   conflicts?: CloudSyncConflict[]
@@ -510,6 +514,7 @@ export class MysqlSyncService {
       appliedLocal: changed,
       configApplied,
       configPushed,
+      configPendingUnlockIds: configBuild?.pendingUnlockIds?.length ? configBuild.pendingUnlockIds : undefined,
       summary: mergeResult.summary,
       conflicts: mergeResult.conflicts,
       skipped,

@@ -34,7 +34,14 @@ class MemorySettingsStore {
   }
 }
 
-function makeAdapter(store: MemorySettingsStore, deviceId: string, password: string): SettingsSyncAdapter {
+function makeAdapter(
+  store: MemorySettingsStore,
+  deviceId: string,
+  password: string,
+  syncPasswordState?: { configured: boolean; available: boolean }
+): SettingsSyncAdapter {
+  // 缺省：有口令即视为「已配置且本会话可用」，与真实「密码非空」路径一致
+  const state = syncPasswordState ?? { configured: !!password, available: !!password };
   return {
     async read(entry: SettingsSyncEntry) { return store.get(entry.locator); },
     async write(entry: SettingsSyncEntry, value: unknown) {
@@ -43,6 +50,7 @@ function makeAdapter(store: MemorySettingsStore, deviceId: string, password: str
     },
     getDeviceId() { return deviceId; },
     getPassword() { return password; },
+    async getSyncPasswordState() { return state; },
     async getChecksumMeta() { return { ...store.checksumMeta }; },
     async setChecksumMeta(meta) { store.checksumMeta = { ...meta }; }
   };
@@ -155,11 +163,11 @@ describe('settings-sync.service 双设备同步', () => {
       adapter: makeAdapter(a, 'dev-A', PASSWORD), cloud: cloud.adapter, now: () => time
     });
     await svcA.upload();
-    const firstRecords = await svcA.collect();
+    const firstRecords = (await svcA.collect()).records;
     const firstTime = firstRecords[0].updatedAt;
 
     time = new Date('2026-12-03T05:00:00.000Z');
-    const secondRecords = await svcA.collect();
+    const secondRecords = (await svcA.collect()).records;
     expect(secondRecords[0].updatedAt).toBe(firstTime); // 值没变，时间戳保持
   });
 
@@ -345,5 +353,39 @@ describe('用户配置 JSON 包', () => {
     const merged = (local.get('file:vault.json')?.value as any).secrets.map((s: any) => s.id);
     expect(merged).toContain('secret-A');
     expect(merged).toContain('secret-B');
+  });
+
+  describe('密钥库「待解锁」：免输期内重启不会静默丢密钥', () => {
+    /** 构造一个 vault 采不到值（模拟 exportSyncPackage 因无会话口令返回 null）的服务 */
+    const makePendingService = (state: { configured: boolean; available: boolean }) => {
+      const store = new MemorySettingsStore();
+      store.set('localStorage:theme', 'dark');
+      return new SettingsSyncService({
+        adapter: makeAdapter(store, 'dev-A', '', state),
+        cloud: new MemoryCloud().adapter
+      });
+    };
+
+    it('已设主口令但本会话无口令时，密钥库标为待解锁而非静默丢弃', async () => {
+      const { records, pendingUnlockIds } = await makePendingService({ configured: true, available: false }).collect();
+      expect(records.some(r => r.id === 'vault')).toBe(false);
+      expect(pendingUnlockIds).toContain('vault');
+      // 其它设置不受影响，仍可打包
+      expect(records.some(r => r.id === themeEntry.id)).toBe(true);
+    });
+
+    it('从未设过主口令时不标记待解锁（密钥库本就不同步，属预期）', async () => {
+      const { pendingUnlockIds } = await makePendingService({ configured: false, available: false }).collect();
+      expect(pendingUnlockIds).toEqual([]);
+    });
+
+    it('待解锁时其它设置照常打包，并把 pendingUnlockIds 带出去', async () => {
+      const built = await makePendingService({ configured: true, available: false })
+        .buildOutgoingForTransport();
+      expect(built.status).toBe('ok');
+      expect(built.pendingUnlockIds).toContain('vault');
+      expect(built.checksum).toBeTruthy();
+      expect(built.bytes).toBeTruthy();
+    });
   });
 });

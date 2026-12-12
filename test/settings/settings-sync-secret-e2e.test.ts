@@ -85,7 +85,7 @@ describe('真机级验证：云存储密码在同步字节里是密文', () => {
       now: () => new Date('2026-12-03T00:00:00.000Z')
     });
 
-    const collected = await service.collect();
+    const collected = (await service.collect()).records;
     const built = await service.buildOutgoingBytes();
     expect(collected.map(r => r.id)).toContain('cloud-storage');
     expect(built.status).toBe('ok');

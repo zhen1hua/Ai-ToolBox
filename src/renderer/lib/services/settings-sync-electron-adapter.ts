@@ -149,6 +149,21 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
     return await this.api.data.getBackupPassword();
   }
 
+  /**
+   * 同步口令状态：configured=是否设过主口令；available=本会话是否输过密码。
+   * 直接读主进程 appLock.status()（含 unlockedForSync），避免二次 IPC 判口令。
+   * 主进程状态不可读时按「未配置」处理：不触发「待解锁」提示，保持旧行为。
+   */
+  async getSyncPasswordState(): Promise<{ configured: boolean; available: boolean }> {
+    try {
+      const status = await this.api.appLock?.status();
+      if (!status) return { configured: false, available: false };
+      return { configured: status.hasPassword, available: status.unlockedForSync };
+    } catch {
+      return { configured: false, available: false };
+    }
+  }
+
   async getChecksumMeta(): Promise<Record<string, { checksum: string; updatedAt: string; deviceId?: string }>> {
     return (await this.getMeta<Record<string, { checksum: string; updatedAt: string; deviceId?: string }>>(CHECKSUM_META_KEY)) ?? {};
   }

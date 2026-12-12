@@ -9,10 +9,35 @@
  * 密码在这次会话里是否有效、免输多久，全部由主进程说了算：
  * 渲染层刷新页面（含 devtools 重载）也会重新向主进程要状态。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { AppLockActionResult, AppLockStatus } from '@shared/types/app-lock'
 import { databaseService } from '~/lib/services'
 import { onDataChange } from '~/lib/services/data-change-events'
+
+/**
+ * 解锁成功后立即触发一次设置同步（云存储 + 局域网广播）与 MySQL 在线同步。
+ * 免输期内重启后会话口令为空，密钥库同步被跳过；用户补输一次密码后
+ * 必须立刻把密钥推上去，而不是等下一个 10 分钟定时轮。
+ * 动态 import 避免模块顶层循环依赖（settings-sync 在加载时会注册 MySQL provider）。
+ */
+async function triggerSyncAfterUnlock(): Promise<void> {
+  try {
+    const { SettingsSyncScheduler } = await import('~/lib/services/settings-sync-scheduler');
+    try {
+      SettingsSyncScheduler.getInstance().runNow().catch(() => undefined);
+    } catch {
+      // 调度器未初始化（未走 main.ts 启动路径）时跳过云/局域网通道
+    }
+  } catch (error) {
+    console.warn('[app-lock] 解锁后设置同步触发失败:', error);
+  }
+  try {
+    const { mysqlSyncScheduler } = await import('~/lib/services/mysql-sync-scheduler');
+    await mysqlSyncScheduler.runNow();
+  } catch (error) {
+    console.warn('[app-lock] 解锁后 MySQL 同步失败:', error);
+  }
+}
 
 /** 未解锁时禁止使用的视图：提示词（会消耗模型额度）和密钥库（存着密钥） */
 const BLOCKED_WHILE_LOCKED = new Set(['prompts', 'vault'])
@@ -20,6 +45,7 @@ const BLOCKED_WHILE_LOCKED = new Set(['prompts', 'vault'])
 const EMPTY_STATUS: AppLockStatus = {
   hasPassword: false,
   unlocked: true,
+  unlockedForSync: false,
   hasRecoveryCode: false,
   cooldownMs: 0,
   remainingAttempts: 4,
@@ -115,6 +141,15 @@ async function init(): Promise<void> {
   unsubscribeData = onDataChange('ai_configs', () => {
     void evaluateSetupRequirement()
   })
+
+  // 会话口令从无到有（setup / unlock / recover 成功）→ 立即触发一次同步，
+  // 把因「免输期内重启」而滞后的密钥库同步补上。
+  watch(
+    () => status.value.unlockedForSync,
+    (now, prev) => {
+      if (now && !prev) void triggerSyncAfterUnlock()
+    }
+  )
 }
 
 function dispose(): void {

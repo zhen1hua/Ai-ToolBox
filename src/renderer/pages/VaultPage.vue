@@ -25,6 +25,20 @@
       当前系统没有可用的钥匙串 / 密钥环，无法安全保存密钥。{{ status.unavailableReason }}
     </NAlert>
 
+    <!-- 免输期内重启后会话口令为空：密钥库同步被暂停，补输一次密码即恢复 -->
+    <NAlert
+      v-if="appLockStatus.hasPassword && !appLockStatus.unlockedForSync"
+      type="warning"
+      :bordered="false"
+      style="margin-bottom: 12px"
+    >
+      <template #icon><NIcon><Lock /></NIcon></template>
+      密钥库同步已暂停：需重新输入一次应用锁密码，才能把密钥同步到云端 / 局域网。
+      <div style="margin-top: 8px">
+        <NButton size="small" type="warning" @click="requestUnlock('vault')">去解锁</NButton>
+      </div>
+    </NAlert>
+
     <div class="vault-workspace">
       <aside class="vault-nav">
         <div class="vault-nav__heading">密钥分类</div>
@@ -205,7 +219,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   NAlert, NButton, NEmpty, NIcon, NInput, NPopconfirm, NSpace, NTag, useMessage
 } from 'naive-ui'
-import { BuildingStore, Folder, Plus, Settings, ShieldCheck } from '@vicons/tabler'
+import { BuildingStore, Folder, Lock, Plus, Settings, ShieldCheck } from '@vicons/tabler'
 import {
   SECRET_PROBE_STATUSES,
   type SecretProbeStatus,
@@ -217,11 +231,14 @@ import {
   type VaultStatus
 } from '@shared/types/vault'
 import { openExternalUrl } from '~/lib/platform/shell'
+import { useAppLock } from '~/composables/useAppLock'
 import SecretFormModal from '~/components/vault/SecretFormModal.vue'
 import CatalogManagerModal from '~/components/vault/CatalogManagerModal.vue'
 import PatternCalibrationModal from '~/components/vault/PatternCalibrationModal.vue'
 
 const message = useMessage()
+// 应用锁状态：用来提示「密钥库同步因免输期内重启而暂停，需重新输入一次密码」
+const { status: appLockStatus, requestUnlock } = useAppLock()
 const snapshot = ref<VaultSnapshot>({ categories: [], sources: [], secrets: [] })
 const catalog = ref<{ categories: VaultCategory[]; sources: VaultSource[] }>({ categories: [], sources: [] })
 const status = ref<VaultStatus | null>(null)

@@ -38,6 +38,12 @@ export interface SettingsSyncDependencies {
 /** 密钥库在设置同步登记表里的稳定 id（见 settings-sync-registry 的 entry('vault', ...)） */
 const VAULT_SETTINGS_SYNC_ID = 'vault';
 
+/** 采集结果：records 是可打包的条目；pendingUnlockIds 是「已设主口令但本会话无口令」而拿不到的条目 */
+export interface SettingsSyncCollectResult {
+  records: SettingSyncRecord[];
+  pendingUnlockIds: string[];
+}
+
 export interface SettingsSyncUploadResult {
   status: 'uploaded' | 'no-changes' | 'no-password';
   /** 本次上传的条目数 */
@@ -64,6 +70,8 @@ export interface SettingsSyncTransportBuildResult {
   status: 'ok' | 'unchanged' | 'no-password' | 'no-changes';
   bytes: Uint8Array | null;
   checksum: string | null;
+  /** 已设主口令但本会话无口令、因而未能采集的条目 id（当前只有 'vault'） */
+  pendingUnlockIds: string[];
 }
 
 export class SettingsSyncService {
@@ -77,16 +85,28 @@ export class SettingsSyncService {
     this.now = deps.now ?? (() => new Date());
   }
 
-  /** 采集所有 sync 条目；用 checksum 元数据给「自上次同步以来没变」的条目保留旧时间戳 */
-  async collect(): Promise<SettingSyncRecord[]> {
+  /**
+   * 采集所有 sync 条目；用 checksum 元数据给「自上次同步以来没变」的条目保留旧时间戳。
+   *
+   * 采集不到的条目不再静默丢弃：若是「已设主口令但本会话没有口令」的条目（当前只有密钥库），
+   * 记进 pendingUnlockIds 交给界面提示 —— 否则用户只会看到「同步成功但密钥没上去」。
+   */
+  async collect(): Promise<SettingsSyncCollectResult> {
     const deviceId = await this.adapter.getDeviceId();
     const meta = await this.adapter.getChecksumMeta();
     const nowIso = this.now().toISOString();
     const records: SettingSyncRecord[] = [];
+    const pendingUnlockIds: string[] = [];
 
     for (const entry of getSyncableSettings()) {
       const collected = await this.adapter.read(entry);
-      if (!collected) continue;
+      if (!collected) {
+        const state = (await this.adapter.getSyncPasswordState?.()) ?? { configured: false, available: false };
+        if (entry.id === VAULT_SETTINGS_SYNC_ID && state.configured && !state.available) {
+          pendingUnlockIds.push(entry.id);
+        }
+        continue;
+      }
       const checksum = createSettingChecksum(collected.value);
       const prev = meta[entry.id];
       // checksum 没变就沿用上次同步的时间戳；变了（或首次）才算本机新修改
@@ -101,14 +121,14 @@ export class SettingsSyncService {
         deviceId: prev?.deviceId ?? deviceId
       });
     }
-    return records;
+    return { records, pendingUnlockIds };
   }
 
   /** 上传：采集 -> 加密 -> 写云端对象 -> 更新本地 checksum 元数据 */
   async upload(): Promise<SettingsSyncUploadResult> {
     const deviceId = await this.adapter.getDeviceId();
     const password = await this.adapter.getPassword();
-    const records = await this.collect();
+    const { records } = await this.collect();
 
     if (records.length === 0) {
       return { status: 'no-changes', recordCount: 0, encryptedFieldCount: 0 };
@@ -148,13 +168,17 @@ export class SettingsSyncService {
    * 构造本机要发出去的加密快照字节（供局域网通道广播）。
    * 与 upload 共用采集+加密逻辑，但不写云端、不更新本地元数据。
    */
-  async buildOutgoingBytes(): Promise<{ bytes: Uint8Array | null; status: 'ok' | 'no-password' | 'no-changes' }> {
+  async buildOutgoingBytes(): Promise<{
+    bytes: Uint8Array | null;
+    status: 'ok' | 'no-password' | 'no-changes';
+    pendingUnlockIds: string[];
+  }> {
     const deviceId = await this.adapter.getDeviceId();
     const password = await this.adapter.getPassword();
-    const records = await this.collect();
-    if (records.length === 0) return { bytes: null, status: 'no-changes' };
+    const { records, pendingUnlockIds } = await this.collect();
+    if (records.length === 0) return { bytes: null, status: 'no-changes', pendingUnlockIds };
     if (!password && records.some(r => this.hasSecretValue(r.value))) {
-      return { bytes: null, status: 'no-password' };
+      return { bytes: null, status: 'no-password', pendingUnlockIds };
     }
     const payload = await buildSettingsSyncPayload({
       deviceId,
@@ -162,7 +186,7 @@ export class SettingsSyncService {
       records,
       now: this.now()
     });
-    return { bytes: serializeSettingsSyncPayload(payload), status: 'ok' };
+    return { bytes: serializeSettingsSyncPayload(payload), status: 'ok', pendingUnlockIds };
   }
 
   /**
@@ -172,15 +196,15 @@ export class SettingsSyncService {
    * 所以同一份配置打包多次得到同一个 checksum，可以用来避免每轮同步都写库。
    */
   async buildOutgoingForTransport(baselineChecksum?: string): Promise<SettingsSyncTransportBuildResult> {
-    const records = await this.collect();
-    if (records.length === 0) return { status: 'no-changes', bytes: null, checksum: null };
+    const { records, pendingUnlockIds } = await this.collect();
+    if (records.length === 0) return { status: 'no-changes', bytes: null, checksum: null, pendingUnlockIds };
     const checksum = createSettingChecksum(records);
     if (baselineChecksum === checksum) {
-      return { status: 'unchanged', bytes: null, checksum };
+      return { status: 'unchanged', bytes: null, checksum, pendingUnlockIds };
     }
     const password = await this.adapter.getPassword();
     if (!password && records.some(record => this.hasSecretValue(record.value))) {
-      return { status: 'no-password', bytes: null, checksum };
+      return { status: 'no-password', bytes: null, checksum, pendingUnlockIds };
     }
     const payload = await buildSettingsSyncPayload({
       deviceId: await this.adapter.getDeviceId(),
@@ -188,7 +212,7 @@ export class SettingsSyncService {
       records,
       now: this.now()
     });
-    return { status: 'ok', bytes: serializeSettingsSyncPayload(payload), checksum };
+    return { status: 'ok', bytes: serializeSettingsSyncPayload(payload), checksum, pendingUnlockIds };
   }
 
   /**
@@ -220,7 +244,7 @@ export class SettingsSyncService {
       };
     }
 
-    const local = await this.collect();
+    const { records: local } = await this.collect();
     const merged = mergeSettingsSyncRecords(local, remotePayload.records);
     const byId = new Map(getSyncableSettings().map(entry => [entry.id, entry]));
 

@@ -37,6 +37,13 @@ export interface SettingsSyncAdapter {
   /** 读取备份口令（复用现有备份口令） */
   getPassword(): string | null | Promise<string | null>;
   /**
+   * 同步口令状态（可选）。Electron 运行时实现；测试 mock 可省略。
+   * - configured：是否设置过主口令（应用锁密码）
+   * - available：当前会话口令是否可用（本会话真正输过密码）。
+   * 缺省时按「未配置、不可用」处理，即不会触发「待解锁」提示（保持旧行为）。
+   */
+  getSyncPasswordState?(): Promise<{ configured: boolean; available: boolean }>;
+  /**
    * 本地改动元数据读写。key 是登记表 id，value 记录上次同步时的明文 checksum
    * 和当时采用的时间戳——值没变时要沿用旧时间戳，不能用「采集当下」覆盖，
    * 否则每次采集都把条目当成新修改，时间戳永远在变。
