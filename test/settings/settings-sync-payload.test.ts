@@ -12,6 +12,7 @@ import {
   SETTINGS_SYNC_OBJECT_PATH,
   type SettingSyncRecord
 } from '../../src/shared/settings-sync-payload';
+import { encryptBackupData } from '../../src/shared/backup-crypto';
 
 // test/setup.ts 的 beforeEach 会把 crypto 换成只有 getRandomValues 的假对象，
 // 加密测试必须在用例内部重新装回完整 webcrypto（含 subtle）。
@@ -76,6 +77,39 @@ describe('settings-sync-payload 加密往返', () => {
     const plain = await parseSettingsSyncPayload(payload, TEST_PASSWORD);
     expect((plain.records[0].value as any).configs[0].password).toBe('webdav-pwd-1');
     expect((plain.records[1].value as any)[0].password).toBe('web-pwd-3');
+  });
+
+  it('密钥库记录的内层密文不能被外层当成自己的字段解密', async () => {
+    useWebCrypto();
+    // 密钥库跨设备封包自带一份 encryption/salt：{ encryption, sealedValue: 'enc:v1:...' }
+    // 外层若遍历进去拿自己的 key 解它，AES-GCM 必然认证失败，整份 payload 会被
+    // 误判成「口令错误」——这正是云端配置永远 invalid 的根因。
+    const vaultPackage = await encryptBackupData(
+      { plaintextSecret: JSON.stringify({ keys: [{ id: 'k1', value: 'sk-live' }] }) },
+      TEST_PASSWORD,
+      { shouldEncrypt: key => key === 'plaintextSecret' }
+    );
+    const payload = await buildSettingsSyncPayload({
+      deviceId: 'dev-A',
+      password: TEST_PASSWORD,
+      records: [
+        rec('vault', {
+          encryption: vaultPackage.encryption,
+          sealedValue: (vaultPackage.data as any).plaintextSecret
+        }, '2026-12-12T00:00:00.000Z', 'dev-A'),
+        rec('mysql-sync-config', { host: 'h', user: 'u', database: 'd', password: 'db-pwd' },
+          '2026-12-12T00:00:00.000Z', 'dev-A')
+      ]
+    });
+
+    // 外层只认自己加密的那 1 个字段，内层密文整块跳过
+    expect(payload.encryption!.fieldCount).toBe(1);
+    const plain = await parseSettingsSyncPayload(payload, TEST_PASSWORD);
+    // 记录按 id 排序，先取到对应记录再断言
+    const plainVault = plain.records.find(record => record.id === 'vault');
+    const plainMysql = plain.records.find(record => record.id === 'mysql-sync-config');
+    expect((plainVault?.value as any).sealedValue).toBe((vaultPackage.data as any).plaintextSecret);
+    expect((plainMysql?.value as any).password).toBe('db-pwd');
   });
 
   it('错误口令解密失败', async () => {

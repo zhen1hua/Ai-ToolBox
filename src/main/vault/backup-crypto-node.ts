@@ -43,6 +43,15 @@ function normalizeFieldName(name: string): string {
   return name.toLowerCase().replace(/[-_]/g, '')
 }
 
+/** 与 shared 版一致：自带 encryption 元数据的嵌套加密包，外层必须整块跳过 */
+function isNestedEncryptedPackage(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const meta = value.encryption
+  if (!isRecord(meta)) return false
+  return meta.version === BACKUP_ENCRYPTION_VERSION
+    && typeof meta.salt === 'string' && meta.salt.length > 0
+}
+
 /** 与 shared 版完全相同的敏感字段收集逻辑（含 shouldEncrypt 覆盖与密文跳过） */
 function collectSensitiveFields(
   data: unknown,
@@ -70,6 +79,7 @@ function collectSensitiveFields(
         found.push({ holder: value, key })
         continue
       }
+      if (isNestedEncryptedPackage(child)) continue
       walk(child)
     }
   }
@@ -179,7 +189,7 @@ export function decryptBackupDataMain<T>(
     visited.add(value)
     for (const [key, child] of Object.entries(value)) {
       if (isEncryptedValue(child)) encryptedFields.push({ holder: value, key })
-      else walk(child)
+      else if (!isNestedEncryptedPackage(child)) walk(child)
     }
   }
   walk(cloned)

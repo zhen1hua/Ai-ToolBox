@@ -93,6 +93,23 @@ function normalizeFieldName(name: string): string {
   return name.toLowerCase().replace(/[-_]/g, '');
 }
 
+/**
+ * 嵌套加密包：自带 encryption 元数据、并且已经含有 enc:v1: 密文的子对象
+ * （典型是设置同步里的密钥库记录 `{ encryption, sealedValue: 'enc:v1:...' }`）。
+ *
+ * 它用的是自己那份 salt 派生出来的 key，外层 key 根本解不开。外层加密/解密必须
+ * 把它当成不透明整体：一旦遍历进去拿自己的 key 去解内层密文，AES-GCM 认证必然失败，
+ * 整份 payload 会被误判成「口令错误」——3.2.49 及以前「云端配置永远 invalid、
+ * 密钥库怎么都同步不过去」就是这个原因。
+ */
+function isNestedEncryptedPackage(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const meta = value.encryption;
+  if (!isRecord(meta)) return false;
+  return meta.version === BACKUP_ENCRYPTION_VERSION
+    && typeof meta.salt === 'string' && meta.salt.length > 0;
+}
+
 /** 收集 data 里所有需要加密的字段引用；跳过已是密文的值 */
 function collectSensitiveFields(
   data: unknown,
@@ -121,6 +138,8 @@ function collectSensitiveFields(
         continue;
       }
       // 敏感字段名但值不是字符串（如对象/空值）时继续向下遍历，避免漏掉嵌套结构里的密钥
+      // 嵌套加密包整块跳过：里面的密文属于它自己的 encryption 元数据，外层无权处理
+      if (isNestedEncryptedPackage(child)) continue;
       walk(child);
     }
   };
@@ -285,7 +304,9 @@ export async function decryptBackupData<T>(
     visited.add(value);
     for (const [key, child] of Object.entries(value)) {
       if (isEncryptedValue(child)) encryptedFields.push({ holder: value, key });
-      else walk(child);
+      // 嵌套加密包自带 salt，外层 key 解不开；必须整块跳过，否则会把整份 payload
+      // 判成「口令错误」（密钥库记录就是这么被误伤的）
+      else if (!isNestedEncryptedPackage(child)) walk(child);
     }
   };
   walk(cloned);
