@@ -68,6 +68,19 @@ class FakeServer {
       updatedAt: '2026-12-04T10:00:00.000Z'
     })
   }
+
+  addTombstoneRow(collection: string, recordKey: string, deletedAt = '2026-12-12T16:42:09.000Z') {
+    this.cursor += 1
+    this.rows.set(`${collection}\u0001${recordKey}`, {
+      collection,
+      recordKey,
+      payload: JSON.stringify({ collectionName: collection, recordKey, deletedAt }),
+      contentHash: `tombstone-${deletedAt}`,
+      deleted: true,
+      version: this.cursor,
+      updatedAt: '2026-12-12T16:42:09.000Z'
+    })
+  }
 }
 
 function createDatabase(initial: CloudSyncDataSet) {
@@ -195,5 +208,81 @@ describe('MySQL 通道灾难场景', () => {
     const data = getData()
     expect(data.prompts).toHaveLength(1)
     expect(Object.keys(data)).not.toContain(MYSQL_SETTINGS_SYNC_COLLECTION)
+  });
+
+  it('云端配置是墓碑时按「暂无配置」处理，不判 applyFailed', async () => {
+    const server = new FakeServer()
+    server.addTombstoneRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID)
+    const applyRemoteBytes = vi.fn(async () => ({ status: 'invalid', appliedIds: [] } as any))
+    const provider: MysqlSettingsSyncProvider = {
+      applyRemoteBytes,
+      buildOutgoingForTransport: async () => ({
+        status: 'ok' as const,
+        bytes: new TextEncoder().encode('{"kind":"xiaoma-settings-sync","sealed":"..."}'),
+        checksum: 'local-fresh-hash'
+      })
+    }
+    const { service } = createService({ prompts: [] }, server, provider)
+
+    const result = await service.runOnce()
+
+    // 墓碑 payload 不是有效配置，绝不能交给 applyRemoteBytes 去判 invalid 而锁死
+    expect(applyRemoteBytes).not.toHaveBeenCalled()
+    // 本机有口令、有可推配置 → 推整包恢复云端
+    expect(result.configPushed).toBe(true)
+    const configUpserts = (server.pushes[0]?.upserts ?? []).filter(
+      row => row.collection === MYSQL_SETTINGS_SYNC_COLLECTION
+    )
+    expect(configUpserts).toHaveLength(1)
+    expect(configUpserts[0].deleted).toBe(false)
+  });
+
+  it('云端配置是墓碑但本机会话未解锁时不推空密钥整包', async () => {
+    const server = new FakeServer()
+    server.addTombstoneRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID)
+    const provider: MysqlSettingsSyncProvider = {
+      applyRemoteBytes: async () => ({ status: 'invalid', appliedIds: [] } as any),
+      buildOutgoingForTransport: async () => ({
+        status: 'ok' as const,
+        bytes: new TextEncoder().encode('{"kind":"xiaoma-settings-sync","vault":"<missing>"}'),
+        checksum: 'local-without-vault',
+        // 会话未解锁，vault 被跳过 —— 这份包里没有密钥
+        vaultBlockReason: 'session-locked'
+      })
+    }
+    const { service } = createService({ prompts: [] }, server, provider)
+
+    const result = await service.runOnce()
+
+    // 宁可保持墓碑，也不用没有密钥的整包覆盖云端
+    expect(result.configPushed).toBeFalsy()
+    const configUpserts = (server.pushes[0]?.upserts ?? []).filter(
+      row => row.collection === MYSQL_SETTINGS_SYNC_COLLECTION
+    )
+    expect(configUpserts).toEqual([])
+  });
+
+  it('基线里的配置行不会被 diff 推断成删除墓碑推上云端', async () => {
+    const server = new FakeServer()
+    // 上一轮推过配置（基线里有配置行），本轮远端仍有一份有效配置，本机也采集到了
+    server.addRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID, 'remote-payload', 'remote-hash')
+    const provider: MysqlSettingsSyncProvider = {
+      applyRemoteBytes: async () => ({ status: 'downloaded', appliedIds: [] } as any),
+      buildOutgoingForTransport: async () => ({
+        status: 'unchanged' as const,
+        bytes: null,
+        checksum: 'remote-hash'
+      })
+    }
+    const { service } = createService({ prompts: [] }, server, provider)
+
+    await service.runOnce()
+    await service.runOnce()
+
+    // 任何一轮 push 都不能出现「删除配置行」的墓碑
+    const configDeletes = server.pushes.flatMap(push => push.deletes).filter(
+      row => row.collection === MYSQL_SETTINGS_SYNC_COLLECTION
+    )
+    expect(configDeletes).toEqual([])
   });
 })

@@ -369,7 +369,14 @@ export interface MysqlSyncDiffOptions {
  *
  * - 本地有、基线没有 → 新增
  * - 两边都有但内容哈希不同，或删除状态不同 → 修改
- * - 基线有、本地没有（且基线里是存活记录）→ 本地删掉了，补一条删除标记
+ * - 基线有、本地没有（且基线里是存活记录）→ 补一条删除标记（仅业务数据）
+ *
+ * 关于「推断删除」：业务数据（提示词/分类等）允许按基线差量补删除标记，因为键规则
+ * 迁移后旧键需要借此清掉，且真删除会在本地写 syncTombstones。但**用户配置整包行
+ * （__settings_sync/payload，密钥就在里面）永不参与推断删除** —— 会话未解锁、
+ * 导出失败、集合被临时过滤都会让本地这条暂时缺席，凭空补墓碑会把云端配置连同
+ * 密钥一起删掉。密钥是重要资产，删除必须先确认真的有一端删了，不能靠 diff 猜。
+ * 配置行的删除只由显式操作管理，这里硬性跳过（见推断循环里的 isMysqlSettingsSyncRow）。
  *
  * 只比哈希不比 payload，和现有同步链路的口径一致。
  */
@@ -379,10 +386,6 @@ export function diffDatasetForPush(
   options: MysqlSyncDiffOptions = {}
 ): MysqlSyncPushPlan {
   const localDrafts = datasetToRecords(local)
-  const localIndex = createRecordIndex(localDrafts)
-  const now = options.now instanceof Date
-    ? options.now.toISOString()
-    : (typeof options.now === 'string' ? options.now : new Date().toISOString())
 
   const upserts: MysqlSyncRecordDraft[] = []
   const deletes: MysqlSyncRecordDraft[] = []
@@ -407,6 +410,11 @@ export function diffDatasetForPush(
     }
   }
 
+  const now = options.now instanceof Date
+    ? options.now.toISOString()
+    : (typeof options.now === 'string' ? options.now : new Date().toISOString())
+  const localIndex = createRecordIndex(localDrafts)
+
   for (const key of Object.keys(baseline || {})) {
     const previous = baseline[key]
     if (!previous || previous.deleted) {
@@ -415,7 +423,13 @@ export function diffDatasetForPush(
     if (localIndex[key]) {
       continue
     }
-    // 本地连 tombstone 都没有了（被清理过），仍然要告诉远端这条已经删除
+    // 红线：配置整包行（含密钥）绝不参与推断删除。
+    // 会话未解锁 / 导出失败 / 配置采集被跳过时，本轮 localDrafts 里没有它，
+    // 若照样补墓碑就会把云端配置和密钥一起删掉 —— 这正是历史假墓碑的来历。
+    // 配置行的生死只由显式设置同步管理，不靠 diff 猜。
+    if (isMysqlSettingsSyncRow(previous)) {
+      continue
+    }
     const tombstone = {
       collectionName: previous.collection,
       recordKey: previous.recordKey,

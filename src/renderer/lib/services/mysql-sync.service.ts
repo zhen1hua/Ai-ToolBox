@@ -397,7 +397,13 @@ export class MysqlSyncService {
     // 远端配置没成功落到本机时，绝不能把本机配置推上去覆盖远端
     // （典型场景：本机没有口令，读到远端含密钥的配置后直接回推一份空配置）
     let configApplyFailed = false
-    if (latestConfigRow && this.settingsSync) {
+    // 配置行是删除标记（tombstone）：它 payload 里只有删除信息，不是可用配置。
+    // 历史 bug 会让本机被 diff 误推一条配置墓碑，导致云端配置连同密钥「被删」。
+    // 墓碑本身没有任何可应用内容，也不能证明本机该跟着删本地配置——按「本地优先、
+    // 远程只是补充」，把它当成「云端暂无配置」：不阻塞本机推整包去恢复，让下一轮
+    // 云端重新拿到一份有效配置。真正的删除传播仍只走 syncTombstones 显式墓碑。
+    const configTombstone = Boolean(latestConfigRow?.deleted)
+    if (latestConfigRow && !configTombstone && this.settingsSync) {
       try {
         const result = await this.settingsSync.applyRemoteBytes(new TextEncoder().encode(latestConfigRow.payload))
         configApplied = result.status === 'downloaded'
@@ -409,6 +415,8 @@ export class MysqlSyncService {
         configApplyFailed = true
         console.warn('[mysql-sync] 应用用户配置失败:', error)
       }
+    } else if (configTombstone) {
+      console.warn('[mysql-sync] 云端配置是删除标记，按「云端暂无配置」处理，允许本机整包恢复')
     }
 
     // 4. 打包本机配置。以远端配置行的 stable checksum 作为基线：远端胜出时不再回声，
@@ -433,8 +441,21 @@ export class MysqlSyncService {
       ...baseline,
       ...createRecordIndex(acceptedRecords)
     }
+    // 用户配置整包（含密钥）绝不能出现在推送基线里：它已从 remoteRecords 拆出、
+    // 由 configToPush 单独管理。若留在基线里，任何「基线有、本地无 → 推断删除」的
+    // 逻辑（历史版本正是如此）都会把它当成「用户删了配置」推一条墓碑，把云端密钥
+    // 连同设置一起删掉。这里显式剔除，与 diffDatasetForPush 的「删除只认显式墓碑」
+    // 形成双保险。
+    delete pushBaseline[configIndexKey]
     const plan = diffDatasetForPush(nextBaselineSource, pushBaseline, { now: this.now() })
-    const configToPush = !configApplyFailed && configBuild?.status === 'ok' && configBuild.bytes && configBuild.checksum
+    // 墓碑恢复的保护：云端配置是墓碑时，只有在本地 vault 采集正常（会话已解锁）时才推
+    // 整包恢复。否则 collect() 会跳过 vault，推出一份「没有密钥的整包」覆盖云端 ——
+    // 虽然后续双向合并能补回，但不符合密钥谨慎原则，宁可保持墓碑等用户解锁后再恢复。
+    const configVaultBlocked = configBuild?.vaultBlockReason === 'session-locked'
+      || configBuild?.vaultBlockReason === 'no-password'
+    const configToPush = !configApplyFailed
+      && !(configTombstone && configVaultBlocked)
+      && configBuild?.status === 'ok' && configBuild.bytes && configBuild.checksum
       ? {
           collection: MYSQL_SETTINGS_SYNC_COLLECTION,
           recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,

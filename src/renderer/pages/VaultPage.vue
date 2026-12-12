@@ -192,7 +192,8 @@
                     <NButton size="tiny" quaternary @click="openEdit(secret)">编辑</NButton>
                     <NPopconfirm @positive-click="removeSecret(secret)">
                       <template #trigger><NButton size="tiny" quaternary type="error">删除</NButton></template>
-                      确定删除密钥「{{ secret.name }}」？此操作不可撤销。
+                      确定删除密钥「{{ secret.name }}」？此操作不可撤销，且会在下次同步时
+                      同步删除其它设备上已配置同一应用锁密码的这把密钥。请确认是你本人要删除。
                     </NPopconfirm>
                   </NSpace>
                 </td>

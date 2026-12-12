@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MYSQL_CONFIG_SYNC_RECORD_ID,
+  MYSQL_SETTINGS_SYNC_COLLECTION,
   MysqlSyncPayloadError,
   createRecordIndex,
   datasetToRecords,
@@ -250,11 +252,40 @@ describe('mysql sync protocol / diffDatasetForPush', () => {
     expect(plan.deletes[0].deleted).toBe(true)
   })
 
-  it('本地没有记录也没有 tombstone 时补一条删除标记', () => {
+  it('业务数据：本地没有记录也没有墓碑时仍补删除标记（键迁移需要）', () => {
     const baseline = createRecordIndex(datasetToRecords({ prompts: [basePrompt] }))
     const plan = diffDatasetForPush({}, baseline, { now: '2026-05-01T00:00:00.000Z' })
     expect(plan.deletes).toHaveLength(1)
     expect(JSON.parse(plan.deletes[0].payload).deletedAt).toBe('2026-05-01T00:00:00.000Z')
+  })
+
+  it('红线：配置整包行（含密钥）绝不参与推断删除', () => {
+    // 会话未解锁 / 导出失败时，本轮本地采集不到配置行，基线里却还有它。
+    // 若被推断成删除，就会把云端配置连同密钥一起删掉 —— 必须硬性跳过。
+    const baseline = createRecordIndex([
+      {
+        collection: MYSQL_SETTINGS_SYNC_COLLECTION,
+        recordKey: MYSQL_CONFIG_SYNC_RECORD_ID,
+        payload: '{}',
+        contentHash: 'fnv1a32:deadbeef',
+        deleted: false
+      }
+    ])
+    const plan = diffDatasetForPush({}, baseline, { now: '2026-05-01T00:00:00.000Z' })
+    expect(plan.deletes).toHaveLength(0)
+    expect(plan.upserts).toHaveLength(0)
+  })
+
+  it('显式墓碑（syncTombstones）产生删除标记', () => {
+    const baseline = createRecordIndex(datasetToRecords({ prompts: [basePrompt] }))
+    const plan = diffDatasetForPush({
+      prompts: [],
+      syncTombstones: [
+        { collectionName: 'prompts', recordKey: 'uuid:p-1', deletedAt: '2026-05-01T00:00:00.000Z' }
+      ]
+    }, baseline, { now: '2026-05-01T00:00:00.000Z' })
+    expect(plan.deletes).toHaveLength(1)
+    expect(plan.deletes[0].deleted).toBe(true)
   })
 
   it('基线里已是删除态时不再重复推送删除', () => {
