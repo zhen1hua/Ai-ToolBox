@@ -8,7 +8,8 @@ const h = vi.hoisted(() => ({
   match: null as null | { sourceId: string; sourceName: string; categoryId: string; scope: string },
   sent: [] as { channel: string; payload: any }[],
   readCount: 0,
-  matchArg: ''
+  matchArg: '',
+  marked: [] as string[]
 }))
 
 vi.mock('electron', () => ({
@@ -41,6 +42,10 @@ vi.mock('../../src/main/vault/vault-store', () => ({
   }
 }))
 
+vi.mock('../../src/main/lan-clipboard/sensitive-content', () => ({
+  markSensitiveClipboardText: (text: string) => { h.marked.push(text) }
+}))
+
 const { ClipboardWatcher } = await import('../../src/main/vault/clipboard-watcher')
 
 const SK_KEY = 'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789'
@@ -60,6 +65,7 @@ describe('剪贴板密钥检测', () => {
     h.sent = []
     h.readCount = 0
     h.matchArg = ''
+    h.marked = []
   })
 
   it('开关关闭时不读剪贴板、不推送', async () => {
@@ -185,5 +191,36 @@ describe('剪贴板密钥检测', () => {
     h.text = 'sk-proj-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'
     await tickOnce(watcher)
     expect(h.sent).toHaveLength(1)
+  })
+
+  it('命中新密钥时立刻打局域网敏感标记（弹窗前），再推候选', async () => {
+    const watcher = new ClipboardWatcher()
+    h.enabled = true
+    h.text = SK_KEY
+    h.match = OPENAI_MATCH
+    await tickOnce(watcher)
+    expect(h.marked).toEqual([SK_KEY])
+    expect(h.sent).toHaveLength(1)
+  })
+
+  it('复制已存密钥也打标记但不弹窗（显示→手动复制路径）', async () => {
+    const watcher = new ClipboardWatcher()
+    h.enabled = true
+    h.text = SK_KEY
+    h.match = OPENAI_MATCH
+    h.known = new Set([SK_KEY])
+    await tickOnce(watcher)
+    expect(h.marked).toEqual([SK_KEY])
+    expect(h.sent).toHaveLength(0)
+  })
+
+  it('普通文本不打标记、不推送', async () => {
+    const watcher = new ClipboardWatcher()
+    h.enabled = true
+    h.text = 'plain text without any secret'
+    h.match = null
+    await tickOnce(watcher)
+    expect(h.marked).toHaveLength(0)
+    expect(h.sent).toHaveLength(0)
   })
 })

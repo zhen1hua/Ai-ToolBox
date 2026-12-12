@@ -14,6 +14,10 @@
 import { BrowserWindow, clipboard } from 'electron'
 import type { VaultClipboardCandidate } from '@shared/types/vault'
 import { vaultStore } from './vault-store'
+// 联动局域网剪贴板：密钥检测命中即打敏感标记，让广播那一轮跳过。
+// 与「复制」按钮路径（vault:secret:mark-copied）互补——那条只管按钮，
+// 这条覆盖手动选中复制、复制进来添加等所有把密钥放进剪贴板的途径。
+import { markSensitiveClipboardText } from '../lan-clipboard/sensitive-content'
 
 /**
  * 轮询间隔：越小越跟手，读一次剪贴板本身开销极低。
@@ -90,10 +94,16 @@ export class ClipboardWatcher {
       const text = normalizeClipboardText(raw)
       if (text.length < MIN_LEN || text.length > MAX_LEN) return
 
-      // A：与已存密钥精确比对，相同则不提示
-      if (await vaultStore.isKnownSecretValue(text)) return
-      // B：正则识别
-      const match = await vaultStore.matchSecretPattern(text)
+      // 联动局域网：先判断是不是密钥形态，命中就立刻打敏感标记，
+      // 局域网广播那一轮（300ms 轮询）会跳过，不给任何已配对设备。
+      // 已存密钥也打标（此时不再弹窗，但同样不能广播——这正是
+      // 「显示→手动复制」会漏的路径，之前 isKnownSecretValue 直接 return 漏掉了打标）。
+      const isKnown = await vaultStore.isKnownSecretValue(text)
+      const match = isKnown ? null : await vaultStore.matchSecretPattern(text)
+      if (!isKnown && !match) return
+      markSensitiveClipboardText(text)
+      if (isKnown) return
+      // isKnown 为真时 match 必为 null（已在上面 return），这里是类型收窄而非冗余判断
       if (!match) return
 
       const candidate = {
