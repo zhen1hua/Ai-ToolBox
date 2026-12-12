@@ -21,6 +21,7 @@ import type {
   ICloudAvailability
 } from './cloud-backup';
 import type { PendingInstall, UpdateDownloadResult, UpdateProgress } from '../update-install';
+import type { DiagnosticLogEntry } from '../diagnostic-log';
 import type {
   LanClipboardActionResult,
   LanClipboardConfigPatch,
@@ -485,8 +486,16 @@ export default interface ElectronApi {
     clearDiagnosticLogs: () => Promise<{ ok: boolean; removed?: number; error?: string }>
     /** 在系统文件管理器中打开日志目录 */
     openLogsDir: () => Promise<{ success: boolean; error?: string }>
-    /** 渲染层把 warn/error 转发到主进程统一日志 */
+    /** 渲染层把 console.* 转发到主进程统一日志 */
     logDiagnostic: (level: string, scope: string, args: unknown[]) => void
+    /** 取最近一段日志，给设置页流水框打底 */
+    getRecentDiagnosticLogs: (limit?: number) => Promise<{
+      ok: boolean
+      entries: DiagnosticLogEntry[]
+      error?: string
+    }>
+    /** 订阅实时日志，返回取消订阅函数 */
+    onDiagnosticLog: (callback: (entry: DiagnosticLogEntry) => void) => () => void
   }
   
   // Shell 功能

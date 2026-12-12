@@ -47,6 +47,9 @@
                 <!-- MySQL 同步（自建数据库后端） -->
                 <MysqlSyncSettings v-if="capabilities.mysqlSync && activeSettingKey === 'mysql-sync'" />
 
+                <!-- 诊断日志：全量实时流水，独立入口，不挂在同步下面 -->
+                <DiagnosticLogSettings v-if="activeSettingKey === 'diagnostic-log'" />
+
                 <!-- 局域网剪贴板共享（文字与图片） -->
                 <LanClipboardSettings v-if="capabilities.lanClipboard && activeSettingKey === 'lan-clipboard'" />
                 <ProjectBackupSettings v-if="activeSettingKey === 'project-backup'" />
@@ -98,7 +101,7 @@
 import { ref, reactive, onMounted, onBeforeUnmount, computed, nextTick, watch } from "vue";
 import { useI18n } from '~/composables/useI18n'
 import { NScrollbar, NSelect, useMessage } from "naive-ui";
-import { Clipboard, Cloud, Database, Flask, GitBranch, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Server, Settings, ShieldLock, Terminal2, Wifi } from "@vicons/tabler";
+import { Clipboard, Cloud, Database, FileText, Flask, GitBranch, InfoCircle, Key, Keyboard, Power, Robot, Rocket, Server, Settings, ShieldLock, Terminal2, Wifi } from "@vicons/tabler";
 import LaboratoryPanel from "@/components/example/LaboratoryPanel.vue";
 import ModelsPage from "@/pages/ModelsPage.vue";
 import ModelNavTree from "@/components/models/ModelNavTree.vue";
@@ -113,6 +116,7 @@ import CloseBehaviorSettings from "@/components/settings/CloseBehaviorSettings.v
 import DataManagementSettings from "@/components/settings/DataManagementSettings.vue";
 import DataSyncSettings from "@/components/settings/DataSyncSettings.vue";
 import MysqlSyncSettings from "@/components/settings/MysqlSyncSettings.vue";
+import DiagnosticLogSettings from "@/components/settings/DiagnosticLogSettings.vue";
 import LanClipboardSettings from "@/components/settings/LanClipboardSettings.vue";
 import ProjectBackupSettings from "@/components/settings/ProjectBackupSettings.vue";
 import LanguageSettings from "@/components/settings/LanguageSettings.vue";
@@ -261,6 +265,7 @@ const settingItems = computed(() => {
         { label: t('settings.sections.cliBridge'), key: "cli-bridge", icon: Terminal2, group: 'system', visible: capabilities.cliBridge },
         { label: t('settings.sections.vaultClipboard'), key: "vault-clipboard", icon: Key, group: 'system', visible: true },
         { label: t('settings.sections.appLock'), key: "app-lock", icon: ShieldLock, group: 'system', visible: true },
+        { label: t('settings.sections.diagnosticLog'), key: "diagnostic-log", icon: FileText, group: 'system', visible: true },
         { label: t('settings.sections.github'), key: "github", icon: Key, group: 'other', visible: true },
         { label: t('settings.sections.about'), key: "about", icon: InfoCircle, group: 'other', visible: true },
         ...(isDevelopment ? [{ label: t('settings.sections.laboratory'), key: "laboratory", icon: Flask, group: 'other', visible: true }] : []),

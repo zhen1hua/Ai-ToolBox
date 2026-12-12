@@ -6,8 +6,8 @@
  * clear 删除超过 7 天的日志；两者都失败静默、返回可读错误。
  */
 
-import { ipcMain } from 'electron';
-import type { DiagnosticLogLevel } from '../../shared/diagnostic-log';
+import { BrowserWindow, ipcMain } from 'electron';
+import type { DiagnosticLogEntry, DiagnosticLogLevel } from '../../shared/diagnostic-log';
 import fs from 'fs';
 import path from 'path';
 import fsp from 'fs/promises';
@@ -105,6 +105,35 @@ export function registerDiagnosticLogIpcHandlers(): void {
       ? payload.level
       : 'info') as DiagnosticLogLevel;
     appLogger.log(level, payload.scope || 'renderer', ...(payload.args || []));
+  });
+
+  // 实时流水框：每写一条就广播给所有窗口。窗口已销毁时静默跳过。
+  appLogger.addSink((entry: DiagnosticLogEntry) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed() || win.webContents.isDestroyed()) continue;
+      try {
+        win.webContents.send('app:diagnostic-log', entry);
+      } catch {
+        // 窗口正在关闭：忽略这一条
+      }
+    }
+  });
+
+  // 打开设置页时先补最近一段，避免流水框从空白开始
+  ipcMain.handle('app:get-recent-diagnostic-logs', async (
+    _event,
+    limit?: number
+  ): Promise<{ ok: boolean; entries: DiagnosticLogEntry[]; error?: string }> => {
+    try {
+      const safeLimit = Math.max(1, Math.min(Number(limit) || 300, 500));
+      return { ok: true, entries: appLogger.getRecent(safeLimit) };
+    } catch (error) {
+      return {
+        ok: false,
+        entries: [],
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
   });
 
   ipcMain.handle('app:collect-diagnostic-logs', async (): Promise<DiagnosticLogCollectResult> => {

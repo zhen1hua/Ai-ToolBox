@@ -1366,6 +1366,10 @@
       "app-lock": {
         "title": "应用锁",
         "description": "配置大模型后保护应用；未解锁时禁用提示词与密钥库"
+      },
+      "diagnostic-log": {
+        "title": "诊断日志",
+        "description": "查看项目内所有日志的实时流水；日志仅保存在本机、自动脱敏，保留最近 7 天"
       }
     },
     "sections": {
@@ -1385,7 +1389,8 @@
       "lanClipboard": "局域网剪贴板",
       "projectBackup": "项目备份",
       "vaultClipboard": "密钥剪贴板检测",
-      "appLock": "应用锁"
+      "appLock": "应用锁",
+      "diagnosticLog": "诊断日志"
     },
     "selectSection": "选择设置项",
     "settingsMenu": "设置导航",

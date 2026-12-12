@@ -1366,6 +1366,10 @@
       "app-lock": {
         "title": "應用鎖",
         "description": "設定大模型後保護應用；未解鎖時停用提示詞與密鑰庫"
+      },
+      "diagnostic-log": {
+        "title": "診斷日誌",
+        "description": "查看專案內所有日誌的即時流水；日誌僅保存在本機、自動脫敏，保留最近 7 天"
       }
     },
     "sections": {
@@ -1385,7 +1389,8 @@
       "lanClipboard": "區域網路剪貼簿",
       "projectBackup": "專案備份",
       "vaultClipboard": "密鑰剪貼簿偵測",
-      "appLock": "應用鎖"
+      "appLock": "應用鎖",
+      "diagnosticLog": "診斷日誌"
     },
     "selectSection": "選擇設定項目",
     "settingsMenu": "設定導覽",

@@ -32,8 +32,12 @@ export function getDiagnosticLogDir(): string {
   return path.join(app.getPath('userData'), 'logs');
 }
 
+/** 实时日志订阅者：主进程每写一条就同步推给设置页的流水框 */
+type DiagnosticLogSink = (entry: DiagnosticLogEntry) => void;
+
 class AppLogger {
   private buffer: DiagnosticLogEntry[] = [];
+  private sinks = new Set<DiagnosticLogSink>();
   private logDirOverride: string | null = null;
   private lastCleanupAt = 0;
   private consoleHooked = false;
@@ -68,7 +72,22 @@ class AppLogger {
       // 磁盘只读/满：静默降级，内存缓冲仍在
     }
 
+    // 实时推送：设置页的流水框靠这个显示，单个订阅者异常不影响日志落盘
+    for (const sink of this.sinks) {
+      try {
+        sink(entry);
+      } catch {
+        // 订阅者已销毁/窗口已关闭：忽略
+      }
+    }
+
     this.cleanupIfDue();
+  }
+
+  /** 订阅每一条新日志，返回取消订阅函数 */
+  addSink(sink: DiagnosticLogSink): () => void {
+    this.sinks.add(sink);
+    return () => this.sinks.delete(sink);
   }
 
   error(scope: string, ...args: unknown[]): void { this.log('error', scope, ...args); }
@@ -116,17 +135,35 @@ class AppLogger {
   }
 
   /**
-   * 兜底捕获：把主进程 console.warn/error 也写入日志。
+   * 兜底捕获：把主进程 console.* 全部写入日志。
    * 保留原始 console 输出（终端/DevTools 仍可见），只在后面追加一次落盘。
    * 用闭包持有原始函数，避免与自身递归。
+   *
+   * 项目里已有 700+ 处 console 调用，逐个改成 appLogger 风险大、收益低；
+   * 统一 hook 才能做到「项目内所有日志都进日志」，新代码继续写 console 也不会漏。
    */
   hookConsole(): void {
     if (this.consoleHooked) return;
     this.consoleHooked = true;
+    const originalLog = console.log.bind(console);
+    const originalInfo = console.info.bind(console);
+    const originalDebug = console.debug.bind(console);
     const originalWarn = console.warn.bind(console);
     const originalError = console.error.bind(console);
 
     // 用箭头函数词法捕获 this，避免 self 别名（lint no-this-alias）
+    console.log = (...args: unknown[]) => {
+      originalLog(...args);
+      this.log('info', 'main', ...args);
+    };
+    console.info = (...args: unknown[]) => {
+      originalInfo(...args);
+      this.log('info', 'main', ...args);
+    };
+    console.debug = (...args: unknown[]) => {
+      originalDebug(...args);
+      this.log('debug', 'main', ...args);
+    };
     console.warn = (...args: unknown[]) => {
       originalWarn(...args);
       this.log('warn', 'main', ...args);

@@ -45,6 +45,17 @@ describe('统一诊断日志', () => {
     expect(recent.at(-1)?.message).toBe('第二条')
   })
 
+  it('每条新日志实时推给订阅者，取消后不再推送', () => {
+    const seen: string[] = []
+    const unsubscribe = appLogger.addSink(entry => seen.push(entry.message))
+    appLogger.info('test', '实时第一条')
+    unsubscribe()
+    appLogger.info('test', '取消后不应出现')
+
+    expect(seen).toContain('实时第一条')
+    expect(seen).not.toContain('取消后不应出现')
+  })
+
   it('一键复制合并日志并包含历史 import-error.log', async () => {
     appLogger.warn('test', '同步暂停')
     fs.writeFileSync(path.join(dir, 'import-error.log'), '{"phase":"import","message":"boom"}\n', 'utf8')

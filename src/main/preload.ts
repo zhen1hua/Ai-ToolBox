@@ -429,9 +429,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     clearDiagnosticLogs: () => ipcRenderer.invoke('app:clear-diagnostic-logs'),
     /** 在系统文件管理器里打开日志目录 */
     openLogsDir: () => ipcRenderer.invoke('app:open-logs-dir'),
-    /** 渲染层把 warn/error 转发到主进程统一日志（fire-and-forget，不阻塞界面） */
+    /** 渲染层把 console.* 转发到主进程统一日志（fire-and-forget，不阻塞界面） */
     logDiagnostic: (level: string, scope: string, args: unknown[]) =>
       ipcRenderer.send('app:log-diagnostic', { level, scope, args }),
+    /** 打开设置页时取最近一段日志，给流水框打底 */
+    getRecentDiagnosticLogs: (limit?: number) =>
+      ipcRenderer.invoke('app:get-recent-diagnostic-logs', limit),
+    /** 订阅实时日志，返回取消订阅函数 */
+    onDiagnosticLog: (callback: (entry: unknown) => void) => {
+      const listener = (_event: unknown, entry: unknown) => callback(entry);
+      ipcRenderer.on('app:diagnostic-log', listener);
+      return () => ipcRenderer.removeListener('app:diagnostic-log', listener);
+    },
   },
   // 技能商店 & GitHub & Agent 项目
   skillStore: {
