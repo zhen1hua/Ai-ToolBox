@@ -153,13 +153,41 @@ describe('MySQL 通道灾难场景', () => {
     expect(configUpserts).toEqual([])
   });
 
-  it('配置解密失败时同样不得覆盖远端', async () => {
+  it('配置解密失败但本机配置可用时，按本地优先后推本机配置覆盖云端', async () => {
     const server = new FakeServer()
     server.addRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID, 'tampered', 'remote-hash')
     const { service } = createService({ prompts: [] }, server, busyProvider('invalid'))
 
-    await service.runOnce()
+    const result = await service.runOnce()
 
+    // 旧口令封印的云端包会让两台机器永久卡在 invalid；本地优先必须能自愈
+    expect(result.configRemoteUnreadable).toBe(true)
+    expect(result.configRecoveredRemote).toBe(true)
+    expect(result.configPushed).toBe(true)
+    const configUpserts = (server.pushes[0]?.upserts ?? []).filter(
+      row => row.collection === MYSQL_SETTINGS_SYNC_COLLECTION
+    )
+    expect(configUpserts).toHaveLength(1)
+    expect(configUpserts[0].deleted).toBe(false)
+  });
+
+  it('配置解密失败但本会话未解锁时，仍不得用缺密钥的整包覆盖云端', async () => {
+    const server = new FakeServer()
+    server.addRow(MYSQL_SETTINGS_SYNC_COLLECTION, MYSQL_CONFIG_SYNC_RECORD_ID, 'tampered', 'remote-hash')
+    const provider: MysqlSettingsSyncProvider = {
+      applyRemoteBytes: async () => ({ status: 'invalid', appliedIds: [] } as any),
+      buildOutgoingForTransport: async () => ({
+        status: 'ok' as const,
+        bytes: new TextEncoder().encode('{"kind":"xiaoma-settings-sync"}'),
+        checksum: 'local-without-vault',
+        vaultBlockReason: 'session-locked'
+      })
+    }
+    const { service } = createService({ prompts: [] }, server, provider)
+
+    const result = await service.runOnce()
+
+    expect(result.configRecoveredRemote).toBeFalsy()
     const configUpserts = (server.pushes[0]?.upserts ?? []).filter(
       row => row.collection === MYSQL_SETTINGS_SYNC_COLLECTION
     )

@@ -134,6 +134,10 @@ export interface MysqlSyncRunResult {
   configApplied?: boolean
   /** 本轮是否向 MySQL 推送了用户配置 */
   configPushed?: boolean
+  /** 云端配置整包无法用当前密码解开（invalid），通常是被旧口令封印的老包 */
+  configRemoteUnreadable?: boolean
+  /** 本轮是否按「本地优先」用本机配置覆盖了无法解密的云端配置 */
+  configRecoveredRemote?: boolean
   /** 本轮因「已设主口令但本会话无口令」而未采集的配置条目（当前只有 vault），供界面提示 */
   configPendingUnlockIds?: string[]
   /** 本轮密钥库被跳过的原因（未设应用锁密码 / 本会话未解锁），供界面提示 */
@@ -397,6 +401,11 @@ export class MysqlSyncService {
     // 远端配置没成功落到本机时，绝不能把本机配置推上去覆盖远端
     // （典型场景：本机没有口令，读到远端含密钥的配置后直接回推一份空配置）
     let configApplyFailed = false
+    // 失败原因要分开看：
+    // - no-password：本会话还没解锁，等用户输密码即可，绝不能推本地配置；
+    // - invalid：云端整包用当前密码解不开（典型是被旧口令封印的老包），
+    //   如果本机配置完整可用，就按「本地优先」覆盖它，否则同步会永久死锁。
+    let configApplyFailure: 'invalid' | 'no-password' | 'error' | null = null
     // 配置行是删除标记（tombstone）：它 payload 里只有删除信息，不是可用配置。
     // 历史 bug 会让本机被 diff 误推一条配置墓碑，导致云端配置连同密钥「被删」。
     // 墓碑本身没有任何可应用内容，也不能证明本机该跟着删本地配置——按「本地优先、
@@ -409,10 +418,12 @@ export class MysqlSyncService {
         configApplied = result.status === 'downloaded'
         if (result.status === 'invalid' || result.status === 'no-password') {
           configApplyFailed = true
+          configApplyFailure = result.status
           console.warn('[mysql-sync] 用户配置未应用:', result.status, result.reason ?? '')
         }
       } catch (error) {
         configApplyFailed = true
+        configApplyFailure = 'error'
         console.warn('[mysql-sync] 应用用户配置失败:', error)
       }
     } else if (configTombstone) {
@@ -453,7 +464,18 @@ export class MysqlSyncService {
     // 虽然后续双向合并能补回，但不符合密钥谨慎原则，宁可保持墓碑等用户解锁后再恢复。
     const configVaultBlocked = configBuild?.vaultBlockReason === 'session-locked'
       || configBuild?.vaultBlockReason === 'no-password'
-    const configToPush = !configApplyFailed
+    // 云端包解不开（invalid）但本机配置完整可用：按「本地优先，远程只是补充」，
+    // 允许本机整包覆盖云端。否则旧口令封印的包会让两台机器永远卡在 invalid，
+    // 用户无论怎么解锁/重试都同步不过去。no-password / 会话未解锁不在此列。
+    const localConfigReady = configBuild?.status === 'ok'
+      && Boolean(configBuild.bytes) && Boolean(configBuild.checksum)
+    const recoverUnreadableRemote = configApplyFailure === 'invalid'
+      && Boolean(latestConfigRow) && !configTombstone
+      && !configVaultBlocked && localConfigReady
+    if (recoverUnreadableRemote) {
+      console.warn('[mysql-sync] 云端配置无法用当前密码解密，按本地优先用本机配置覆盖云端')
+    }
+    const configToPush = (!configApplyFailed || recoverUnreadableRemote)
       && !(configTombstone && configVaultBlocked)
       && configBuild?.status === 'ok' && configBuild.bytes && configBuild.checksum
       ? {
@@ -500,7 +522,7 @@ export class MysqlSyncService {
 
     // 6. 记状态：基线取本机当前全量（此刻本机与远端一致），游标只前进
     const nextBaseline = createRecordIndex(datasetToRecords(nextBaselineSource))
-    if (configApplyFailed) {
+    if (configApplyFailed && !recoverUnreadableRemote) {
       // 基线必须反映远端真实状态；写成本机指纹会掩盖「配置还没恢复」这件事
       if (latestConfigRow) {
         nextBaseline[configIndexKey] = {
@@ -539,6 +561,8 @@ export class MysqlSyncService {
       appliedLocal: changed,
       configApplied,
       configPushed,
+      configRemoteUnreadable: configApplyFailure === 'invalid',
+      configRecoveredRemote: recoverUnreadableRemote,
       configPendingUnlockIds: configBuild?.pendingUnlockIds?.length ? configBuild.pendingUnlockIds : undefined,
       configVaultBlockReason: configBuild?.vaultBlockReason,
       summary: mergeResult.summary,

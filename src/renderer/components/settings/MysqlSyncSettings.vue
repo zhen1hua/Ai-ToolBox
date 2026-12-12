@@ -173,19 +173,6 @@
                 </div>
             </UiPanel>
 
-            <!-- 诊断日志：本机排障用，一键复制后可直接贴给支持人员；只保留 7 天 -->
-            <UiPanel title="诊断日志" description="记录本机最近 7 天的同步与错误信息（已自动脱敏，不含密钥明文），仅保存在本机。">
-                <div class="mysql-sync__result">
-                    <span class="ui-help">遇到同步或启动问题时，点「复制日志」把诊断信息贴给支持人员；旧日志会自动清理，只留 7 天。</span>
-                </div>
-                <template #footer>
-                    <NButton size="small" :loading="busy === 'clearLogs'" :disabled="isBusy"
-                        @click="handleClearLogs">清理旧日志</NButton>
-                    <NButton size="small" :disabled="isBusy" @click="handleOpenLogsDir">打开日志目录</NButton>
-                    <NButton type="primary" size="small" :loading="busy === 'copyLogs'" :disabled="isBusy"
-                        @click="handleCopyLogs">复制日志</NButton>
-                </template>
-            </UiPanel>
         </template>
     </div>
 </template>
@@ -215,7 +202,7 @@ async function handleOpenFreeDb(): Promise<void> {
 const message = useMessage();
 
 /** 各动作互斥：同一时间只允许一个在跑，避免重复点出多条连接 */
-const busy = ref<'' | 'test' | 'save' | 'ensure' | 'toggle' | 'clear' | 'list' | 'reset' | 'copyLogs' | 'clearLogs'>('');
+const busy = ref<'' | 'test' | 'save' | 'ensure' | 'toggle' | 'clear' | 'list' | 'reset'>('');
 const isBusy = computed(() => busy.value !== '');
 
 const unsupported = ref(!window.electronAPI?.mysqlSync);
@@ -603,6 +590,22 @@ function applyRunResult(result: MysqlSyncRunResult): void {
         .map((item) => `${item.collection} · ${item.key}`);
 
     if (result.success) {
+        // 云端配置解不开：invalid 时会尝试按本地优先覆盖；覆盖成功也要让用户知道
+        // 云端旧包已经被替换，不是「静默成功」。
+        if (result.configRecoveredRemote) {
+            syncFeedback.value = {
+                tone: 'warning',
+                text: '云端用户配置无法用当前密码解密（多半是旧口令封印的老包），已按「本地优先」用本机配置覆盖云端。下一轮其它设备会用同一口令重新合并。'
+            };
+            return;
+        }
+        if (result.configRemoteUnreadable && !result.configApplied) {
+            syncFeedback.value = {
+                tone: 'warning',
+                text: '业务数据已同步，但云端用户配置无法用当前密码解密。请先解锁应用锁再同步；若仍失败，说明云端包是旧口令封印的，需要在本机重新推送配置覆盖它。'
+            };
+            return;
+        }
         const parts = [`拉取 ${result.pulled} 条`, `推送 ${result.pushed} 条`];
         parts.push(result.appliedLocal ? '本机数据已更新' : '本机无变化');
         // 两头都是 0 时最容易误判成「同步成功」：多半是两台机器的工作区标识 / 表前缀不是同一个，
@@ -683,49 +686,6 @@ function syncFromScheduler(): void {
         if (status.lastResult) applyRunResult(status.lastResult);
         void loadLocalStatus();
     }
-}
-
-/** 复制诊断日志：主进程读取+脱敏+合并，渲染层写剪贴板 */
-async function handleCopyLogs(): Promise<void> {
-    if (isBusy.value) return;
-    busy.value = 'copyLogs';
-    try {
-        const result = await window.electronAPI?.app?.collectDiagnosticLogs?.();
-        if (!result?.ok || !result.text) {
-            message.error(result?.error || '读取诊断日志失败');
-            return;
-        }
-        await navigator.clipboard.writeText(result.text);
-        message.success(`已复制诊断日志（${result.files?.length ?? 0} 个文件，约 ${Math.round((result.bytes ?? 0) / 1024)} KB）`);
-    } catch (error) {
-        message.error(error instanceof Error ? error.message : '复制失败');
-    } finally {
-        busy.value = '';
-    }
-}
-
-/** 手动清理 7 天前的诊断日志 */
-async function handleClearLogs(): Promise<void> {
-    if (isBusy.value) return;
-    busy.value = 'clearLogs';
-    try {
-        const result = await window.electronAPI?.app?.clearDiagnosticLogs?.();
-        if (!result?.ok) {
-            message.error(result?.error || '清理失败');
-            return;
-        }
-        message.success(result.removed ? `已清理 ${result.removed} 个过期日志文件` : '没有需要清理的过期日志');
-    } catch (error) {
-        message.error(error instanceof Error ? error.message : '清理失败');
-    } finally {
-        busy.value = '';
-    }
-}
-
-/** 在系统文件管理器打开日志目录 */
-async function handleOpenLogsDir(): Promise<void> {
-    const result = await window.electronAPI?.app?.openLogsDir?.();
-    if (result && !result.success) message.error(result.error || '打不开日志目录');
 }
 
 onMounted(async () => {
