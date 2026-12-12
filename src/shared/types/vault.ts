@@ -172,6 +172,23 @@ export interface VaultSyncSecret {
   value: string
 }
 
+/**
+ * 已删除密钥的墓碑。
+ *
+ * 为什么必须有：合并规则是「远端有、本机没有 → 补进本机」。
+ * 只做硬删除的话，「A 机删了这条」和「A 机从来没有这条」在同步包里长得一模一样，
+ * 对端一定会把删掉的密钥再补回来（删除动作永久丢失）。
+ * 所以删除必须留下带时间戳的痕迹，让两端能比较「删除」和「最后修改」谁更晚。
+ */
+export interface VaultSecretTombstone {
+  id: string
+  /** 留名称是为了排查问题时不至于只剩一串 uuid */
+  name: string
+  categoryId: string
+  /** 删除时间（ISO），与密钥的 updatedAt 同一时间轴比较 */
+  deletedAt: string
+}
+
 /** 封印前的同步快照（只在主进程内存里出现） */
 export interface VaultSyncSnapshot {
   version: 1
@@ -181,6 +198,8 @@ export interface VaultSyncSnapshot {
   clipboardModalAlwaysOnTop: boolean
   clipboardModalOnTopMs: number
   secrets: VaultSyncSecret[]
+  /** 删除墓碑；老版本封包没有这个字段，按空数组处理 */
+  deletedSecrets?: VaultSecretTombstone[]
 }
 
 /**
@@ -203,8 +222,10 @@ export interface VaultSyncPackage {
 export interface VaultSyncImportResult {
   addedSecrets: number
   updatedSecrets: number
-  /** 远端更旧 / 同名冲突 / 数据不合法而跳过的条数 */
+  /** 远端更旧 / 同名冲突 / 数据不合法 / 已被远端删除而跳过的条数 */
   skippedSecrets: number
+  /** 因远端墓碑（删除动作）而从本机删掉的条数 */
+  deletedSecrets: number
   addedCategories: number
   updatedCategories: number
   addedSources: number

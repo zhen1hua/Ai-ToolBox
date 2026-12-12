@@ -25,6 +25,7 @@ import {
   type VaultSecretCheck,
   type VaultSecretInput,
   type VaultSecretRecord,
+  type VaultSecretTombstone,
   type VaultSnapshot,
   type VaultSource,
   type VaultStatus,
@@ -53,6 +54,13 @@ interface VaultFile {
   categories: VaultCategory[]
   sources: VaultSource[]
   secrets: VaultSecretRecord[]
+  /**
+   * 已删除密钥的墓碑。
+   *
+   * 硬删除会让「删了」和「从来没有」在同步包里无法区分，对端必然把密钥补回来，
+   * 所以删除必须留下带时间戳的痕迹参与合并比较。
+   */
+  deletedSecrets: VaultSecretTombstone[]
   /** 剪贴板密钥检测开关，默认关闭，避免开箱即弹窗 */
   clipboardWatchEnabled: boolean
   /** 检测弹窗是否置顶于所有窗口之上，默认关闭（避免强制抢焦点） */
@@ -60,6 +68,17 @@ interface VaultFile {
   /** 弹窗置顶保持时长（毫秒），到点自动取消置顶，默认 1000 */
   clipboardModalOnTopMs: number
 }
+
+/**
+ * 墓碑保留期。
+ *
+ * 删除要等长期离线的设备上线后才真正生效，太短会把删掉的密钥又带回来
+ * （对端以为本机「没有这条」而补进本机）。180 天足够覆盖「电脑吃灰半年」的场景，
+ * 同时避免墓碑无限膨胀。
+ */
+export const TOMBSTONE_TTL_DAYS = 180
+/** 墓碑条数上限，超出按删除时间淘汰最旧的 */
+export const TOMBSTONE_LIMIT = 500
 
 /** 置顶时长的允许区间：太短看不到置顶效果，太长又会变成长期压在所有窗口之上 */
 export const ON_TOP_MS_MIN = 200
@@ -78,10 +97,28 @@ function emptyFile(): VaultFile {
     categories: PRESET_CATEGORIES.map(item => ({ ...item })),
     sources: PRESET_SOURCES.map(item => ({ ...item })),
     secrets: [],
+    deletedSecrets: [],
     clipboardWatchEnabled: false,
     clipboardModalAlwaysOnTop: false,
     clipboardModalOnTopMs: ON_TOP_MS_DEFAULT
   }
+}
+
+/** 修剪墓碑：先按 TTL 丢掉过期的，再按条数上限留最新的 */
+function pruneTombstones(list: VaultSecretTombstone[], now = Date.now()): VaultSecretTombstone[] {
+  const cutoff = now - TOMBSTONE_TTL_DAYS * 24 * 60 * 60 * 1000
+  const alive = list.filter(item => {
+    const at = Date.parse(item.deletedAt)
+    return Number.isFinite(at) && at >= cutoff
+  })
+  // 同一 id 只留最新的一条
+  const byId = new Map<string, VaultSecretTombstone>()
+  for (const item of alive) {
+    const existing = byId.get(item.id)
+    if (!existing || item.deletedAt > existing.deletedAt) byId.set(item.id, item)
+  }
+  const sorted = [...byId.values()].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
+  return sorted.length > TOMBSTONE_LIMIT ? sorted.slice(0, TOMBSTONE_LIMIT) : sorted
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -245,6 +282,14 @@ function normalizeFile(raw: unknown): VaultFile {
   base.clipboardWatchEnabled = raw.clipboardWatchEnabled === true
   base.clipboardModalAlwaysOnTop = raw.clipboardModalAlwaysOnTop === true
   base.clipboardModalOnTopMs = normalizeOnTopMs(raw.clipboardModalOnTopMs)
+  if (Array.isArray(raw.deletedSecrets)) {
+    base.deletedSecrets = pruneTombstones((raw.deletedSecrets as unknown[]).filter(isRecord).map(item => ({
+      id: String(item.id ?? ''),
+      name: typeof item.name === 'string' ? item.name : '',
+      categoryId: typeof item.categoryId === 'string' ? item.categoryId : '',
+      deletedAt: String(item.deletedAt ?? '')
+    })).filter(item => item.id && item.deletedAt))
+  }
   return base
 }
 
@@ -389,13 +434,10 @@ export class VaultStore {
   async addSecret(input: VaultSecretInput): Promise<VaultSecret> {
     if (!isValidSecretName(input?.name)) throw new Error('密钥名称只能包含中文、字母、数字、点、下划线和短横线（1-64 字符，不能含空格）')
     if (typeof input.value !== 'string' || !input.value) throw new Error('密钥值不能为空')
-    const __t0 = Date.now()
     const file = await this.readFile()
-    const __t1 = Date.now()
     this.assertReferences(file, input.categoryId, input.sourceId)
     this.assertNameAvailable(file, input.name, input.categoryId)
     const key = await this.getKey()
-    const __t2 = Date.now()
     const now = new Date().toISOString()
     const record: VaultSecretRecord = {
       id: randomUUID(),
@@ -407,10 +449,7 @@ export class VaultStore {
       updatedAt: now,
       encrypted: encryptSecretValue(input.value, key)
     }
-    const __t3 = Date.now()
     await this.writeFile({ ...file, secrets: [...file.secrets, record] })
-    const __t4 = Date.now()
-    console.warn(`[vault-diag] addSecret 耗时: readFile=${__t1 - __t0}ms getKey=${__t2 - __t1}ms encrypt=${__t3 - __t2}ms writeFile=${__t4 - __t3}ms total=${__t4 - __t0}ms`)
     return toPublic(record)
   }
 
@@ -502,22 +541,52 @@ export class VaultStore {
     return task
   }
 
+  /**
+   * 删除密钥。
+   *
+   * 必须留墓碑：光把记录从数组里摘掉，同步包看起来就和「本机从来没有这条」一样，
+   * 对端下一次同步必定把它补回来（用户看到的就是「删了又被同步回来」）。
+   * 墓碑带删除时间，合并时与对端的 updatedAt 比谁更晚。
+   */
   async deleteSecret(id: string): Promise<void> {
     const file = await this.readFile()
-    if (!file.secrets.some(item => item.id === id)) throw new Error('密钥不存在')
-    await this.writeFile({ ...file, secrets: file.secrets.filter(item => item.id !== id) })
+    const record = file.secrets.find(item => item.id === id)
+    if (!record) throw new Error('密钥不存在')
+    const deletedAt = new Date().toISOString()
+    const deletedSecrets = pruneTombstones([
+      ...file.deletedSecrets.filter(item => item.id !== id),
+      { id: record.id, name: record.name, categoryId: record.categoryId, deletedAt }
+    ])
+    await this.writeFile({
+      ...file,
+      secrets: file.secrets.filter(item => item.id !== id),
+      deletedSecrets
+    })
   }
 
   /**
    * 清空所有密钥值（应用锁「忘记密码后重置」用）。
    * 分类、来源、校验设置都保留，只把密钥本身抹掉 —— 让重置有成本，
    * 又不至于把用户的目录结构一起毁掉。返回清掉的条数。
+   *
+   * 同样要留墓碑：否则对端一同步就把所有密钥原样带回来，等于重置没生效。
    */
   async clearAllSecrets(): Promise<number> {
     const file = await this.readFile()
     const count = file.secrets.length
     if (count === 0) return 0
-    await this.writeFile({ ...file, secrets: [] })
+    const deletedAt = new Date().toISOString()
+    const moved = file.secrets.map(item => ({
+      id: item.id,
+      name: item.name,
+      categoryId: item.categoryId,
+      deletedAt
+    }))
+    const deletedSecrets = pruneTombstones([
+      ...file.deletedSecrets.filter(item => !moved.some(dead => dead.id === item.id)),
+      ...moved
+    ])
+    await this.writeFile({ ...file, secrets: [], deletedSecrets })
     return count
   }
 
@@ -839,7 +908,8 @@ export class VaultStore {
       clipboardWatchEnabled: file.clipboardWatchEnabled,
       clipboardModalAlwaysOnTop: file.clipboardModalAlwaysOnTop,
       clipboardModalOnTopMs: file.clipboardModalOnTopMs,
-      secrets
+      secrets,
+      deletedSecrets: [...file.deletedSecrets].sort((a, b) => a.id.localeCompare(b.id))
     }
   }
 
@@ -962,7 +1032,44 @@ export class VaultStore {
     const nextCategoryIds = new Set(categories.list.map(item => item.id))
     const nextSourceIds = new Set(sources.list.map(item => item.id))
 
-    const secrets = [...file.secrets]
+    /**
+     * 墓碑合并：删除也是一次修改，必须参与时间比较。
+     *
+     * - 远端墓碑比本机记录晚 → 删掉本机这条（A 机删除，B 机跟着删）
+     * - 本机墓碑比远端记录晚 → 不接收远端这条（否则删了又被同步回来，就是本次的 bug）
+     * - 墓碑两端都保留，取更晚的删除时间，避免第三台离线设备把它复活
+     */
+    const tombstones = new Map<string, VaultSecretTombstone>()
+    for (const item of file.deletedSecrets) tombstones.set(item.id, item)
+    const rawTombstones = Array.isArray(snapshot.deletedSecrets) ? snapshot.deletedSecrets : []
+    for (const item of rawTombstones) {
+      if (!isRecord(item)) continue
+      const id = typeof item.id === 'string' ? item.id : ''
+      const deletedAt = typeof item.deletedAt === 'string' ? item.deletedAt : ''
+      if (!id || !deletedAt) continue
+      const existing = tombstones.get(id)
+      if (!existing || deletedAt > existing.deletedAt) {
+        tombstones.set(id, {
+          id,
+          name: typeof item.name === 'string' ? item.name : '',
+          categoryId: typeof item.categoryId === 'string' ? item.categoryId : '',
+          deletedAt
+        })
+      }
+    }
+
+    // 先按墓碑剔除本机记录：对端删除时间不早于本机最后修改，说明用户是在对端删的
+    const secrets: VaultSecretRecord[] = []
+    let removedByTombstone = 0
+    for (const record of file.secrets) {
+      const tomb = tombstones.get(record.id)
+      if (tomb && tomb.deletedAt >= (record.updatedAt || '')) {
+        removedByTombstone++
+        continue
+      }
+      secrets.push(record)
+    }
+
     const takenNames = new Set(secrets.map(item => `${item.categoryId}\u0000${item.name}`))
     let addedSecrets = 0
     let updatedSecrets = 0
@@ -982,15 +1089,25 @@ export class VaultStore {
       }
       const index = secrets.findIndex(item => item.id === remote.id)
       const record = this.toSyncRecord(remote, key)
+      const tomb = tombstones.get(remote.id)
+      if (tomb && tomb.deletedAt >= (remote.updatedAt || '')) {
+        // 对端（或本机）删除时间不早于这版内容：删除优先，不复活
+        skippedSecrets++
+        continue
+      }
       if (index >= 0) {
         if (remote.updatedAt > secrets[index].updatedAt) {
           secrets[index] = record
+          // 内容比墓碑新，说明删除之后又被改过：墓碑失效，清掉
+          tombstones.delete(remote.id)
           updatedSecrets++
         } else {
           skippedSecrets++
         }
         continue
       }
+      // 远端这条比墓碑新（删除后重建了同 id，正常不会发生），墓碑同样失效
+      if (tomb) tombstones.delete(remote.id)
       const slot = `${record.categoryId}\u0000${record.name}`
       if (takenNames.has(slot)) {
         skippedSecrets++
@@ -1011,14 +1128,22 @@ export class VaultStore {
 
     const changed = categories.added > 0 || sources.added > 0
       || categories.updated > 0 || sources.updated > 0
-      || addedSecrets > 0 || updatedSecrets > 0 || prefsChanged
-    if (changed) {
+      || addedSecrets > 0 || updatedSecrets > 0 || removedByTombstone > 0 || prefsChanged
+
+    // 墓碑也要落盘：合并进来的「对端删除」必须留在本机，否则下一轮又会被旧包复活
+    const nextTombstones = pruneTombstones([...tombstones.values()])
+    const tombstoneKey = (list: VaultSecretTombstone[]): string =>
+      list.map(item => `${item.id}@${item.deletedAt}`).sort().join('|')
+    const tombstonesChanged = tombstoneKey(nextTombstones) !== tombstoneKey(file.deletedSecrets)
+
+    if (changed || tombstonesChanged) {
       this.syncCache = null
       await this.writeFile({
         ...file,
         categories: categories.list,
         sources: sources.list,
         secrets,
+        deletedSecrets: nextTombstones,
         clipboardWatchEnabled: watchEnabled,
         clipboardModalAlwaysOnTop: alwaysOnTop,
         clipboardModalOnTopMs: onTopMs
@@ -1028,6 +1153,7 @@ export class VaultStore {
       addedSecrets,
       updatedSecrets,
       skippedSecrets,
+      deletedSecrets: removedByTombstone,
       addedCategories: categories.added,
       updatedCategories: categories.updated,
       addedSources: sources.added,

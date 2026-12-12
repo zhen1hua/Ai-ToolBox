@@ -207,4 +207,83 @@ describe('密钥库同步包', () => {
       .rejects.toThrow(/格式无效/)
     expect((await b.store.getSnapshot()).secrets).toHaveLength(0)
   })
+
+  /**
+   * 删除必须能同步出去。
+   *
+   * 曾经的硬删除让「A 机删了这条」和「A 机从来没有这条」在同步包里完全一样，
+   * 于是 B 机下一次同步就把密钥补回来了 —— 用户看到的就是「删了又被同步回来」。
+   */
+  it('A 机删除后同步，B 机上的那条也删掉（删除不会被当成「本机没有」补回来）', async () => {
+    const a = device('A')
+    const created = await a.store.addSecret({ name: 'K', categoryId: 'llm', sourceId: 'openai', value: SECRET_A })
+
+    const b = device('B')
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect((await b.store.getSnapshot()).secrets).toHaveLength(1)
+
+    // A 删除（模拟用户在两台同步过之后手动删掉密钥）
+    await a.store.deleteSecret(created.id)
+    expect((await a.store.getSnapshot()).secrets).toHaveLength(0)
+    // 落盘必须留下墓碑，否则对端没有任何线索知道「这是删除」
+    const tomb = readVaultFile(a.dir).deletedSecrets as { id: string; deletedAt: string }[]
+    expect(tomb.map(item => item.id)).toEqual([created.id])
+
+    // B 拉取 A 的新包：不是补一条，而是删掉自己那条
+    const result = await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect(result.deletedSecrets).toBe(1)
+    expect(result.addedSecrets).toBe(0)
+    expect((await b.store.getSnapshot()).secrets).toHaveLength(0)
+
+    // 反复同步也保持删除状态（幂等）
+    const again = await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect(again.addedSecrets).toBe(0)
+    expect((await b.store.getSnapshot()).secrets).toHaveLength(0)
+  })
+
+  it('删除后用「含这条」的旧包回灌，不会把它复活', async () => {
+    const a = device('A')
+    const created = await a.store.addSecret({ name: 'K', categoryId: 'llm', sourceId: 'openai', value: SECRET_A })
+    const stalePkg = await a.store.exportSyncPackage(PASSWORD)
+
+    await a.store.deleteSecret(created.id)
+
+    // 另一台设备拿着删除之前的旧包推过来（真实的并发场景：B 先删、A 后拉到旧包）
+    const restored = await a.store.importSyncPackage(stalePkg!, PASSWORD)
+    expect(restored.addedSecrets).toBe(0)
+    expect(restored.skippedSecrets).toBe(1)
+    expect((await a.store.getSnapshot()).secrets).toHaveLength(0)
+
+    // 墓碑在合并中保住，对端下一轮才不会再补回来
+    expect((readVaultFile(a.dir).deletedSecrets as { id: string }[]).map(item => item.id)).toContain(created.id)
+  })
+
+  it('删除后新建的同名密钥不会被墓碑误伤', async () => {
+    const a = device('A')
+    const old = await a.store.addSecret({ name: 'K', categoryId: 'llm', sourceId: 'openai', value: SECRET_A })
+    await a.store.deleteSecret(old.id)
+    // 新 id、同名同分类：墓碑只认 id，不能把用户的重新添加也拦掉
+    const fresh = await a.store.addSecret({ name: 'K', categoryId: 'llm', sourceId: 'openai', value: SECRET_B })
+
+    const b = device('B')
+    const result = await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect(result.addedSecrets).toBe(1)
+    const snapshot = await b.store.getSnapshot()
+    expect(snapshot.secrets.map(item => item.id)).toEqual([fresh.id])
+    expect(await b.store.revealSecret(fresh.id)).toBe(SECRET_B)
+  })
+
+  it('清空全部密钥同样留下墓碑（重置后不会被对端整批带回来）', async () => {
+    const a = device('A')
+    await a.store.addSecret({ name: 'K1', categoryId: 'llm', sourceId: 'openai', value: SECRET_A })
+    await a.store.addSecret({ name: 'K2', categoryId: 'llm', sourceId: 'openai', value: SECRET_B })
+
+    const b = device('B')
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+
+    expect(await a.store.clearAllSecrets()).toBe(2)
+    const result = await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect(result.deletedSecrets).toBe(2)
+    expect((await b.store.getSnapshot()).secrets).toHaveLength(0)
+  })
 })
