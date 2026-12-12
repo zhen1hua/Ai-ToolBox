@@ -183,6 +183,39 @@ export function buildSchemaStatements(tablePrefix: string): MysqlSchemaStatement
  */
 export const QUERY_TIMEOUT_MS = 8_000;
 
+/** 关闭连接的最长等待时间；超时后强制 destroy */
+export const CLOSE_TIMEOUT_MS = 2_000;
+
+/**
+ * 安全关闭连接：正常走 end()；若 end() 挂起则超时后 destroy() 强制释放。
+ *
+ * mysql2 3.26.0 有上游缺陷（issue #4697）：查询超时后底层命令仍留在队列里，
+ * end() 会永久挂起，导致界面一直转圈。实测 destroy() 能立即释放 socket，但
+ * 它**不会**让 end() 的 Promise settle，所以竞速里必须主动 resolve 超时分支。
+ */
+export async function closeConnection(connection: mysql.Connection | null | undefined): Promise<void> {
+  if (!connection) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      connection.end().catch(() => undefined),
+      new Promise<void>(resolve => {
+        timer = setTimeout(() => {
+          try {
+            connection.destroy();
+          } catch {
+            // destroy 失败也要让关闭流程结束，不能把界面继续挂住
+          } finally {
+            resolve();
+          }
+        }, CLOSE_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 type ConnectionFactory = (options: mysql.ConnectionOptions) => Promise<mysql.Connection>;
 
 /**
@@ -311,7 +344,7 @@ export class MysqlSyncClient {
     } catch (error) {
       return describeError(error);
     } finally {
-      await connection?.end().catch(() => undefined);
+      await closeConnection(connection);
     }
   }
 
@@ -336,7 +369,7 @@ export class MysqlSyncClient {
         certificateUntrusted: isUntrustedCertificateError(error) || undefined,
       };
     } finally {
-      await connection?.end().catch(() => undefined);
+      await closeConnection(connection);
     }
   }
 
@@ -360,7 +393,7 @@ export class MysqlSyncClient {
     } catch (error) {
       return describeSchemaError(error);
     } finally {
-      await connection?.end().catch(() => undefined);
+      await closeConnection(connection);
     }
   }
 }

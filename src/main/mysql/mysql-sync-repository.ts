@@ -22,7 +22,7 @@ import type {
   MysqlSyncErrorCode,
 } from '../../shared/types/mysql-sync';
 import { classifyMysqlError, normalizeTablePrefix, toErrorLike } from './mysql-errors';
-import { buildConnectionOptions, withQueryTimeout, type MysqlConnectionSettings } from './mysql-client';
+import { buildConnectionOptions, closeConnection, withQueryTimeout, type MysqlConnectionSettings } from './mysql-client';
 
 /** 单次拉取默认条数 / 上限 */
 export const MYSQL_SYNC_PULL_DEFAULT_LIMIT = 500;
@@ -217,7 +217,7 @@ export class MysqlSyncRepository {
     } catch (error) {
       return describeFailure(error);
     } finally {
-      await connection?.end().catch(() => undefined);
+      await closeConnection(connection);
     }
   }
 
@@ -314,7 +314,7 @@ export class MysqlSyncRepository {
       }
       return describeFailure(error);
     } finally {
-      await connection?.end().catch(() => undefined);
+      await closeConnection(connection);
     }
   }
 
@@ -400,7 +400,7 @@ export class MysqlSyncRepository {
       }
       return describeFailure(error);
     } finally {
-      await connection?.end().catch(() => undefined);
+      await closeConnection(connection);
     }
   }
 
@@ -445,7 +445,7 @@ export class MysqlSyncRepository {
       }
       return describeFailure(error);
     } finally {
-      await connection?.end().catch(() => undefined);
+      await closeConnection(connection);
     }
   }
 }

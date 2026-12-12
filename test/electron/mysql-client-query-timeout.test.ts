@@ -10,9 +10,9 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import mysql from 'mysql2/promise'
-import { QUERY_TIMEOUT_MS, withQueryTimeout } from '../../src/main/mysql/mysql-client'
+import { CLOSE_TIMEOUT_MS, closeConnection, QUERY_TIMEOUT_MS, withQueryTimeout } from '../../src/main/mysql/mysql-client'
 
 const require = createRequire(import.meta.url)
 // mysql2 的 package.json exports 不开放内部子路径，用绝对路径加载命令解析器
@@ -97,5 +97,65 @@ describe('withQueryTimeout', () => {
 
     expect(typeof probe.connection.end).toBe('function')
     expect(probe.connection.end).toBe((probe.connection as any).end)
+  })
+})
+
+describe('closeConnection', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('end() 正常返回时不触发 destroy，且不留下定时器', async () => {
+    vi.useFakeTimers()
+    const destroy = vi.fn()
+    const connection = {
+      end: vi.fn(async () => undefined),
+      destroy,
+    } as unknown as mysql.Connection
+
+    await closeConnection(connection)
+
+    expect(connection.end).toHaveBeenCalledTimes(1)
+    expect(destroy).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('end() 报错时吞掉错误，不触发 destroy', async () => {
+    vi.useFakeTimers()
+    const destroy = vi.fn()
+    const connection = {
+      end: vi.fn(async () => { throw new Error('end failed') }),
+      destroy,
+    } as unknown as mysql.Connection
+
+    await expect(closeConnection(connection)).resolves.toBeUndefined()
+    expect(destroy).not.toHaveBeenCalled()
+  })
+
+  it('end() 挂起时超时后强制 destroy 并返回', async () => {
+    vi.useFakeTimers()
+    const destroy = vi.fn()
+    const core = {
+      config: {},
+      // 故意不回调，模拟 mysql2 超时后 end() 永久挂起
+      end: () => undefined,
+      // PromiseConnection.destroy() 会转发到 core.close()
+      close: destroy,
+    }
+    const connection = new mysql.PromiseConnection(core as any) as unknown as mysql.Connection
+    let settled = false
+
+    const closing = closeConnection(connection).then(() => { settled = true })
+    await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS + 1)
+    await closing
+
+    expect(settled).toBe(true)
+    expect(destroy).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('空连接直接返回', async () => {
+    await expect(closeConnection(null)).resolves.toBeUndefined()
+    await expect(closeConnection(undefined)).resolves.toBeUndefined()
   })
 })
