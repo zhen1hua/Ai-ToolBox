@@ -38,10 +38,18 @@ export interface SettingsSyncDependencies {
 /** 密钥库在设置同步登记表里的稳定 id（见 settings-sync-registry 的 entry('vault', ...)） */
 const VAULT_SETTINGS_SYNC_ID = 'vault';
 
+/** 密钥库没能进同步包的原因。null 表示正常采集到（或本机本就没有密钥） */
+export type VaultSyncBlockReason = 'no-password' | 'session-locked' | null;
+
 /** 采集结果：records 是可打包的条目；pendingUnlockIds 是「已设主口令但本会话无口令」而拿不到的条目 */
 export interface SettingsSyncCollectResult {
   records: SettingSyncRecord[];
   pendingUnlockIds: string[];
+  /**
+   * 密钥库被跳过的原因。云通道和 MySQL 通道都要把它带出去，
+   * 否则「同步成功但密钥没上去」在界面上完全看不见。
+   */
+  vaultBlockReason: VaultSyncBlockReason;
 }
 
 export interface SettingsSyncUploadResult {
@@ -50,6 +58,8 @@ export interface SettingsSyncUploadResult {
   recordCount: number;
   /** 加密字段数 */
   encryptedFieldCount: number;
+  /** 密钥库被跳过的原因；界面据此提示去设置/去解锁 */
+  vaultBlockReason: VaultSyncBlockReason;
 }
 
 export interface SettingsSyncDownloadResult {
@@ -72,6 +82,8 @@ export interface SettingsSyncTransportBuildResult {
   checksum: string | null;
   /** 已设主口令但本会话无口令、因而未能采集的条目 id（当前只有 'vault'） */
   pendingUnlockIds: string[];
+  /** 密钥库被跳过的原因；界面据此提示去设置/去解锁 */
+  vaultBlockReason: VaultSyncBlockReason;
 }
 
 export class SettingsSyncService {
@@ -97,13 +109,21 @@ export class SettingsSyncService {
     const nowIso = this.now().toISOString();
     const records: SettingSyncRecord[] = [];
     const pendingUnlockIds: string[] = [];
+    let vaultBlockReason: VaultSyncBlockReason = null;
 
     for (const entry of getSyncableSettings()) {
       const collected = await this.adapter.read(entry);
       if (!collected) {
-        const state = (await this.adapter.getSyncPasswordState?.()) ?? { configured: false, available: false };
-        if (entry.id === VAULT_SETTINGS_SYNC_ID && state.configured && !state.available) {
-          pendingUnlockIds.push(entry.id);
+        // 密钥库采不到值：区分「本会话没输过密码」与「从没设过密码」，
+        // 两者都要让界面知道密钥没进同步包，不能静默当作「本机没有这条设置」。
+        if (entry.id === VAULT_SETTINGS_SYNC_ID) {
+          const state = (await this.adapter.getSyncPasswordState?.()) ?? null;
+          if (state && state.configured && !state.available) {
+            pendingUnlockIds.push(entry.id);
+            vaultBlockReason = 'session-locked';
+          } else if (!state || !state.configured) {
+            vaultBlockReason = 'no-password';
+          }
         }
         continue;
       }
@@ -121,22 +141,22 @@ export class SettingsSyncService {
         deviceId: prev?.deviceId ?? deviceId
       });
     }
-    return { records, pendingUnlockIds };
+    return { records, pendingUnlockIds, vaultBlockReason };
   }
 
   /** 上传：采集 -> 加密 -> 写云端对象 -> 更新本地 checksum 元数据 */
   async upload(): Promise<SettingsSyncUploadResult> {
     const deviceId = await this.adapter.getDeviceId();
     const password = await this.adapter.getPassword();
-    const { records } = await this.collect();
+    const { records, vaultBlockReason } = await this.collect();
 
     if (records.length === 0) {
-      return { status: 'no-changes', recordCount: 0, encryptedFieldCount: 0 };
+      return { status: 'no-changes', recordCount: 0, encryptedFieldCount: 0, vaultBlockReason };
     }
     if (!password) {
       // 有敏感字段却没有口令时必须拒绝，否则会把明文密钥传上云
       const hasSecrets = records.some(r => this.hasSecretValue(r.value));
-      if (hasSecrets) return { status: 'no-password', recordCount: records.length, encryptedFieldCount: 0 };
+      if (hasSecrets) return { status: 'no-password', recordCount: records.length, encryptedFieldCount: 0, vaultBlockReason };
     }
 
     const payload = await buildSettingsSyncPayload({
@@ -160,7 +180,8 @@ export class SettingsSyncService {
     return {
       status: 'uploaded',
       recordCount: records.length,
-      encryptedFieldCount: payload.encryption?.fieldCount ?? 0
+      encryptedFieldCount: payload.encryption?.fieldCount ?? 0,
+      vaultBlockReason
     };
   }
 
@@ -172,13 +193,14 @@ export class SettingsSyncService {
     bytes: Uint8Array | null;
     status: 'ok' | 'no-password' | 'no-changes';
     pendingUnlockIds: string[];
+    vaultBlockReason: VaultSyncBlockReason;
   }> {
     const deviceId = await this.adapter.getDeviceId();
     const password = await this.adapter.getPassword();
-    const { records, pendingUnlockIds } = await this.collect();
-    if (records.length === 0) return { bytes: null, status: 'no-changes', pendingUnlockIds };
+    const { records, pendingUnlockIds, vaultBlockReason } = await this.collect();
+    if (records.length === 0) return { bytes: null, status: 'no-changes', pendingUnlockIds, vaultBlockReason };
     if (!password && records.some(r => this.hasSecretValue(r.value))) {
-      return { bytes: null, status: 'no-password', pendingUnlockIds };
+      return { bytes: null, status: 'no-password', pendingUnlockIds, vaultBlockReason };
     }
     const payload = await buildSettingsSyncPayload({
       deviceId,
@@ -186,7 +208,7 @@ export class SettingsSyncService {
       records,
       now: this.now()
     });
-    return { bytes: serializeSettingsSyncPayload(payload), status: 'ok', pendingUnlockIds };
+    return { bytes: serializeSettingsSyncPayload(payload), status: 'ok', pendingUnlockIds, vaultBlockReason };
   }
 
   /**
@@ -196,15 +218,15 @@ export class SettingsSyncService {
    * 所以同一份配置打包多次得到同一个 checksum，可以用来避免每轮同步都写库。
    */
   async buildOutgoingForTransport(baselineChecksum?: string): Promise<SettingsSyncTransportBuildResult> {
-    const { records, pendingUnlockIds } = await this.collect();
-    if (records.length === 0) return { status: 'no-changes', bytes: null, checksum: null, pendingUnlockIds };
+    const { records, pendingUnlockIds, vaultBlockReason } = await this.collect();
+    if (records.length === 0) return { status: 'no-changes', bytes: null, checksum: null, pendingUnlockIds, vaultBlockReason };
     const checksum = createSettingChecksum(records);
     if (baselineChecksum === checksum) {
-      return { status: 'unchanged', bytes: null, checksum, pendingUnlockIds };
+      return { status: 'unchanged', bytes: null, checksum, pendingUnlockIds, vaultBlockReason };
     }
     const password = await this.adapter.getPassword();
     if (!password && records.some(record => this.hasSecretValue(record.value))) {
-      return { status: 'no-password', bytes: null, checksum, pendingUnlockIds };
+      return { status: 'no-password', bytes: null, checksum, pendingUnlockIds, vaultBlockReason };
     }
     const payload = await buildSettingsSyncPayload({
       deviceId: await this.adapter.getDeviceId(),
@@ -212,7 +234,7 @@ export class SettingsSyncService {
       records,
       now: this.now()
     });
-    return { status: 'ok', bytes: serializeSettingsSyncPayload(payload), checksum, pendingUnlockIds };
+    return { status: 'ok', bytes: serializeSettingsSyncPayload(payload), checksum, pendingUnlockIds, vaultBlockReason };
   }
 
   /**

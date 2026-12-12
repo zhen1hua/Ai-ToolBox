@@ -544,6 +544,15 @@ export class LanClipboardService {
       this.notify();
       return false;
     }
+    // 手动发送与自动广播必须走同一道敏感拦截：否则「复制密钥 → 面板点发送」
+    // 会绕过 isBroadcastable，把明文推给所有已配对设备。命中时同时丢掉
+    // lastSnapshot，防止手机网页入口启动再用 current 补发一次。
+    if (!this.watcher.canBroadcast(snapshot.identity)) {
+      this.watcher.discardCurrent();
+      this.setNotice('info', '这段内容是密钥，已阻止发送到局域网');
+      this.notify();
+      return false;
+    }
     const delivered = this.pushSnapshot(snapshot);
     if (delivered === 0) {
       this.setNotice('info', '没有已连接且已配对的设备');

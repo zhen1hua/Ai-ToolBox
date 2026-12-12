@@ -82,6 +82,8 @@ export interface MysqlSettingsSyncProvider {
     checksum: string | null
     /** 已设主口令但本会话无口令、未能采集的条目 id（当前只有 'vault'），供界面提示 */
     pendingUnlockIds: string[]
+    /** 密钥库被跳过的原因（未设密码 / 本会话未解锁），供界面提示 */
+    vaultBlockReason?: 'no-password' | 'session-locked' | null
   }>
   applyRemoteBytes(bytes: Uint8Array): Promise<{
     status: string
@@ -134,6 +136,8 @@ export interface MysqlSyncRunResult {
   configPushed?: boolean
   /** 本轮因「已设主口令但本会话无口令」而未采集的配置条目（当前只有 vault），供界面提示 */
   configPendingUnlockIds?: string[]
+  /** 本轮密钥库被跳过的原因（未设应用锁密码 / 本会话未解锁），供界面提示 */
+  configVaultBlockReason?: 'no-password' | 'session-locked' | null
   summary?: CloudSyncMergeSummary
   /** 需要用户在界面上选择保留哪一方的记录 */
   conflicts?: CloudSyncConflict[]
@@ -515,6 +519,7 @@ export class MysqlSyncService {
       configApplied,
       configPushed,
       configPendingUnlockIds: configBuild?.pendingUnlockIds?.length ? configBuild.pendingUnlockIds : undefined,
+      configVaultBlockReason: configBuild?.vaultBlockReason,
       summary: mergeResult.summary,
       conflicts: mergeResult.conflicts,
       skipped,

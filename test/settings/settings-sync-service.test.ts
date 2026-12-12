@@ -367,25 +367,35 @@ describe('用户配置 JSON 包', () => {
     };
 
     it('已设主口令但本会话无口令时，密钥库标为待解锁而非静默丢弃', async () => {
-      const { records, pendingUnlockIds } = await makePendingService({ configured: true, available: false }).collect();
+      const { records, pendingUnlockIds, vaultBlockReason } = await makePendingService({ configured: true, available: false }).collect();
       expect(records.some(r => r.id === 'vault')).toBe(false);
       expect(pendingUnlockIds).toContain('vault');
+      expect(vaultBlockReason).toBe('session-locked');
       // 其它设置不受影响，仍可打包
       expect(records.some(r => r.id === themeEntry.id)).toBe(true);
     });
 
-    it('从未设过主口令时不标记待解锁（密钥库本就不同步，属预期）', async () => {
-      const { pendingUnlockIds } = await makePendingService({ configured: false, available: false }).collect();
+    it('从未设过主口令时标记 no-password，界面据此提示去设置密码', async () => {
+      const { pendingUnlockIds, vaultBlockReason } = await makePendingService({ configured: false, available: false }).collect();
+      // 没设密码谈不上「待解锁」，但要给出独立原因，否则界面零提示
       expect(pendingUnlockIds).toEqual([]);
+      expect(vaultBlockReason).toBe('no-password');
     });
 
-    it('待解锁时其它设置照常打包，并把 pendingUnlockIds 带出去', async () => {
+    it('待解锁时其它设置照常打包，并把原因字段一路带出去', async () => {
       const built = await makePendingService({ configured: true, available: false })
         .buildOutgoingForTransport();
       expect(built.status).toBe('ok');
       expect(built.pendingUnlockIds).toContain('vault');
+      expect(built.vaultBlockReason).toBe('session-locked');
       expect(built.checksum).toBeTruthy();
       expect(built.bytes).toBeTruthy();
+    });
+
+    it('云通道 upload 结果也带出密钥库阻塞原因（不再静默）', async () => {
+      const result = await makePendingService({ configured: true, available: false }).upload();
+      // 该服务有 theme 一条无敏感字段可上传；vault 未进包，原因必须可见
+      expect(result.vaultBlockReason).toBe('session-locked');
     });
   });
 });

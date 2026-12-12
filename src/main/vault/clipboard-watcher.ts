@@ -77,10 +77,6 @@ export class ClipboardWatcher {
 
   private async tick(): Promise<void> {
     try {
-      if (!(await vaultStore.getClipboardWatchEnabled())) {
-        this.lastRaw = ''
-        return
-      }
       let raw: string
       try {
         raw = clipboard.readText()
@@ -97,11 +93,21 @@ export class ClipboardWatcher {
       // 联动局域网：先判断是不是密钥形态，命中就立刻打敏感标记，
       // 局域网广播那一轮（300ms 轮询）会跳过，不给任何已配对设备。
       // 已存密钥也打标（此时不再弹窗，但同样不能广播——这正是
-      // 「显示→手动复制」会漏的路径，之前 isKnownSecretValue 直接 return 漏掉了打标）。
+      // 「显示→手动复制」会漏的路径）。
+      //
+      // 两个必须注意的点（否则标记形同虚设）：
+      // 1. 打标用 raw 原文，不是 normalize 后的 text。局域网 watcher 的 identity
+      //    是 sha256(剪贴板原文 utf8)；带尾部换行/零宽字符时两者的指纹不同，
+      //    用 text 打标会对不上，密钥照样广播出去。检测仍用 text，保证识别率。
+      // 2. 打标独立于「密钥检测弹窗」开关。那开关只控制要不要提示保存，
+      //    不控制安不安全；关掉开关就停止打标等于关掉广播防护。
       const isKnown = await vaultStore.isKnownSecretValue(text)
       const match = isKnown ? null : await vaultStore.matchSecretPattern(text)
       if (!isKnown && !match) return
-      markSensitiveClipboardText(text)
+      markSensitiveClipboardText(raw)
+
+      // 开关只控制「是否弹窗提示保存」，不影响上面已经做好的安全打标
+      if (!(await vaultStore.getClipboardWatchEnabled())) return
       if (isKnown) return
       // isKnown 为真时 match 必为 null（已在上面 return），这里是类型收窄而非冗余判断
       if (!match) return

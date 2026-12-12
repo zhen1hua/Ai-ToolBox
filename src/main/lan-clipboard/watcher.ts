@@ -83,6 +83,22 @@ export class ClipboardWatcher {
     return this.lastSnapshot;
   }
 
+  /**
+   * 这条身份是否允许广播。手动发送（readOnce 路径）复用它与自动广播共用同一套
+   * 敏感判定，避免「自动拦、手动发仍漏」绕过密钥库保护。
+   */
+  canBroadcast(identity: string): boolean {
+    return this.isBroadcastable(identity);
+  }
+
+  /**
+   * 丢弃当前快照。手动发送命中敏感内容时调用：readOnce 已经把快照写进
+   * lastSnapshot，不清掉的话手机网页入口启动会用 current 把密钥补发出去。
+   */
+  discardCurrent(): void {
+    this.lastSnapshot = null;
+  }
+
   start(): void {
     if (this.running) return;
     this.running = true;

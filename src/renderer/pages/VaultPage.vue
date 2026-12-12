@@ -25,15 +25,32 @@
       当前系统没有可用的钥匙串 / 密钥环，无法安全保存密钥。{{ status.unavailableReason }}
     </NAlert>
 
-    <!-- 免输期内重启后会话口令为空：密钥库同步被暂停，补输一次密码即恢复 -->
+    <!--
+      密钥库同步的加密口令 = 应用锁密码，只认密码不认机器：两台机器设成同一个密码即可互解。
+      但口令不落盘、只在内存会话里，所以没设密码 / 重启后没重新输过密码时无法封包，
+      必须显式告知用户，绝不能让密钥「看似同步成功、实际没上传」。
+    -->
     <NAlert
-      v-if="appLockStatus.hasPassword && !appLockStatus.unlockedForSync"
+      v-if="!appLockStatus.hasPassword"
       type="warning"
       :bordered="false"
       style="margin-bottom: 12px"
     >
       <template #icon><NIcon><Lock /></NIcon></template>
-      密钥库同步已暂停：需重新输入一次应用锁密码，才能把密钥同步到云端 / 局域网。
+      尚未设置应用锁密码，密钥不会同步到云端 / 局域网。应用锁密码同时是密钥的加密口令，两台设备设成同一个密码即可互相同步密钥（只认密码，不认设备）。
+      <div style="margin-top: 8px">
+        <NButton size="small" type="warning" @click="requestSetup('vault')">去设置密码</NButton>
+      </div>
+    </NAlert>
+    <!-- 免输期内重启后会话口令为空：密钥库同步被暂停，补输一次密码即恢复 -->
+    <NAlert
+      v-else-if="appLockStatus.hasPassword && !appLockStatus.unlockedForSync"
+      type="warning"
+      :bordered="false"
+      style="margin-bottom: 12px"
+    >
+      <template #icon><NIcon><Lock /></NIcon></template>
+      密钥库同步已暂停：本会话尚未输入应用锁密码。重新输入一次即可把密钥同步到云端 / 局域网（两台设备密码相同即可互相同步，与设备无关）。
       <div style="margin-top: 8px">
         <NButton size="small" type="warning" @click="requestUnlock('vault')">去解锁</NButton>
       </div>
@@ -238,7 +255,7 @@ import PatternCalibrationModal from '~/components/vault/PatternCalibrationModal.
 
 const message = useMessage()
 // 应用锁状态：用来提示「密钥库同步因免输期内重启而暂停，需重新输入一次密码」
-const { status: appLockStatus, requestUnlock } = useAppLock()
+const { status: appLockStatus, requestUnlock, requestSetup } = useAppLock()
 const snapshot = ref<VaultSnapshot>({ categories: [], sources: [], secrets: [] })
 const catalog = ref<{ categories: VaultCategory[]; sources: VaultSource[] }>({ categories: [], sources: [] })
 const status = ref<VaultStatus | null>(null)

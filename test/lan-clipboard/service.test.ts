@@ -1,5 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import {
+  clearSensitiveClipboardMarks,
+  markSensitiveClipboardText
+} from '@main/lan-clipboard/sensitive-content';
 import type { LanClipboardConfig } from '@main/lan-clipboard/config';
 import {
   LanClipboardService,
@@ -70,11 +74,16 @@ const A_ID = 'device-aaa-0001';
 const B_ID = 'device-bbb-0002';
 const services: LanClipboardService[] = [];
 
+beforeEach(() => {
+  clearSensitiveClipboardMarks();
+});
+
 afterEach(async () => {
   while (services.length > 0) {
     const service = services.pop();
     await service?.stop();
   }
+  clearSensitiveClipboardMarks();
 });
 
 /** 建两台设备并让 A 主动连上 B（只握手，不配对）。 */
@@ -198,6 +207,34 @@ describe('配对', () => {
     await settle();
     expect(b.clipboard.writeTextCalls).toBe(1);
     expect(b.clipboard.text).toBe('完全不同的另一段话');
+  });
+
+  it('手动发送被标记的密钥时不推给任何设备，也不留在 current 里补发', async () => {
+    const { a, b } = await setupLinkedPair();
+    await pairDevices(a, b);
+
+    const SECRET = 'sk-proj-manual-send-should-be-blocked-0001';
+    a.clipboard.copyText(SECRET);
+    markSensitiveClipboardText(SECRET);
+
+    expect(a.service.sendCurrentClipboard()).toBe(false);
+    await settle();
+    // 对端没收到，本机历史里也没有一条成功的发送
+    expect(b.clipboard.text).not.toBe(SECRET);
+    expect(a.service.getStatus().history.filter(entry => entry.direction === 'sent')).toHaveLength(0);
+
+    // 标记有效期内重复发送仍被拦下（TTL 内持续生效）
+    expect(a.service.sendCurrentClipboard()).toBe(false);
+  });
+
+  it('手动发送普通文本不受影响', async () => {
+    const { a, b } = await setupLinkedPair();
+    await pairDevices(a, b);
+
+    a.clipboard.copyText('普通文本照样能发');
+    expect(a.service.sendCurrentClipboard()).toBe(true);
+    await settle();
+    expect(b.clipboard.text).toBe('普通文本照样能发');
   });
 
   it('解绑后立刻回到未配对，不能再推', async () => {

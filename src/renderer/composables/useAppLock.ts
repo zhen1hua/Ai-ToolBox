@@ -182,6 +182,15 @@ function requestUnlock(view?: string): void {
   gateVisible.value = true
 }
 
+/** 主动拉起「设置应用锁密码」弹窗：密钥库同步需要它作为加密口令 */
+function requestSetup(view?: string): void {
+  if (!supported.value) return
+  pendingView.value = view ?? null
+  restricted.value = false
+  gateMode.value = 'setup'
+  gateVisible.value = true
+}
+
 function enterRestrictedMode(): void {
   restricted.value = true
   gateVisible.value = false
@@ -304,6 +313,7 @@ export function useAppLock() {
     canNavigate,
     isProtectedView,
     requestUnlock,
+    requestSetup,
     enterRestrictedMode,
     consumePendingView,
     handleUnlocked,

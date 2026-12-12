@@ -68,13 +68,14 @@ describe('剪贴板密钥检测', () => {
     h.marked = []
   })
 
-  it('开关关闭时不读剪贴板、不推送', async () => {
+  it('开关关闭时仍读剪贴板打标（安全不受弹窗开关影响），只是不推送', async () => {
     const watcher = new ClipboardWatcher()
     h.enabled = false
     h.text = SK_KEY
     h.match = OPENAI_MATCH
     await tickOnce(watcher)
-    expect(h.readCount).toBe(0)
+    expect(h.readCount).toBe(1)
+    expect(h.marked).toEqual([SK_KEY])
     expect(h.sent).toHaveLength(0)
   })
 
@@ -222,5 +223,16 @@ describe('剪贴板密钥检测', () => {
     await tickOnce(watcher)
     expect(h.marked).toHaveLength(0)
     expect(h.sent).toHaveLength(0)
+  })
+
+  it('打标用剪贴板原文（含换行/零宽字符），与局域网指纹一致', async () => {
+    const watcher = new ClipboardWatcher()
+    h.enabled = false
+    // 检测用规范化后的文本，识别得到；打标必须用原文，否则指纹对不上
+    h.text = `  ${SK_KEY}\n\u200b`
+    h.match = OPENAI_MATCH
+    await tickOnce(watcher)
+    expect(h.matchArg).toBe(SK_KEY)
+    expect(h.marked).toEqual([h.text])
   })
 })
