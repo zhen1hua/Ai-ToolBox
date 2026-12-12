@@ -30,6 +30,7 @@ import { registerProjectBackupIpcHandlers } from "./project-backup-ipc";
 import { registerSpecSyncIpcHandlers } from "../spec-sync/spec-sync-ipc";
 import { registerVaultIpcHandlers } from "./vault-ipc";
 import { registerAppLockIpcHandlers } from "./app-lock-ipc";
+import { registerDiagnosticLogIpcHandlers } from "../logging/diagnostic-log-ipc";
 import { projectBackupService } from "../project-backup/service";
 
 /**
@@ -61,6 +62,7 @@ class IpcHandlers {
     registerSpecSyncIpcHandlers();
     registerVaultIpcHandlers();
     registerAppLockIpcHandlers();
+    registerDiagnosticLogIpcHandlers();
   }
 
   /**

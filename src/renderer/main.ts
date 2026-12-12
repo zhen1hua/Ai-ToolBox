@@ -15,6 +15,10 @@ import { setupMobileDebug } from './utils/mobile-debug'
 import { installWebRuntimeBridge } from './lib/platform/web-runtime-bridge'
 import { startUiLocaleSync } from './lib/platform/ui-locale-sync'
 import { applyDocumentTheme, getSystemThemePreference, resolveTheme, type ThemeSource } from './theme/runtime'
+import { installRendererLogCapture } from './lib/utils/renderer-log-capture'
+
+// 渲染层 warn/error 兜底转发到统一日志，尽早安装以覆盖启动阶段的告警
+installRendererLogCapture()
 
 installWebRuntimeBridge()
 document.documentElement.classList.toggle('desktop-shell', PlatformDetector.isDesktopShell())

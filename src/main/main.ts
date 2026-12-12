@@ -21,6 +21,7 @@ import {
 } from './data';
 import { CloudBackupManager } from './cloud/cloud-backup-manager';
 import { refreshLocalIndexOnStartup } from './electron/workbuddy-store-ipc';
+import { appLogger } from './logging/app-logger';
 
 // 全局变量定义
 let isQuitting = false; // 标记应用是否正在退出
@@ -203,6 +204,10 @@ app.on('web-contents-created', (_event, contents) => {
 
 
 // 应用准备就绪时的初始化流程
+// 统一诊断日志：从启动最早阶段就兜底捕获主进程 warn/error（含沙箱降级等启动告警），
+// 让用户遇到问题时能从设置页「复制诊断日志」一键拿到完整链路。
+appLogger.hookConsole();
+
 app.whenReady().then(async () => {
   console.log('应用启动中...');
 

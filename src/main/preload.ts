@@ -423,6 +423,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     setUninstallPreference: (enabled: boolean) => ipcRenderer.invoke('app:set-uninstall-preference', enabled),
     logImportError: (payload: { phase: string; message: string; stack?: string; file?: string }) =>
       ipcRenderer.invoke('app:log-import-error', payload),
+    /** 一键复制诊断日志：返回本机最近 7 天、已脱敏的日志文本 */
+    collectDiagnosticLogs: () => ipcRenderer.invoke('app:collect-diagnostic-logs'),
+    /** 清理超过 7 天的诊断日志，返回删除的文件数 */
+    clearDiagnosticLogs: () => ipcRenderer.invoke('app:clear-diagnostic-logs'),
+    /** 在系统文件管理器里打开日志目录 */
+    openLogsDir: () => ipcRenderer.invoke('app:open-logs-dir'),
+    /** 渲染层把 warn/error 转发到主进程统一日志（fire-and-forget，不阻塞界面） */
+    logDiagnostic: (level: string, scope: string, args: unknown[]) =>
+      ipcRenderer.send('app:log-diagnostic', { level, scope, args }),
   },
   // 技能商店 & GitHub & Agent 项目
   skillStore: {

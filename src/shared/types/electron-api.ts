@@ -473,6 +473,20 @@ export default interface ElectronApi {
       stack?: string
       file?: string
     }) => Promise<{ ok: boolean; path?: string; error?: string }>
+    /** 一键复制诊断日志：返回本机最近 7 天、已脱敏的日志文本 */
+    collectDiagnosticLogs: () => Promise<{
+      ok: boolean
+      text?: string
+      files?: string[]
+      bytes?: number
+      error?: string
+    }>
+    /** 清理超过 7 天的诊断日志 */
+    clearDiagnosticLogs: () => Promise<{ ok: boolean; removed?: number; error?: string }>
+    /** 在系统文件管理器中打开日志目录 */
+    openLogsDir: () => Promise<{ success: boolean; error?: string }>
+    /** 渲染层把 warn/error 转发到主进程统一日志 */
+    logDiagnostic: (level: string, scope: string, args: unknown[]) => void
   }
   
   // Shell 功能
