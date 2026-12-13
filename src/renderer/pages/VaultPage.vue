@@ -27,7 +27,8 @@
 
     <!--
       密钥库同步的加密口令 = 应用锁密码，只认密码不认机器：两台机器设成同一个密码即可互解。
-      但口令不落盘、只在内存会话里，所以没设密码 / 重启后没重新输过密码时无法封包，
+      免输期内（默认一天）口令会以系统加密存一份在本机，重启后能自动恢复，不用重复输入；
+      免输期过了、系统加密不可用、或免输时长设为 0 时拿不到口令，同步暂停。
       必须显式告知用户，绝不能让密钥「看似同步成功、实际没上传」。
     -->
     <NAlert
@@ -42,7 +43,7 @@
         <NButton size="small" type="warning" @click="requestSetup('vault')">去设置密码</NButton>
       </div>
     </NAlert>
-    <!-- 免输期内重启后会话口令为空：密钥库同步被暂停，补输一次密码即恢复 -->
+    <!-- 免输期已过 / 系统加密不可用 / 免输时长设为 0：本机没有可用口令，同步暂停 -->
     <NAlert
       v-else-if="appLockStatus.hasPassword && !appLockStatus.unlockedForSync"
       type="warning"
@@ -50,7 +51,7 @@
       style="margin-bottom: 12px"
     >
       <template #icon><NIcon><Lock /></NIcon></template>
-      密钥库同步已暂停：本会话尚未输入应用锁密码。重新输入一次即可把密钥同步到云端 / 局域网（两台设备密码相同即可互相同步，与设备无关）。
+      密钥库同步已暂停：本机当前没有可用的同步口令（免输期已过，或系统加密不可用）。重新输入一次应用锁密码即可恢复同步（两台设备密码相同即可互相同步，与设备无关）。
       <div style="margin-top: 8px">
         <NButton size="small" type="warning" @click="requestUnlock('vault')">去解锁</NButton>
       </div>
@@ -249,6 +250,7 @@ import {
   type VaultStatus
 } from '@shared/types/vault'
 import { openExternalUrl } from '~/lib/platform/shell'
+import { requestVaultSync } from '~/lib/services/vault-sync-trigger'
 import { useAppLock } from '~/composables/useAppLock'
 import SecretFormModal from '~/components/vault/SecretFormModal.vue'
 import CatalogManagerModal from '~/components/vault/CatalogManagerModal.vue'
@@ -580,13 +582,30 @@ function onVaultChanged() {
   void reload()
 }
 
+/**
+ * 打开页面 / 切回窗口时补一轮即时同步。
+ * 后台自动轮是 10 分钟一次，进来看见旧列表会让人以为「同步没生效」；
+ * 限频在 requestVaultSync 内部（30 秒），反复切窗口不会反复压 SQL。
+ */
+function syncNowIfUnlocked() {
+  if (!appLockStatus.value?.unlockedForSync) return
+  void requestVaultSync()
+}
+
+function onWindowFocus() {
+  syncNowIfUnlocked()
+}
+
 onMounted(() => {
   void reload()
   window.addEventListener('vault:changed', onVaultChanged)
+  window.addEventListener('focus', onWindowFocus)
+  syncNowIfUnlocked()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('vault:changed', onVaultChanged)
+  window.removeEventListener('focus', onWindowFocus)
 })
 </script>
 

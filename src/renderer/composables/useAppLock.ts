@@ -16,26 +16,18 @@ import { onDataChange } from '~/lib/services/data-change-events'
 
 /**
  * 解锁成功后立即触发一次设置同步（云存储 + 局域网广播）与 MySQL 在线同步。
- * 免输期内重启后会话口令为空，密钥库同步被跳过；用户补输一次密码后
+ * 免输期内重启后如果拿不到口令，密钥库同步会被跳过；用户补输一次密码后
  * 必须立刻把密钥推上去，而不是等下一个 10 分钟定时轮。
- * 动态 import 避免模块顶层循环依赖（settings-sync 在加载时会注册 MySQL provider）。
+ *
+ * 具体执行体在 vault-sync-trigger 里（密钥库页面「打开即拉」也用同一份），
+ * 这里传 force 跳过 30 秒限频。动态 import 避免模块顶层循环依赖。
  */
 async function triggerSyncAfterUnlock(): Promise<void> {
   try {
-    const { SettingsSyncScheduler } = await import('~/lib/services/settings-sync-scheduler');
-    try {
-      SettingsSyncScheduler.getInstance().runNow().catch(() => undefined);
-    } catch {
-      // 调度器未初始化（未走 main.ts 启动路径）时跳过云/局域网通道
-    }
+    const { requestVaultSync } = await import('~/lib/services/vault-sync-trigger');
+    await requestVaultSync({ force: true });
   } catch (error) {
-    console.warn('[app-lock] 解锁后设置同步触发失败:', error);
-  }
-  try {
-    const { mysqlSyncScheduler } = await import('~/lib/services/mysql-sync-scheduler');
-    await mysqlSyncScheduler.runNow();
-  } catch (error) {
-    console.warn('[app-lock] 解锁后 MySQL 同步失败:', error);
+    console.warn('[app-lock] 解锁后同步触发失败:', error);
   }
 }
 

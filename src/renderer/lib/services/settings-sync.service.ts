@@ -288,7 +288,7 @@ export class SettingsSyncService {
       };
     }
 
-    const written: Array<{ entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }> = [];
+    const written: { entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }[] = [];
     try {
       for (const id of merged.appliedIds) {
         const record = merged.records.find(r => r.id === id);
@@ -316,6 +316,7 @@ export class SettingsSyncService {
         const previous = await this.adapter.read(vaultEntry);
         await this.adapter.write(vaultEntry, remoteVault.value);
         written.push({ entry: vaultEntry, previous: previous?.value, hadValue: previous !== null });
+        this.notifyVaultChanged();
       }
     } catch (error) {
       // 中途失败必须回滚已写入的条目；否则会留下半套配置 + 旧基线，
@@ -374,7 +375,7 @@ export class SettingsSyncService {
       ...(await this.adapter.getChecksumMeta())
     };
     const appliedIds: string[] = [];
-    const written: Array<{ entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }> = [];
+    const written: { entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }[] = [];
 
     try {
       for (const record of payload.records) {
@@ -430,7 +431,7 @@ export class SettingsSyncService {
    * 这种情况只能保证元数据不被污染，并在调用方返回明确的失败结果。
    */
   private async rollbackWrites(
-    written: Array<{ entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }>
+    written: { entry: SettingsSyncEntry; previous: unknown; hadValue: boolean }[]
   ): Promise<void> {
     for (const item of written.reverse()) {
       if (!item.hadValue) continue;
@@ -439,6 +440,23 @@ export class SettingsSyncService {
       } catch {
         // 尽力回滚；失败时旧值仍在元数据里，下一轮采集会按内容变化重新裁决
       }
+    }
+  }
+
+  /**
+   * 通知界面「密钥库被同步改过了」。
+   *
+   * 密钥库页面只在挂载时读一次列表，后台同步（10 分钟一轮）把对端的新增/删除
+   * 应用下来之后，如果没人通知，用户看到的就是旧列表 —— 只能靠手动点一次同步
+   * 再切回页面才刷新，容易被当成「同步没生效」。导入是幂等合并，页面重载列表
+   * 没有副作用，所以这里直接广播。
+   */
+  private notifyVaultChanged(): void {
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+    try {
+      window.dispatchEvent(new CustomEvent('vault:changed'));
+    } catch {
+      // 非浏览器环境（测试 / Node）忽略：界面刷新只是体验优化，不该影响同步结果
     }
   }
 
