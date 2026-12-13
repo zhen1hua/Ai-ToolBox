@@ -29,9 +29,21 @@ import { registerLanClipboardIpcHandlers } from "./lan-clipboard-ipc";
 import { registerProjectBackupIpcHandlers } from "./project-backup-ipc";
 import { registerSpecSyncIpcHandlers } from "../spec-sync/spec-sync-ipc";
 import { registerVaultIpcHandlers } from "./vault-ipc";
+import { vaultStore } from "../vault/vault-store";
+import { withVaultCredentials } from "../ai/vault-credentials";
 import { registerAppLockIpcHandlers } from "./app-lock-ipc";
 import { registerDiagnosticLogIpcHandlers } from "../logging/diagnostic-log-ipc";
 import { projectBackupService } from "../project-backup/service";
+
+/**
+ * 把 AI 配置里的密钥引用（vaultSecretId）解成明文，只生成内存副本交给下游。
+ *
+ * 约定：vault 是唯一真源。配置里只要有 vaultSecretId，就以密钥库为准；
+ * 解不出来直接报错，不回退到配置里可能已经过期的 apiKey。
+ * 实现与错误语义都在 ai/vault-credentials.ts，这里只注入 vault 单例。
+ */
+const resolveAICredentials = <T extends { vaultSecretId?: string; apiKey?: string }>(config: T) =>
+  withVaultCredentials(config, vaultStore);
 
 /**
  * IPC 处理器管理器
@@ -186,34 +198,34 @@ class IpcHandlers {
 
     // 测试 AI 配置
     ipcMain.handle('ai:test-config', async (_, config: any) => {
-      return await aiServiceManager.processTestConfig(config);
+      return await aiServiceManager.processTestConfig(await resolveAICredentials(config));
     });
 
     // 获取可用模型列表
     ipcMain.handle('ai:get-models', async (_, config: any) => {
-      return await aiServiceManager.processGetModels(config);
+      return await aiServiceManager.processGetModels(await resolveAICredentials(config));
     });
 
     // 生成 Prompt
     ipcMain.handle('ai:generate-prompt', async (_, request: AIGenerationRequest, config: any) => {
-      return await aiServiceManager.processGeneratePrompt(request, config);
+      return await aiServiceManager.processGeneratePrompt(request, await resolveAICredentials(config));
     });
 
     // 智能测试 - 发送真实提示词并获取AI响应
     ipcMain.handle('ai:intelligent-test', async (_, config: any, prompt?: string) => {
-      return await aiServiceManager.processIntelligentTest(config, prompt);
+      return await aiServiceManager.processIntelligentTest(await resolveAICredentials(config), prompt);
     });
 
     // 测试特定模型
     ipcMain.handle('ai:test-model', async (_, config: any, model: string, prompt?: string) => {
-      return await aiServiceManager.processTestModel(config, model, prompt);
+      return await aiServiceManager.processTestModel(await resolveAICredentials(config), model, prompt);
     });
 
     // 流式生成 Prompt
     ipcMain.handle('ai:generate-prompt-stream', async (event, request: AIGenerationRequest, config: any) => {
       return await aiServiceManager.processGeneratePromptWithStream(
         request,
-        config,
+        await resolveAICredentials(config),
         (charCount: number, partialContent?: string) => {
           // 发送进度更新到渲染进程，包括字符数和部分内容
           event.sender.send('ai:stream-progress', charCount, partialContent);
@@ -229,7 +241,7 @@ class IpcHandlers {
 
     // 调试提示词 - 使用提示词获取AI响应
     ipcMain.handle('ai:debug-prompt', async (_, prompt: string, config: any) => {
-      return await aiServiceManager.processDebugPrompt(prompt, config);
+      return await aiServiceManager.processDebugPrompt(prompt, await resolveAICredentials(config));
     });
   }
 

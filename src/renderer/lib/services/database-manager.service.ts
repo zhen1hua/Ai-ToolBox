@@ -580,8 +580,12 @@ export class DatabaseServiceManager {
   }
 
   /**
-   * 导出所有数据（备份专用，包含图片 base64 序列化）
-   * 移动端备份时使用此方法，确保 imageBlobs 能正确序列化为 JSON
+   * 导出备份快照（备份专用，包含图片 base64 序列化；移动端备份也用它，
+   * 确保 imageBlobs 能正确序列化为 JSON）。
+   *
+   * 这里**不做**密钥内联：同一条快照既供本地加密备份使用，也供云端备份与选择性
+   * 明文导出使用，后两者不加密。内联放在明确会调用 encryptBackupData 的那一层
+   * （local-backup.service / exportFullBackup），否则等同于把明文 Key 写进网盘。
    */
   async exportAllDataForBackup(): Promise<DataExportResult> {
     return dataOperationLock.runExclusive(() => this.exportAllDataForBackupUnlocked());
@@ -724,6 +728,7 @@ export class DatabaseServiceManager {
       };
     }
 
+    // 同步不内联密钥：引用 id 原样带出去，由两端密钥库同步负责让 id 对得上
     const result = await this.exportAllDataForBackupUnlocked();
     if (!result.success || !result.data) return result;
 

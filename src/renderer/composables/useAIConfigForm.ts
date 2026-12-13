@@ -8,6 +8,8 @@ export interface AIConfigFormData {
   name: string
   baseURL: string
   apiKey: string
+  /** 引用密钥存储里的密钥；有值时 apiKey 可以留空 */
+  vaultSecretId: string
   models: string[]
   defaultModel: string
 }
@@ -19,6 +21,7 @@ export function useAIConfigForm() {
     name: '',
     baseURL: '',
     apiKey: '',
+    vaultSecretId: '',
     models: [],
     defaultModel: ''
   })
@@ -35,9 +38,9 @@ export function useAIConfigForm() {
 
   // 计算属性：是否可以测试连接
   const canTestConnection = computed(() => {
-    // 检查是否需要 API Key
+    // 检查是否需要 API Key（引用了密钥存储就算已有凭据）
     if (needsApiKey.value) {
-      if (!formData.apiKey || formData.apiKey.trim() === '') {
+      if (!formData.apiKey && !formData.vaultSecretId) {
         return false
       }
     }
@@ -62,6 +65,8 @@ export function useAIConfigForm() {
     // 清空 API Key（切换类型时）
     if (!isEditMode) {
       formData.apiKey = ''
+      // 引用跟着原服务商走，换类型就一起解绑
+      formData.vaultSecretId = ''
     }
 
     // 自动填充配置名称（仅在新建模式下）
@@ -173,6 +178,7 @@ export function useAIConfigForm() {
     formData.name = ''
     formData.baseURL = ''
     formData.apiKey = ''
+    formData.vaultSecretId = ''
     formData.models = []
     formData.defaultModel = ''
   }

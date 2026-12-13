@@ -26,6 +26,7 @@ import { backupPasswordService } from './backup-password.service';
 import { collectBackupUserConfig, digestBackupUserConfig } from './backup-user-config';
 import type { ExportResult } from '@shared/types/data-management';
 import { DatabaseServiceManager } from './database-manager.service';
+import { inlineVaultSecretsForBackup } from './vault-export-inline';
 import i18n from '../../i18n';
 
 const WEB_BACKUPS_KEY = 'xiaoma-guohe:web:local-backups';
@@ -121,6 +122,12 @@ export interface LocalBackupCreateOptions {
   reuse?: 'any' | 'manual';
   /** 加密口令；不传时自动取本机口令。无口令且数据含密钥时拒绝创建，避免明文泄露。 */
   password?: string | null;
+  /**
+   * 是否把模型配置引用的密钥内联成明文（备份才算真正能带走的迁移包）。
+   * 不传时按场景推导：自动备份与保护性回滚点不内联——它们都在本机用，
+   * vault 还在，没必要每半小时解密一遍密钥，也避免没设口令时把自动备份卡成失败。
+   */
+  includeVaultSecrets?: boolean;
 }
 
 export interface LocalBackupCreateResult {
@@ -239,7 +246,10 @@ export class LocalBackupService {
       if (!isBackupLocationReady(configured, true)) throw new BackupLocationNotReadyError();
     }
     // 按 scope 裁剪数据：部分备份只写选中组，checksum 也基于裁剪后的数据计算。
-    const rawData = options.data ?? await this.exportBackupData();
+    // 只有「用户主动要一份能带走的备份」才内联密钥；自动备份与 pre-* 回滚点都在本机用。
+    const includeVaultSecrets = options.includeVaultSecrets
+      ?? (options.backupType !== 'automatic' && !options.trigger?.startsWith('pre-') && !options.data);
+    const rawData = options.data ?? await this.exportBackupData(includeVaultSecrets);
     const data = options.scope ? filterDataByScope(rawData, options.scope) : rawData;
     // 语义签名基于明文计算：salt/iv 每次随机，密文不同不代表内容变了，复用判断必须用明文。
     const dataChecksum = createLocalBackupSemanticChecksum(data);
@@ -402,12 +412,21 @@ export class LocalBackupService {
     await this.repository.openDirectory();
   }
 
-  private async exportBackupData(): Promise<any> {
+  private async exportBackupData(includeVaultSecrets: boolean): Promise<any> {
     const result = await this.database.exportAllDataForBackup();
     if (!result.success || !result.data) {
       throw new Error(result.error || result.message || '导出本地数据失败');
     }
-    return result.data;
+    if (!includeVaultSecrets) return result.data;
+    // 备份是拿去换机 / 重装的迁移包，而 vault.json 不随它走：引用的密钥先内联成明文，
+    // 随后整包由 encryptBackupData 按字段名加密（没口令时 encryptBackupData 会拒绝导出）
+    const aiConfigs = result.data.aiConfigs;
+    if (!Array.isArray(aiConfigs) || !aiConfigs.length) return result.data;
+    const inline = await inlineVaultSecretsForBackup(aiConfigs);
+    if (inline.failed > 0) {
+      console.warn(`[backup] 有 ${inline.failed} 条模型配置引用的密钥不可读，备份里未包含这些密钥:`, inline.failedNames.join('、'));
+    }
+    return { ...result.data, aiConfigs: inline.configs };
   }
 
   private async backupMatches(

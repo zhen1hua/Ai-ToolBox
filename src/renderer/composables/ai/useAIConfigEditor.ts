@@ -2,6 +2,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDialog, useMessage } from 'naive-ui'
 import type { AIConfig, AIConfigTestResult, AIProviderType } from '@shared/types/ai'
+import type { VaultSecret, VaultSource } from '@shared/types/vault'
 import { getDefaultBaseURL, getProviderMetadata } from '@shared/ai-provider-metadata'
 import { databaseService } from '@/lib/db'
 import { serializeAIConfig } from '@/lib/utils/ai-request'
@@ -66,10 +67,19 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         name: '',
         baseURL: '',
         apiKey: '',
+        // 引用「密钥管理」里的密钥：有值时 apiKey 不再保存明文，请求前由主进程解出
+        vaultSecretId: '',
         models: [] as string[],
         defaultModel: '',
         systemPrompt: '',
     })
+
+    // 密钥库快照：只有元数据（名称/来源），值永远不留在渲染进程
+    const vaultSecrets = ref<VaultSecret[]>([])
+    const vaultSources = ref<VaultSource[]>([])
+    const vaultLoaded = ref(false)
+    const loadingVault = ref(false)
+    const pickingVault = ref(false)
     // 每次测试一个编号：取消或超时后，迟到的结果按编号丢弃
     let connectionTestRun = 0
     let modelTestRun = 0
@@ -79,8 +89,26 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
     const supportsCustomEndpoint = computed(() => ['anthropic', 'google'].includes(formData.type))
     const needsBaseURL = computed(() => isCustomProviderChoice.value || !supportsCustomEndpoint.value)
     const needsApiKey = computed(() => !isLocalProvider(formData.type))
-    const canTestConnection = computed(() => (!needsApiKey.value || Boolean(formData.apiKey.trim())) && (!needsBaseURL.value || Boolean(formData.baseURL.trim())))
-    const connectionFingerprint = computed(() => JSON.stringify({ type: formData.type, baseURL: formData.baseURL.trim(), apiKey: formData.apiKey }))
+    /** 引用了密钥库就等价于「已有凭据」，输入框可以是空的 */
+    const hasCredential = computed(() => Boolean(formData.vaultSecretId.trim()) || Boolean(formData.apiKey.trim()))
+    const canTestConnection = computed(() => (!needsApiKey.value || hasCredential.value) && (!needsBaseURL.value || Boolean(formData.baseURL.trim())))
+    // 指纹带上引用 id：换成另一条密钥后，之前的连接测试结果同样不再作数
+    const connectionFingerprint = computed(() => JSON.stringify({
+        type: formData.type, baseURL: formData.baseURL.trim(), apiKey: formData.apiKey, vaultSecretId: formData.vaultSecretId,
+    }))
+
+    /** 当前引用那条密钥的名称；空串表示没有引用或密钥已被删除 */
+    const vaultSecretName = computed(() => {
+        const id = formData.vaultSecretId.trim()
+        if (!id) return ''
+        return vaultSecrets.value.find(secret => secret.id === id)?.name || ''
+    })
+    /** 引用的密钥找不到（被删掉 / 密钥库重置过）：编辑时要能一眼看出这条配置是断链的 */
+    const vaultSecretMissing = computed(() => Boolean(formData.vaultSecretId.trim()) && vaultLoaded.value && !vaultSecretName.value)
+    const vaultSecretOptions = computed(() => vaultSecrets.value.map(secret => {
+        const sourceName = vaultSources.value.find(source => source.id === secret.sourceId)?.name || ''
+        return { value: secret.id, label: sourceName ? `${secret.name} · ${sourceName}` : secret.name }
+    }))
     // 自定义的兼容服务不是 OpenAI 官方：Key 用通用的「API Key」；预设服务（Moonshot AI 等）用它自己的名字
     const apiKeyLabel = computed(() => selectedProviderChoice.value?.group === 'custom'
         ? t('aiConfig.workspace.apiKeyLabel')
@@ -109,8 +137,49 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
     /** 本机服务连不上时提示「服务没有启动」，而不是「地址错误」 */
     const isLocalTarget = computed(() => isLocalAIConfig({ type: formData.type, baseURL: formData.baseURL }))
 
+    /**
+     * 取一次密钥库快照（只有元数据）。打开「从密钥管理选择」时强制刷新，
+     * 免得刚在密钥页新建的密钥要重启才看得到。
+     */
+    const loadVaultSecrets = async (force = false) => {
+        if (loadingVault.value) return
+        if (vaultLoaded.value && !force) return
+        loadingVault.value = true
+        try {
+            const snapshot = await window.electronAPI.vault.snapshot()
+            vaultSecrets.value = snapshot.secrets || []
+            vaultSources.value = snapshot.sources || []
+            vaultLoaded.value = true
+        } catch (error) {
+            console.warn('[ai-config] 读取密钥库失败:', error)
+        } finally {
+            loadingVault.value = false
+        }
+    }
+
+    const openVaultPicker = async () => {
+        pickingVault.value = true
+        await loadVaultSecrets(true)
+    }
+
+    const closeVaultPicker = () => { pickingVault.value = false }
+
+    /** 选中密钥只记 id 并清掉输入框明文：一条配置里不同时留两份凭据 */
+    const selectVaultSecret = (id: string | null) => {
+        formData.vaultSecretId = (id || '').trim()
+        if (formData.vaultSecretId) formData.apiKey = ''
+        pickingVault.value = false
+    }
+
+    /** 解除引用后必须重新输入 Key：渲染层本来就拿不到明文，不能自动回填 */
+    const clearVaultSecret = () => {
+        formData.vaultSecretId = ''
+        pickingVault.value = false
+    }
+
     const serializeForm = () => JSON.stringify({
         type: formData.type, name: formData.name, baseURL: formData.baseURL, apiKey: formData.apiKey,
+        vaultSecretId: formData.vaultSecretId,
         models: formData.models, defaultModel: formData.defaultModel, systemPrompt: formData.systemPrompt,
     })
     const dirty = computed(() => show.value && serializeForm() !== snapshot.value)
@@ -121,7 +190,7 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
             required: needsBaseURL.value, trigger: 'blur',
             validator: () => { const problem = baseURLProblem(); return problem ? new Error(problem) : true },
         }],
-        apiKey: [{ required: needsApiKey.value, message: t('aiConfig.pleaseEnterAPIKey'), trigger: 'blur' }],
+        apiKey: [{ required: needsApiKey.value && !formData.vaultSecretId.trim(), message: t('aiConfig.pleaseEnterAPIKey'), trigger: 'blur' }],
     }))
 
     const resetModelState = () => {
@@ -145,6 +214,9 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         formData.name = config?.name || getConfigTypeLabel(formData.type)
         formData.baseURL = config?.baseURL ?? getDefaultBaseURL(formData.type)
         formData.apiKey = config?.apiKey || ''
+        // 引用的密钥可能在别的设备上被删了：先记下 id，打开时按快照判断是否断链
+        formData.vaultSecretId = config?.vaultSecretId || ''
+        if (formData.vaultSecretId) void loadVaultSecrets()
         // 旧数据里的「自定义模型」并进可用模型列表；没有默认模型时它就是默认模型
         const { models, defaultModel } = mergeLegacyCustomModel(config)
         formData.models = models
@@ -152,6 +224,7 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         formData.systemPrompt = config?.systemPrompt || ''
         selectedProviderChoiceId.value = resolveProviderChoiceId(config)
         lastAutoConfigName.value = config ? '' : getConfigTypeLabel(formData.type)
+        pickingVault.value = false
         resetModelState()
         selectedTestModel.value = defaultModel
         snapshot.value = serializeForm()
@@ -196,7 +269,7 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
     /** 换服务商会清掉和原服务商绑定的 Key、地址和模型列表：已经填过的（包括编辑中的已保存配置）要先确认 */
     const providerSwitchLosesData = () => {
         const defaultURL = selectedProviderChoice.value?.baseURL ?? getDefaultBaseURL(formData.type)
-        return Boolean(formData.apiKey.trim()) || formData.models.length > 0
+        return Boolean(formData.apiKey.trim()) || Boolean(formData.vaultSecretId) || formData.models.length > 0
             || (Boolean(formData.baseURL.trim()) && normalizeURL(formData.baseURL) !== normalizeURL(defaultURL))
     }
 
@@ -215,6 +288,8 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         lastAutoConfigName.value = choice.defaultName
         formData.baseURL = choice.baseURL ?? getDefaultBaseURL(choice.type)
         formData.apiKey = ''
+        formData.vaultSecretId = ''
+        pickingVault.value = false
         formData.models = []
         formData.defaultModel = ''
         resetModelState()
@@ -238,7 +313,7 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         if (!formData.name.trim()) { message.warning(t('aiConfig.pleaseEnterConfigName')); return false }
         const urlProblem = baseURLProblem()
         if (urlProblem) { message.warning(urlProblem); return false }
-        if (needsApiKey.value && !formData.apiKey.trim()) { message.warning(t('aiConfig.pleaseEnterAPIKey')); return false }
+        if (needsApiKey.value && !formData.apiKey.trim() && !formData.vaultSecretId.trim()) { message.warning(t('aiConfig.pleaseEnterAPIKey')); return false }
         return true
     }
 
@@ -271,7 +346,8 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
     const buildTemporaryConfig = (overrides: Partial<AIConfig> = {}): AIConfig => ({
         configId: editingConfig.value?.configId || 'temp_test',
         name: formData.name || 'Test', type: formData.type, baseURL: formData.baseURL,
-        apiKey: formData.apiKey, models: [...formData.models], defaultModel: formData.defaultModel || undefined,
+        apiKey: formData.apiKey, ...(formData.vaultSecretId ? { vaultSecretId: formData.vaultSecretId } : {}),
+        models: [...formData.models], defaultModel: formData.defaultModel || undefined,
         enabled: true,
         createdAt: editingConfig.value?.createdAt || new Date(), updatedAt: new Date(),
         ...overrides,
@@ -432,9 +508,12 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         if (!formData.defaultModel) { message.warning(t('aiConfig.pleaseSelectDefaultModel')); return }
         saving.value = true
         try {
+            const vaultSecretId = formData.vaultSecretId.trim()
             const data = {
                 type: formData.type, name: formData.name.trim(), baseURL: formData.baseURL.trim(),
-                apiKey: formData.apiKey || undefined,
+                // 引用密钥库时配置里不留明文：请求前由主进程解出，其它端同步过去也只有引用 id
+                apiKey: vaultSecretId ? '' : (formData.apiKey || undefined),
+                vaultSecretId,
                 models: [...new Set([...formData.models, formData.defaultModel])],
                 // 「自定义模型」已经并进可用模型列表，这里清掉旧字段，免得删掉的模型还从它冒出来
                 defaultModel: formData.defaultModel, customModel: '',
@@ -498,6 +577,17 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         supportsCustomEndpoint,
         needsApiKey,
         canTestConnection,
+        hasCredential,
+        vaultSecrets,
+        vaultSecretName,
+        vaultSecretMissing,
+        vaultSecretOptions,
+        loadingVault,
+        pickingVault,
+        openVaultPicker,
+        closeVaultPicker,
+        selectVaultSecret,
+        clearVaultSecret,
         apiKeyLabel,
         baseURLInfo,
         modelOptions,

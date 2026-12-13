@@ -56,8 +56,43 @@
               <NInput v-model:value="formData.baseURL" :placeholder="baseURLInfo.placeholder" />
             </NFormItem>
             <NFormItem v-if="needsApiKey" :label="apiKeyLabel" path="apiKey" class="wizard-form__wide">
-              <NInput v-model:value="formData.apiKey" type="password" show-password-on="click"
-                :placeholder="t('aiConfig.workspace.apiKeyPlaceholder')" />
+              <!-- 三态：已引用密钥库 / 正在挑选 / 手填。引用态只显示名称，明文永远不回到渲染进程 -->
+              <div class="wizard-credential">
+                <div v-if="formData.vaultSecretId && !pickingVault" class="wizard-credential__row">
+                  <span class="wizard-credential__bound" :class="{ 'is-missing': vaultSecretMissing }">
+                    <NIcon :size="14"><Key /></NIcon>
+                    <span v-if="vaultSecretMissing">{{ t('aiConfig.workspace.vaultSecretMissing') }}</span>
+                    <span v-else>{{ t('aiConfig.workspace.vaultSecretBound', { name: vaultSecretName || '—' }) }}</span>
+                  </span>
+                  <span class="wizard-credential__actions">
+                    <NButton text size="tiny" @click="openVaultPicker">{{ t('aiConfig.workspace.vaultSecretChange') }}</NButton>
+                    <NButton text size="tiny" @click="clearVaultSecret">{{ t('aiConfig.workspace.vaultSecretUnbind') }}</NButton>
+                  </span>
+                </div>
+
+                <div v-else-if="pickingVault" class="wizard-credential__row">
+                  <NSelect :value="formData.vaultSecretId || null" :options="vaultSecretOptions" filterable
+                    :loading="loadingVault" class="wizard-credential__select"
+                    :placeholder="vaultSecretOptions.length ? t('aiConfig.workspace.vaultSecretSearch') : t('aiConfig.workspace.vaultSecretEmpty')"
+                    @update:value="selectVaultSecret" />
+                  <NButton text size="tiny" @click="closeVaultPicker">{{ t('common.cancel') }}</NButton>
+                </div>
+
+                <div v-else class="wizard-credential__row">
+                  <NInput v-model:value="formData.apiKey" type="password" show-password-on="click"
+                    :placeholder="t('aiConfig.workspace.apiKeyPlaceholder')" />
+                  <NButton size="small" secondary :loading="loadingVault" @click="openVaultPicker">
+                    <template #icon><NIcon><Key /></NIcon></template>
+                    {{ t('aiConfig.workspace.vaultSecretPick') }}
+                  </NButton>
+                </div>
+
+                <span class="ui-help">
+                  {{ formData.vaultSecretId && !pickingVault
+                    ? t('aiConfig.workspace.vaultSecretBoundHint')
+                    : t('aiConfig.workspace.vaultSecretPickHint') }}
+                </span>
+              </div>
             </NFormItem>
           </NForm>
           <div class="provider-help">
@@ -101,7 +136,11 @@
             <span>{{ t('aiConfig.baseURL') }}</span><strong class="is-secondary">{{ formData.baseURL || t('aiConfig.workspace.officialEndpoint') }}</strong>
           </div>
           <div class="wizard-summary__field">
-            <span>{{ t('aiConfig.workspace.apiKeyLabel') }}</span><strong class="ui-mono">{{ formData.apiKey ? maskSecret(formData.apiKey) : t('aiConfig.workspace.notRequired') }}</strong>
+            <span>{{ t('aiConfig.workspace.apiKeyLabel') }}</span><strong class="ui-mono">{{
+              formData.vaultSecretId
+                ? (vaultSecretMissing ? t('aiConfig.workspace.vaultSecretMissing') : t('aiConfig.workspace.vaultSecretBoundShort', { name: vaultSecretName || '—' }))
+                : (formData.apiKey ? maskSecret(formData.apiKey) : t('aiConfig.workspace.notRequired'))
+            }}</strong>
           </div>
           <span class="wizard-summary__status">
             <span v-if="connectionResult?.success" class="ui-tag ui-tag--success">{{ t('models.connectionVerifiedTag') }}</span>
@@ -198,7 +237,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NDynamicTags, NForm, NFormItem, NIcon, NInput, NSelect, NSpin } from 'naive-ui'
-import { AccessPoint, Book, Check, ChevronLeft, CloudDownload, ExternalLink, Robot } from '@vicons/tabler'
+import { AccessPoint, Book, Check, ChevronLeft, CloudDownload, ExternalLink, Key, Robot } from '@vicons/tabler'
 import type { AIConfig } from '@shared/types/ai'
 import AIErrorNotice from '@/components/ai/AIErrorNotice.vue'
 import UiAlert from '@/components/ui/UiAlert.vue'
@@ -222,6 +261,8 @@ const {
   providerLinks, needsBaseURL, supportsCustomEndpoint, needsApiKey, canTestConnection, apiKeyLabel, baseURLInfo,
   modelOptions, testingConnection, connectionResult, fetchingModels, modelFetchState, modelFetchMessage, modelFetchError,
   isLocalTarget, commonModels, selectedTestModel, testingModel, modelTestResult, openCreate, openEdit, requestClose,
+  vaultSecretName, vaultSecretMissing, vaultSecretOptions, loadingVault, pickingVault,
+  openVaultPicker, closeVaultPicker, selectVaultSecret, clearVaultSecret,
   selectProviderChoice, changeProviderChoice, isSectionComplete, goToSection, previousStep, nextStep, testConnection,
   cancelConnectionTest, submitConnectionStep, fetchModelList, fillCommonModels, setDefaultModel, testSelectedModel,
   cancelModelTest, save,
@@ -457,6 +498,62 @@ defineExpose({ openCreate, openEdit })
 
 .wizard-form__wide {
   grid-column: 1 / -1;
+}
+
+/* 凭据区：一行控件 + 一行说明；引用态用「已绑定」条代替输入框 */
+.wizard-credential {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.wizard-credential__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wizard-credential__row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.wizard-credential__bound {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-secondary);
+  color: var(--content-primary);
+  font-size: var(--font-size-sm);
+}
+
+.wizard-credential__bound > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wizard-credential__bound.is-missing {
+  border-color: var(--accent-error);
+  color: var(--accent-error);
+}
+
+.wizard-credential__actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.wizard-credential__select {
+  flex: 1;
+  min-width: 0;
 }
 
 .provider-help {

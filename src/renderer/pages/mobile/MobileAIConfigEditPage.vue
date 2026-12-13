@@ -56,6 +56,10 @@
                   <ion-icon :icon="showApiKey ? eyeOffOutline : eyeOutline" />
                 </button>
               </div>
+              <!-- 桌面端选了「引用密钥存储」的配置：手机上不提供更换入口，只说明现状 -->
+              <p v-if="formData.vaultSecretId && !formData.apiKey" class="m-note">
+                {{ t('aiConfig.workspace.vaultSecretMobileHint') }}
+              </p>
             </div>
 
             <label v-if="needsBaseURL" class="m-field">
@@ -235,7 +239,9 @@ const testResult = ref<{
 } | null>(null)
 // 最近一次测试时的连接信息和结果：保存时连接信息没变，就把结果记到这个配置上（模型页直接显示）
 let lastTest: { key: string; status: ConnectionStatus } | null = null
-const connectionKey = () => JSON.stringify([formData.type, formData.baseURL.trim(), formData.apiKey.trim()])
+/** 手填了 Key 就以手填的为准（并放弃引用），两者不会同时生效 */
+const effectiveVaultSecretId = () => (formData.apiKey.trim() ? '' : formData.vaultSecretId.trim())
+const connectionKey = () => JSON.stringify([formData.type, formData.baseURL.trim(), formData.apiKey.trim(), effectiveVaultSecretId()])
 
 // 判断是否为编辑模式
 const isEditMode = computed(() => !!route.params.id)
@@ -332,6 +338,7 @@ const loadConfig = async () => {
       formData.name = config.name
       formData.baseURL = config.baseURL
       formData.apiKey = config.apiKey || ''
+      formData.vaultSecretId = config.vaultSecretId || ''
       // 旧数据里的「自定义模型」并进可用模型列表；没有默认模型时它就是默认模型（与桌面向导一致）
       const { models, defaultModel } = mergeLegacyCustomModel(config)
       formData.models = models
@@ -393,7 +400,7 @@ const handleTestConnection = async () => {
     showToast(baseURLRequiredMessage(), 'warning')
     return
   }
-  if (needsApiKey.value && !formData.apiKey) {
+  if (needsApiKey.value && !formData.apiKey && !formData.vaultSecretId) {
     showToast(t('aiConfig.pleaseEnterAPIKey'), 'warning')
     return
   }
@@ -408,7 +415,8 @@ const handleTestConnection = async () => {
     const result = await api.aiConfigs.test.mutate({
       type: formData.type,
       baseURL: formData.baseURL,
-      apiKey: formData.apiKey
+      apiKey: formData.apiKey,
+      vaultSecretId: effectiveVaultSecretId()
     })
 
     lastTest = {
@@ -587,7 +595,7 @@ const handleSave = async () => {
     showToast(baseURLRequiredMessage(), 'warning')
     return
   }
-  if (needsApiKey.value && !formData.apiKey) {
+  if (needsApiKey.value && !formData.apiKey && !formData.vaultSecretId) {
     showToast(t('aiConfig.pleaseEnterAPIKey'), 'warning')
     return
   }
@@ -604,6 +612,8 @@ const handleSave = async () => {
       name: formData.name,
       baseURL: formData.baseURL,
       apiKey: formData.apiKey,
+      // 引用 id 原样保留；用户在这里手填了新 Key 就转为手填（effectiveVaultSecretId 会返回空）
+      vaultSecretId: effectiveVaultSecretId(),
       models: formData.models,
       defaultModel: formData.defaultModel,
       // 「自定义模型」已经并进可用模型列表，这里清掉旧字段，免得删掉的模型还从它冒出来

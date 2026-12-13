@@ -24,6 +24,14 @@ export interface AIConfig {
   baseURL: string;
   apiKey?: string;
   secretKey?: string;
+  /**
+   * 引用「密钥管理」里的密钥（vault 是唯一真源）。
+   *
+   * 有值时主进程在每次调用前用它在内存里解出明文填进 `apiKey`，
+   * 配置里不再保存明文；渲染进程永远拿不到解出来的值。
+   * 留空则沿用 `apiKey` 明文，兼容历史配置。
+   */
+  vaultSecretId?: string;
   models: string[];
   defaultModel?: string;
   customModel?: string;

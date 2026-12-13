@@ -344,6 +344,8 @@ export class AIConfigApiClient {
         type: AIConfig['type'];
         baseURL: string;
         apiKey?: string
+        /** 引用密钥存储时只传 id，主进程取明文；移动端原生环境没有 vault，会忽略它 */
+        vaultSecretId?: string
       }): Promise<{
         success: boolean;
         error?: string;
@@ -361,6 +363,7 @@ export class AIConfigApiClient {
               type: config.type,
               baseURL: config.baseURL,
               apiKey: config.apiKey,
+              ...(config.vaultSecretId ? { vaultSecretId: config.vaultSecretId } : {}),
               name: 'test',
               configId: 'test',
               models: [],

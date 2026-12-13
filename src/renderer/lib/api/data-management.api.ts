@@ -24,6 +24,7 @@ import {
 import { backupPasswordService } from '@renderer/lib/services/backup-password.service';
 import { applyBackupUserConfig, collectBackupUserConfig } from '@renderer/lib/services/backup-user-config';
 import { parsePromptTemplate } from '@renderer/lib/utils/prompt-template';
+import { inlineVaultSecretsForBackup } from '@renderer/lib/services/vault-export-inline';
 
 // 导入、导出的结果会直接显示在设置页上，必须跟随界面语言 (#442)
 const tr = (key: string, named?: Record<string, unknown>) =>
@@ -453,7 +454,10 @@ export class DataManagementAPI {
   static async exportFullBackup(): Promise<any> {
     try {
       // 1. 从数据库获取所有数据
-      const data = await this.getAllDataFromDatabase();
+      const rawData = await this.getAllDataFromDatabase();
+      // 1.2 模型配置引用的密钥先内联成明文，备份换机后才有 Key 可用；下面紧接着整包加密，
+      // 明文不会落盘（没口令时下面的检查会拒绝导出）
+      const data = await this.inlineVaultSecrets(rawData);
 
       // 1.5 敏感字段加密：先取本机口令，没有口令又含密钥时拒绝，绝不导出明文 Key
       const password = await backupPasswordService.getLocalPassword();
@@ -779,6 +783,20 @@ export class DataManagementAPI {
         error: error
       };
     }
+  }
+
+  /**
+   * 把模型配置里引用的密钥内联成明文。
+   * 只允许用在「马上就要整包加密」的路径上（完整备份导出）。
+   */
+  private static async inlineVaultSecrets(data: any): Promise<any> {
+    const aiConfigs = data?.aiConfigs;
+    if (!Array.isArray(aiConfigs) || !aiConfigs.length) return data;
+    const inline = await inlineVaultSecretsForBackup(aiConfigs);
+    if (inline.failed > 0) {
+      console.warn(`[backup] 有 ${inline.failed} 条模型配置引用的密钥不可读，备份里未包含这些密钥:`, inline.failedNames.join('、'));
+    }
+    return { ...data, aiConfigs: inline.configs };
   }
 
   /**
