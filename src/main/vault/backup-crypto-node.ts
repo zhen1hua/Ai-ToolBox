@@ -25,7 +25,10 @@ import {
   BACKUP_ENCRYPTION_VERSION,
   BackupDecryptError,
   ENCRYPTED_VALUE_PREFIX,
-  isEncryptedValue
+  countSensitiveValues,
+  isEncryptedValue,
+  isSensitiveBackupField,
+  parseJsonContainerValue
 } from '@shared/backup-crypto'
 import type { BackupEncryptionMeta } from '@shared/backup-crypto'
 
@@ -39,10 +42,6 @@ function isRecord(value: unknown): value is Record<string, any> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-function normalizeFieldName(name: string): string {
-  return name.toLowerCase().replace(/[-_]/g, '')
-}
-
 /** 与 shared 版一致：自带 encryption 元数据的嵌套加密包，外层必须整块跳过 */
 function isNestedEncryptedPackage(value: unknown): boolean {
   if (!isRecord(value)) return false
@@ -52,40 +51,52 @@ function isNestedEncryptedPackage(value: unknown): boolean {
     && typeof meta.salt === 'string' && meta.salt.length > 0
 }
 
-/** 与 shared 版完全相同的敏感字段收集逻辑（含 shouldEncrypt 覆盖与密文跳过） */
-function collectSensitiveFields(
-  data: unknown,
-  shouldEncrypt?: (field: string) => boolean
-): { holder: Record<string, any>; key: string }[] {
-  const found: { holder: Record<string, any>; key: string }[] = []
-  const visited = new WeakSet<object>()
+interface WalkTransformOptions {
+  /** 命中即交给 transform 处理（加密：敏感字段的明文；解密：enc:v1: 密文） */
+  match: (field: string, child: unknown) => boolean
+  transform: (value: string) => string
+}
 
-  const walk = (value: unknown): void => {
-    if (Array.isArray(value)) {
-      if (visited.has(value)) return
-      visited.add(value)
-      for (const item of value) walk(item)
-      return
-    }
-    if (!isRecord(value)) return
-    if (visited.has(value)) return
-    visited.add(value)
-    for (const [key, child] of Object.entries(value)) {
-      const isSensitive = shouldEncrypt
-        ? shouldEncrypt(key)
-        : ['apikey', 'secretkey', 'accesskeyid', 'accesskeysecret', 'accesstoken', 'refreshtoken', 'authorization', 'token', 'password', 'passphrase']
-            .includes(normalizeFieldName(key))
-      if (isSensitive && typeof child === 'string' && child && !isEncryptedValue(child)) {
-        found.push({ holder: value, key })
-        continue
-      }
-      if (isNestedEncryptedPackage(child)) continue
-      walk(child)
-    }
+/**
+ * 与 shared 版 walkAndTransform 等价的同步实现：递归就地替换字符串值，
+ * 并把设置表里 type=object/array 的 JSON 字符串容器解析后递归处理、再序列化回去。
+ * 返回实际处理的字段数（用于 encryption.fieldCount 与恢复时的完整性校验）。
+ */
+function walkAndTransform(
+  node: unknown,
+  options: WalkTransformOptions,
+  visited: WeakSet<object>
+): number {
+  if (Array.isArray(node)) {
+    if (visited.has(node)) return 0
+    visited.add(node)
+    let count = 0
+    for (const item of node) count += walkAndTransform(item, options, visited)
+    return count
   }
+  if (!isRecord(node) || visited.has(node)) return 0
+  visited.add(node)
 
-  walk(data)
-  return found
+  let count = 0
+  for (const [key, child] of Object.entries(node)) {
+    if (options.match(key, child)) {
+      node[key] = options.transform(child as string)
+      count += 1
+      continue
+    }
+    if (isNestedEncryptedPackage(child)) continue
+    const container = parseJsonContainerValue(node, key, child)
+    if (container !== undefined) {
+      const inner = walkAndTransform(container, options, visited)
+      if (inner > 0) {
+        node[key] = JSON.stringify(container)
+        count += inner
+      }
+      continue
+    }
+    count += walkAndTransform(child, options, visited)
+  }
+  return count
 }
 
 function cloneForEncryption<T>(value: T): T {
@@ -116,8 +127,8 @@ export function encryptBackupDataMain<T>(
   password: string,
   options: { iterations?: number; shouldEncrypt?: (field: string) => boolean } = {}
 ): EncryptedBackupResult<T> {
-  const fields = collectSensitiveFields(data, options.shouldEncrypt)
-  if (fields.length === 0) {
+  const total = countSensitiveValues(data, options.shouldEncrypt)
+  if (total === 0) {
     return { data, encryption: undefined, fieldCount: 0 }
   }
   if (!password) throw new BackupDecryptError('password-required', '请先设置备份口令')
@@ -126,22 +137,25 @@ export function encryptBackupDataMain<T>(
   const salt = randomBytes(SALT_BYTES)
   const key = deriveKey(password, salt, iterations)
   const cloned = cloneForEncryption(data)
-  const clonedFields = collectSensitiveFields(cloned, options.shouldEncrypt)
 
-  for (const { holder, key: fieldKey } of clonedFields) {
-    const iv = randomBytes(IV_BYTES)
-    const cipher = createCipheriv('aes-256-gcm', key, iv)
-    const ciphertext = Buffer.concat([
-      cipher.update(String(holder[fieldKey]), 'utf8'),
-      cipher.final(),
-      cipher.getAuthTag()
-    ])
-    holder[fieldKey] = ENCRYPTED_VALUE_PREFIX + Buffer.concat([iv, ciphertext]).toString('base64')
-  }
+  const fieldCount = walkAndTransform(cloned, {
+    match: (field, child) => isSensitiveBackupField(field, options.shouldEncrypt)
+      && typeof child === 'string' && child.length > 0 && !isEncryptedValue(child),
+    transform: (plain) => {
+      const iv = randomBytes(IV_BYTES)
+      const cipher = createCipheriv('aes-256-gcm', key, iv)
+      const ciphertext = Buffer.concat([
+        cipher.update(plain, 'utf8'),
+        cipher.final(),
+        cipher.getAuthTag()
+      ])
+      return ENCRYPTED_VALUE_PREFIX + Buffer.concat([iv, ciphertext]).toString('base64')
+    }
+  }, new WeakSet())
 
   return {
     data: cloned,
-    fieldCount: clonedFields.length,
+    fieldCount,
     encryption: {
       version: BACKUP_ENCRYPTION_VERSION,
       algorithm: 'AES-256-GCM',
@@ -150,7 +164,7 @@ export function encryptBackupDataMain<T>(
       iterations,
       salt: salt.toString('base64'),
       iv: '',
-      fieldCount: clonedFields.length
+      fieldCount
     }
   }
 }
@@ -175,24 +189,6 @@ export function decryptBackupDataMain<T>(
   }
 
   const cloned = cloneForEncryption(data)
-  const encryptedFields: { holder: Record<string, any>; key: string }[] = []
-  const visited = new WeakSet<object>()
-
-  const walk = (value: unknown): void => {
-    if (Array.isArray(value)) {
-      if (visited.has(value)) return
-      visited.add(value)
-      for (const item of value) walk(item)
-      return
-    }
-    if (!isRecord(value) || visited.has(value)) return
-    visited.add(value)
-    for (const [key, child] of Object.entries(value)) {
-      if (isEncryptedValue(child)) encryptedFields.push({ holder: value, key })
-      else if (!isNestedEncryptedPackage(child)) walk(child)
-    }
-  }
-  walk(cloned)
 
   let key: Buffer
   try {
@@ -202,25 +198,26 @@ export function decryptBackupDataMain<T>(
     throw new BackupDecryptError('wrong-password', error instanceof Error ? error.message : String(error))
   }
 
-  for (const { holder, key: fieldKey } of encryptedFields) {
-    const raw = String(holder[fieldKey]).slice(ENCRYPTED_VALUE_PREFIX.length)
-    let combined: Buffer
-    try {
-      combined = Buffer.from(raw, 'base64')
-      if (combined.length <= IV_BYTES + TAG_BYTES) throw new Error('密文长度无效')
-      const iv = combined.subarray(0, IV_BYTES)
-      const body = combined.subarray(IV_BYTES, combined.length - TAG_BYTES)
-      const tag = combined.subarray(combined.length - TAG_BYTES)
-      const decipher = createDecipheriv('aes-256-gcm', key, iv)
-      decipher.setAuthTag(tag)
-      const plain = Buffer.concat([decipher.update(body), decipher.final()])
-      holder[fieldKey] = plain.toString('utf8')
-    } catch (error) {
-      throw new BackupDecryptError('wrong-password', error instanceof Error ? error.message : String(error))
+  const decryptedCount = walkAndTransform(cloned, {
+    match: (_field, child) => isEncryptedValue(child),
+    transform: (value) => {
+      const raw = value.slice(ENCRYPTED_VALUE_PREFIX.length)
+      try {
+        const combined = Buffer.from(raw, 'base64')
+        if (combined.length <= IV_BYTES + TAG_BYTES) throw new Error('密文长度无效')
+        const iv = combined.subarray(0, IV_BYTES)
+        const body = combined.subarray(IV_BYTES, combined.length - TAG_BYTES)
+        const tag = combined.subarray(combined.length - TAG_BYTES)
+        const decipher = createDecipheriv('aes-256-gcm', key, iv)
+        decipher.setAuthTag(tag)
+        return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
+      } catch (error) {
+        throw new BackupDecryptError('wrong-password', error instanceof Error ? error.message : String(error))
+      }
     }
-  }
+  }, new WeakSet())
 
-  if (typeof encryption.fieldCount === 'number' && encryption.fieldCount !== encryptedFields.length) {
+  if (typeof encryption.fieldCount === 'number' && encryption.fieldCount !== decryptedCount) {
     throw new BackupDecryptError('corrupted', '备份里的加密字段数量与记录不一致')
   }
   return cloned

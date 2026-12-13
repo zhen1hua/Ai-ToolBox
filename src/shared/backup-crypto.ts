@@ -110,13 +110,67 @@ function isNestedEncryptedPackage(value: unknown): boolean {
     && typeof meta.salt === 'string' && meta.salt.length > 0;
 }
 
-/** 收集 data 里所有需要加密的字段引用；跳过已是密文的值 */
-function collectSensitiveFields(
+/**
+ * 设置表里的「JSON 容器」行：`{ key, type: 'object' | 'array', value: '{"a":1}' }`。
+ *
+ * `AppSettingsService.setJsonValue` 写进去的就是 JSON.stringify 后的字符串，
+ * 这种行只看字段名的话，`value` 不是敏感名字、`value` 里又有 `password`。
+ * 于是修复前整串明文原样留在备份里（既没加密也没被摘除）。
+ *
+ * 判定刻意收得很紧，避免把「内容像 JSON 的普通文本」（提示词正文等）误改：
+ * - 字段名必须是 `value`，且同一层还有 `type` 且是 object / array；
+ * - 字符串首字符是 `{` / `[`，能 JSON.parse，且解析结果的形状与 `type` 一致。
+ * 任何一条不满足就当作普通字符串，原样保留。
+ */
+const JSON_CONTAINER_FIELD = 'value';
+const JSON_CONTAINER_TYPES = new Set(['object', 'array']);
+
+export function parseJsonContainerValue(
+  holder: Record<string, any>,
+  field: string,
+  child: unknown
+): unknown | undefined {
+  if (field !== JSON_CONTAINER_FIELD) return undefined;
+  if (typeof child !== 'string') return undefined;
+  const rawType = holder.type;
+  if (typeof rawType !== 'string') return undefined;
+  const type = rawType.toLowerCase();
+  if (!JSON_CONTAINER_TYPES.has(type)) return undefined;
+  const head = child.trimStart().charAt(0);
+  if (head !== '{' && head !== '[') return undefined;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(child);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== 'object') return undefined;
+  // 形状要跟 type 对上：type=object 必须是对象，type=array 必须是数组，
+  // 否则宁可当成普通文本，也不去改用户的数据
+  if (type === 'object' && Array.isArray(parsed)) return undefined;
+  if (type === 'array' && !Array.isArray(parsed)) return undefined;
+  return parsed;
+}
+
+/** 判断字段名是否属于「需要加密的备份字段」，可被显式谓词覆盖 */
+export function isSensitiveBackupField(
+  field: string,
+  shouldEncrypt?: (field: string) => boolean
+): boolean {
+  return shouldEncrypt ? shouldEncrypt(field) : SENSITIVE_FIELD_NAMES.has(normalizeFieldName(field));
+}
+
+/**
+ * 干跑统计：data 里一共有多少个敏感值（含 JSON 容器里的），不修改数据。
+ * 用来决定「要不要口令」——没有敏感字段的备份（提示词/分类）不该被口令卡住。
+ */
+export function countSensitiveValues(
   data: unknown,
   shouldEncrypt?: (field: string) => boolean
-): { holder: Record<string, any>; key: string }[] {
-  const found: { holder: Record<string, any>; key: string }[] = [];
+): number {
   const visited = new WeakSet<object>();
+  let count = 0;
 
   const walk = (value: unknown): void => {
     if (Array.isArray(value)) {
@@ -125,27 +179,81 @@ function collectSensitiveFields(
       for (const item of value) walk(item);
       return;
     }
-    if (!isRecord(value)) return;
-    if (visited.has(value)) return;
+    if (!isRecord(value) || visited.has(value)) return;
     visited.add(value);
     for (const [key, child] of Object.entries(value)) {
-      const isSensitive = shouldEncrypt
-        ? shouldEncrypt(key)
-        : SENSITIVE_FIELD_NAMES.has(normalizeFieldName(key));
-      if (isSensitive
+      if (isSensitiveBackupField(key, shouldEncrypt)
         && typeof child === 'string' && child && !isEncryptedValue(child)) {
-        found.push({ holder: value, key });
+        count += 1;
         continue;
       }
-      // 敏感字段名但值不是字符串（如对象/空值）时继续向下遍历，避免漏掉嵌套结构里的密钥
-      // 嵌套加密包整块跳过：里面的密文属于它自己的 encryption 元数据，外层无权处理
       if (isNestedEncryptedPackage(child)) continue;
+      const container = parseJsonContainerValue(value, key, child);
+      if (container !== undefined) {
+        walk(container);
+        continue;
+      }
       walk(child);
     }
   };
 
   walk(data);
-  return found;
+  return count;
+}
+
+type ValueTransformer = (value: string) => Promise<string>;
+
+interface WalkTransformOptions {
+  /** 命中即交给 transform 处理（加密：敏感字段的明文；解密：enc:v1: 密文） */
+  match: (field: string, child: unknown) => boolean;
+  transform: ValueTransformer;
+}
+
+/**
+ * 递归就地把命中的字符串值换成 transform 的结果，返回实际处理的个数。
+ *
+ * JSON 容器会被解析后递归处理、再重新序列化回去（仅在实际改动时才回写，
+ * 没命中的容器不重排格式）。加密/解密共用同一个遍历器，避免两套逻辑跑偏。
+ */
+async function walkAndTransform(
+  node: unknown,
+  options: WalkTransformOptions,
+  visited: WeakSet<object>
+): Promise<number> {
+  if (Array.isArray(node)) {
+    if (visited.has(node)) return 0;
+    visited.add(node);
+    let count = 0;
+    for (const item of node) {
+      count += await walkAndTransform(item, options, visited);
+    }
+    return count;
+  }
+  if (!isRecord(node) || visited.has(node)) return 0;
+  visited.add(node);
+
+  let count = 0;
+  for (const [key, child] of Object.entries(node)) {
+    if (options.match(key, child)) {
+      node[key] = await options.transform(child as string);
+      count += 1;
+      continue;
+    }
+    // 敏感字段名但值不是字符串（如对象/空值）时继续向下遍历，避免漏掉嵌套结构里的密钥
+    // 嵌套加密包整块跳过：里面的密文属于它自己的 encryption 元数据，外层无权处理
+    if (isNestedEncryptedPackage(child)) continue;
+    const container = parseJsonContainerValue(node, key, child);
+    if (container !== undefined) {
+      const inner = await walkAndTransform(container, options, visited);
+      if (inner > 0) {
+        node[key] = JSON.stringify(container);
+        count += inner;
+      }
+      continue;
+    }
+    count += await walkAndTransform(child, options, visited);
+  }
+  return count;
 }
 
 function getCrypto(): Crypto {
@@ -202,8 +310,8 @@ export async function encryptBackupData<T>(
   password: string,
   options: { iterations?: number; shouldEncrypt?: (field: string) => boolean } = {}
 ): Promise<EncryptedBackupResult<T>> {
-  const fields = collectSensitiveFields(data, options.shouldEncrypt);
-  if (fields.length === 0) {
+  const total = countSensitiveValues(data, options.shouldEncrypt);
+  if (total === 0) {
     // 没有敏感字段时无需口令，明文数据直接返回（提示词/分类备份照常工作）
     return { data, encryption: undefined, fieldCount: 0 };
   }
@@ -215,25 +323,28 @@ export async function encryptBackupData<T>(
   const key = await deriveKey(password, salt, iterations);
   // 深拷贝：数组/对象都复制，密文替换只发生在新对象上
   const cloned = cloneForEncryption(data);
-  const clonedFields = collectSensitiveFields(cloned, options.shouldEncrypt);
 
-  for (const { holder, key: fieldKey } of clonedFields) {
-    const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-    const encrypted = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: iv as BufferSource },
-      key,
-      encoder.encode(String(holder[fieldKey]))
-    );
-    const encryptedBytes = new Uint8Array(encrypted);
-    const combined = new Uint8Array(iv.length + encryptedBytes.length);
-    combined.set(iv, 0);
-    combined.set(encryptedBytes, iv.length);
-    holder[fieldKey] = ENCRYPTED_VALUE_PREFIX + toBase64(combined);
-  }
+  const fieldCount = await walkAndTransform(cloned, {
+    match: (field, child) => isSensitiveBackupField(field, options.shouldEncrypt)
+      && typeof child === 'string' && child.length > 0 && !isEncryptedValue(child),
+    transform: async (plain) => {
+      const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+      const encrypted = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv: iv as BufferSource },
+        key,
+        encoder.encode(plain)
+      );
+      const encryptedBytes = new Uint8Array(encrypted);
+      const combined = new Uint8Array(iv.length + encryptedBytes.length);
+      combined.set(iv, 0);
+      combined.set(encryptedBytes, iv.length);
+      return ENCRYPTED_VALUE_PREFIX + toBase64(combined);
+    }
+  }, new WeakSet());
 
   return {
     data: cloned,
-    fieldCount: clonedFields.length,
+    fieldCount,
     encryption: {
       version: BACKUP_ENCRYPTION_VERSION,
       algorithm: 'AES-256-GCM',
@@ -242,7 +353,7 @@ export async function encryptBackupData<T>(
       iterations,
       salt: toBase64(salt),
       iv: '',
-      fieldCount: clonedFields.length
+      fieldCount
     }
   };
 }
@@ -290,26 +401,6 @@ export async function decryptBackupData<T>(
   } catch (error) {
     throw new BackupDecryptError('corrupted', error instanceof Error ? error.message : String(error));
   }
-  const encryptedFields: { holder: Record<string, any>; key: string }[] = [];
-  const visited = new WeakSet<object>();
-
-  const walk = (value: unknown): void => {
-    if (Array.isArray(value)) {
-      if (visited.has(value)) return;
-      visited.add(value);
-      for (const item of value) walk(item);
-      return;
-    }
-    if (!isRecord(value) || visited.has(value)) return;
-    visited.add(value);
-    for (const [key, child] of Object.entries(value)) {
-      if (isEncryptedValue(child)) encryptedFields.push({ holder: value, key });
-      // 嵌套加密包自带 salt，外层 key 解不开；必须整块跳过，否则会把整份 payload
-      // 判成「口令错误」（密钥库记录就是这么被误伤的）
-      else if (!isNestedEncryptedPackage(child)) walk(child);
-    }
-  };
-  walk(cloned);
 
   let key: CryptoKey;
   try {
@@ -319,25 +410,28 @@ export async function decryptBackupData<T>(
   }
 
   const crypto = getCrypto();
-  for (const { holder, key: fieldKey } of encryptedFields) {
-    const raw = String(holder[fieldKey]).slice(ENCRYPTED_VALUE_PREFIX.length);
-    try {
-      const combined = fromBase64(raw);
-      if (combined.length <= IV_BYTES) throw new Error('密文长度无效');
-      const iv = combined.slice(0, IV_BYTES);
-      const ciphertext = combined.slice(IV_BYTES);
-      const plain = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: iv as BufferSource },
-        key,
-        ciphertext as BufferSource
-      );
-      holder[fieldKey] = decoder.decode(plain);
-    } catch (error) {
-      throw new BackupDecryptError('wrong-password', error instanceof Error ? error.message : String(error));
+  const decryptedCount = await walkAndTransform(cloned, {
+    match: (_field, child) => isEncryptedValue(child),
+    transform: async (value) => {
+      const raw = value.slice(ENCRYPTED_VALUE_PREFIX.length);
+      try {
+        const combined = fromBase64(raw);
+        if (combined.length <= IV_BYTES) throw new Error('密文长度无效');
+        const iv = combined.slice(0, IV_BYTES);
+        const ciphertext = combined.slice(IV_BYTES);
+        const plain = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: iv as BufferSource },
+          key,
+          ciphertext as BufferSource
+        );
+        return decoder.decode(plain);
+      } catch (error) {
+        throw new BackupDecryptError('wrong-password', error instanceof Error ? error.message : String(error));
+      }
     }
-  }
+  }, new WeakSet());
 
-  if (typeof encryption.fieldCount === 'number' && encryption.fieldCount !== encryptedFields.length) {
+  if (typeof encryption.fieldCount === 'number' && encryption.fieldCount !== decryptedCount) {
     throw new BackupDecryptError('corrupted', '备份里的加密字段数量与记录不一致');
   }
   return cloned;

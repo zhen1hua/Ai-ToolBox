@@ -665,6 +665,29 @@ Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: tr
 
 实测（最小化窗口 → 写剪贴板 → 弹窗出现）从 5 秒级降到 **约 0.2 秒**。
 
+### 11.8 「字段名敏感」判不到 JSON 字符串容器，密钥会明文躺在备份里
+
+**现象**：设置表里 `type: 'object' | 'array'` 的行，`value` 是 `JSON.stringify` 后的字符串
+（`AppSettingsService.setJsonValue` 就是这么写的）。备份加密与无口令降级都只看**字段名**，
+`value` 不在名单里 → 里面的 `password` / `apiKey` 既不被加密，也不会被摘除，
+网盘备份里就是一串明文 JSON。
+
+**根因**：遍历器把「字符串」一律当成不透明标量，只比较 key 的名字，不看内容格式。
+
+**正确做法**：把这种行当成容器显式识别，解析 → 递归处理 → 再序列化回写。
+判定要收得很紧，否则会误改「内容像 JSON 的普通文本」（提示词正文）：
+
+1. 字段名必须是 `value`，同一层还要有 `type` 且为 `object` / `array`；
+2. 首字符是 `{` / `[`，`JSON.parse` 成功，且解析结果形状与 `type` 一致。
+
+`parseJsonContainerValue()`（`@shared/backup-crypto`）是这个判定的单一事实源，
+加密、解密、`stripBackupCredentials` 三条路径共用；**仅在实际有改动时才重新序列化**，
+没命中的容器保持原格式。`encryption.fieldCount` 要把容器内的字段算进去，
+否则恢复时会报「加密字段数量与记录不一致」。
+
+**尚未覆盖**：`vaultSecretId` 之类的引用字段只在容器内一并摘除，没有独立的迁移逻辑；
+`settings-sync` 不受影响（那边读到的是已经 `JSON.parse` 过的结构化值）。
+
 ## 十二、应用锁（本地密码）
 
 ### 12.1 锁定范围要按「提示词/密钥库」禁用，而不是放行

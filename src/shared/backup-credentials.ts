@@ -9,7 +9,7 @@
  * 加密名单里的字段（apiKey / password / token …）一个不漏地在这里也被摘掉。
  */
 
-import { SENSITIVE_FIELD_NAMES, normalizeFieldName } from './backup-crypto';
+import { SENSITIVE_FIELD_NAMES, normalizeFieldName, parseJsonContainerValue } from './backup-crypto';
 
 /**
  * 除了加密名单里的秘密值，`vaultSecretId` 也必须摘掉。
@@ -52,6 +52,7 @@ export function stripBackupCredentials<T>(data: T): StrippedBackupCredentials<T>
   }
 
   let omitted = 0;
+  let changed = 0;
   const visited = new WeakSet<object>();
 
   const walk = (value: unknown): void => {
@@ -73,6 +74,16 @@ export function stripBackupCredentials<T>(data: T): StrippedBackupCredentials<T>
           omitted += 1;
         }
         delete value[field];
+        changed += 1;
+        continue;
+      }
+      // 设置表里 type=object/array 的 JSON 字符串：里面的 password 同样是明文，
+      // 只按字段名删会整串漏掉，所以解析 → 递归摘除 → 有改动才序列化回写。
+      const container = parseJsonContainerValue(value, field, child);
+      if (container !== undefined) {
+        const changedBefore = changed;
+        walk(container);
+        if (changed > changedBefore) value[field] = JSON.stringify(container);
         continue;
       }
       walk(child);
