@@ -74,10 +74,17 @@ import {
   resolveSafeStorage
 } from './storage-config-secrets';
 import { DataManagementService } from '../data/data-management-service';
+import { backupPasswordService } from '../data/backup-password-service';
 import {
   createBackupPayload,
   parseBackupPayload
 } from '@shared/backup-integrity';
+import {
+  BackupDecryptError,
+  readBackupEncryption
+} from '@shared/backup-crypto';
+import { decryptBackupDataMain } from '../vault/backup-crypto-node';
+import { sealCloudBackupData } from './cloud-backup-encryption';
 
 /**
  * 保存存储配置前连不上存储。界面按 errorCode 用「测试连接」同一套说明告诉用户怎么改，
@@ -421,12 +428,17 @@ export class CloudBackupManager {
         const timestamp = new Date().toISOString();
         const backupName = `backup-${timestamp.split('T')[0]}-${backupId.substring(0, 8)}`;
         
+        // 上传前封印：能加密就按应用锁口令加密，没口令就摘掉凭据字段 —— 云备份文件
+        // 是放在网盘上的，绝不能让明文 API Key / 数据库密码跟着上传（见 cloud-backup-encryption）
+        const sealed = await sealCloudBackupData(backupDataToWrite);
+
         const localBackup = createBackupPayload({
           id: backupId,
           name: backupName,
           description: normalizedOptions?.description || '云端备份',
           createdAt: timestamp,
-          data: backupDataToWrite,
+          data: sealed.data,
+          encryption: sealed.encryption,
           backupType: normalizedOptions?.backupType,
           trigger: normalizedOptions?.trigger,
           deviceId: normalizedOptions?.deviceId,
@@ -440,6 +452,8 @@ export class CloudBackupManager {
           success: true,
           message: CONSTANTS.SUCCESS_MESSAGES.BACKUP_CREATED,
           backupInfo: cloudBackup,
+          // 无口令降级：这份备份里没有密钥，界面要明确告诉用户
+          ...(sealed.credentialsOmitted > 0 ? { credentialsOmitted: sealed.credentialsOmitted } : {}),
         };
       } catch (error) {
         this.debugError(CONSTANTS.LOG_MESSAGES.CREATE_BACKUP_FAILED, error);
@@ -460,10 +474,21 @@ export class CloudBackupManager {
         const provider = this.createProvider(config);
         const backupFile = await this.findBackupFile(provider, config, backupId);
         const backupInfo = await this.readBackupData(provider, backupFile);
-        // 备份已经下载下来，之后的失败都发生在写入本机数据时
+
+        // 解密发生在写本机之前：这一步失败不涉及任何本机数据，不能报成「本机写入失败」
+        const encryption = readBackupEncryption(backupInfo);
+        const plainData = encryption
+          ? decryptBackupDataMain(
+            backupInfo.data,
+            (await backupPasswordService.getPassword()) ?? '',
+            encryption
+          )
+          : backupInfo.data;
+
+        // 备份已经下载并解开，之后的失败都发生在写入本机数据时
         localFailure = true;
-        await this.restoreBackupData(backupInfo);
-        
+        await this.restoreBackupData(backupInfo, plainData);
+
         return {
           success: true,
           message: CONSTANTS.SUCCESS_MESSAGES.BACKUP_RESTORED,
@@ -475,10 +500,14 @@ export class CloudBackupManager {
         };
       } catch (error) {
         this.debugError(CONSTANTS.LOG_MESSAGES.RESTORE_BACKUP_FAILED, error);
+        const decryptCode = error instanceof BackupDecryptError ? error.code : undefined;
         return {
           success: false,
-          message: '恢复云端备份失败',
+          message: decryptCode === 'password-required'
+            ? '这份云端备份已加密，请先解锁应用锁后再恢复'
+            : '恢复云端备份失败',
           error: this.getErrorMessage(error),
+          ...(decryptCode ? { code: decryptCode } : {}),
           ...(localFailure ? { localFailure } : {}),
         };
       }
@@ -961,15 +990,17 @@ export class CloudBackupManager {
 
   /**
    * 恢复备份数据
-   * @param backupInfo 备份信息
+   * @param backupInfo 云端拿到的原文（加密备份即密文）
+   * @param data 已解密的业务数据；加密备份由调用方先解好传进来
    */
-  private async restoreBackupData(backupInfo: any): Promise<void> {
+  private async restoreBackupData(backupInfo: any, data: any): Promise<void> {
     // 确保备份目录存在
     await fs.mkdir(this.backupDir, { recursive: true });
-    
+
+    // 落盘的是云端拿到的原文：加密备份在这里就是密文，绝不能把解出来的明文留在本机备份目录
     const localBackupPath = path.join(this.backupDir, `${backupInfo.name}.json`);
     await fs.writeFile(localBackupPath, JSON.stringify(backupInfo, null, 2));
-    
+
     // 通过渲染进程恢复数据
     const mainWindow = BrowserWindow.getAllWindows()[0];
     if (!mainWindow) {
@@ -983,7 +1014,7 @@ export class CloudBackupManager {
             throw new Error('数据库API未初始化');
           }
           const databaseServiceManager = window.databaseAPI.databaseServiceManager;
-          return await databaseServiceManager.replaceAllData(${JSON.stringify(backupInfo.data)});
+          return await databaseServiceManager.replaceAllData(${JSON.stringify(data)});
         } catch (error) {
           return {
             success: false,

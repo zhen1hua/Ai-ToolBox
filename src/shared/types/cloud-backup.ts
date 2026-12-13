@@ -182,6 +182,11 @@ export interface CloudBackupResult {
    * 界面据此不给「检查密码、地址」这类连接方面的建议。
    */
   localFailure?: boolean;
+  /**
+   * 无加密口令时的降级备份：为了不把明文密钥传上云，这些字段已被摘掉。
+   * > 0 时界面必须明确告诉用户「这份备份不含密钥，换机后需重新填写」。
+   */
+  credentialsOmitted?: number;
 }
 
 export interface CloudRestoreResult {
@@ -190,6 +195,13 @@ export interface CloudRestoreResult {
   backupInfo?: CloudBackupInfo;
   error?: string;
   data?: any; // 恢复的备份数据（移动端使用）
+  /**
+   * 加密备份解不开时的原因，界面据此引导用户而不是笼统报错：
+   * - `password-required`：当前没有会话口令（未设应用锁 / 已锁定 / 重启未解锁）
+   * - `wrong-password`：口令与备份不匹配
+   * - `corrupted` / `unsupported-encryption`：备份本身损坏或版本不支持
+   */
+  code?: string;
   /** 同 CloudBackupResult.localFailure */
   localFailure?: boolean;
 } 

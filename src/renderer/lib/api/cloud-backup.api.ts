@@ -190,6 +190,8 @@ export class CloudBackupAPI {
     error?: string;
     /** 失败发生在本机读写数据时，不是连不上存储 */
     localFailure?: boolean;
+    /** 无加密口令时的降级备份：这些字段被摘掉了，界面要提示「不含密钥」 */
+    credentialsOmitted?: number;
   }> {
     const normalizedOptions = typeof options === 'string' ? { description: options } : options;
     if (PlatformDetector.isWeb()) {
@@ -227,6 +229,8 @@ export class CloudBackupAPI {
     message: string;
     backupInfo?: CloudBackupInfo;
     error?: string;
+    /** 加密备份解不开的原因（password-required / wrong-password / corrupted），界面据此引导 */
+    code?: string;
     /** 失败发生在本机读写数据时，不是连不上存储 */
     localFailure?: boolean;
   }> {

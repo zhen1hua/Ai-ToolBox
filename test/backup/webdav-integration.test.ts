@@ -2375,7 +2375,13 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
         const rawPayload = JSON.parse(await fsp.readFile(backupPath, 'utf-8'))
         const parsedPayload = parseBackupPayload(rawPayload)
         expect(parsedPayload.legacy).toBe(false)
-        expect(parsedPayload.data).toEqual(mockExportData)
+        // 没有加密口令时上传的是「摘掉凭据字段」的副本：网盘上不能留明文 API Key
+        expect(JSON.stringify(rawPayload.data)).not.toContain('test-api-key')
+        expect(createResult.credentialsOmitted).toBeGreaterThan(0)
+        // 除凭据外业务数据必须原样带过去，脱敏不能把提示词/分类一起弄丢
+        const expectedStrippedData = JSON.parse(JSON.stringify(mockExportData))
+        for (const config of expectedStrippedData.aiConfigs) delete config.apiKey
+        expect(parsedPayload.data).toEqual(expectedStrippedData)
         expect(rawPayload.schemaVersion).toBe(1)
 
         const backups = await runtime.client.getCloudBackupList(config.id)
@@ -2388,7 +2394,8 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
 
         const restoreResult = await runtime.client.restoreCloudBackup(config.id, createResult.backupInfo!.id)
         expect(restoreResult.success).toBe(true)
-        expect(replaceSpy).toHaveBeenCalledWith(mockExportData)
+        expect(replaceSpy).toHaveBeenCalledTimes(1)
+        expect(replaceSpy.mock.calls[0][0]).toEqual(expectedStrippedData)
 
         replaceSpy.mockClear()
         rawPayload.data.prompts.push({

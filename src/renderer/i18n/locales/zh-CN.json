@@ -331,6 +331,9 @@
     "warning": "警告"
   },
   "dataBackup": {
+    "cloudBackupCredentialsOmitted": "备份已创建，但里面不含密钥（当前没有可用的应用锁口令）。换机恢复后需要重新填写模型密钥。",
+    "restoreNeedsUnlock": "这份云端备份已加密，请先解锁应用锁再恢复。",
+    "restoreNeedsAppLock": "这份云端备份已加密，但本机还没设置应用锁密码，无法解开。请先在设置里设置应用锁。",
     "backupDirectory": "备份保存目录",
     "backupDirectoryNotSet": "未设置（备份已禁用）",
     "backupDirectoryHint": "请先设置非 C 盘的备份目录，然后才能备份或开启自动备份",

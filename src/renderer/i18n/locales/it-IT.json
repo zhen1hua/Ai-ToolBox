@@ -331,6 +331,9 @@
     "warning": "Avviso"
   },
   "dataBackup": {
+    "cloudBackupCredentialsOmitted": "Backup creato senza credenziali (nessuna password di blocco app disponibile). Dopo il ripristino su un altro dispositivo dovrai reinserire le chiavi dei modelli.",
+    "restoreNeedsUnlock": "Questo backup cloud è crittografato. Sblocca prima il blocco app, poi ripristina.",
+    "restoreNeedsAppLock": "Questo backup cloud è crittografato, ma su questo dispositivo non è impostata una password di blocco app. Impostala prima nelle Impostazioni.",
     "backupDirectory": "Cartella di backup",
     "backupDirectoryNotSet": "Non impostata (backup disabilitati)",
     "backupDirectoryHint": "Imposta una cartella di backup fuori dall’unità C prima di eseguire il backup o abilitare quello automatico",

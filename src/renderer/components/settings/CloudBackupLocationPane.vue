@@ -54,6 +54,7 @@ import { CloudBackupAPI } from '@/lib/api/cloud-backup.api';
 import { getCloudStorageConnectionDiagnosis } from '@/lib/services/cloud-sync.service';
 import type { CloudStorageConnectionDiagnosis } from '@/lib/services/cloud-sync.service';
 import { describeCloudBackupFailure } from '@/lib/utils/cloud-backup-feedback';
+import { useAppLock } from '@/composables/useAppLock';
 import { formatDateTime, formatFriendlyDate } from '@/lib/utils/date';
 import type { CloudBackupInfo, CloudStorageConfig } from '@shared/types/cloud-backup';
 
@@ -109,6 +110,19 @@ const refreshCloudBackupList = async () => {
 // 失败只在连不上存储时说出原因（用户能自己处理），其余原因只写日志
 const showFailure = (text: string) => message.error(text, { duration: 6000, closable: true });
 
+// 加密云备份要用应用锁口令解开：没解锁时直接把解锁面板拉起来，别让用户对着「恢复失败」猜
+const { status: appLockStatus, requestUnlock } = useAppLock();
+
+const promptUnlockForRestore = () => {
+    message.warning(
+        appLockStatus.value.hasPassword
+            ? t('dataBackup.restoreNeedsUnlock')
+            : t('dataBackup.restoreNeedsAppLock'),
+        { duration: 8000, closable: true }
+    );
+    if (appLockStatus.value.hasPassword) requestUnlock('vault');
+};
+
 const createCloudBackup = async () => {
     if (loading.create) return;
     loading.create = true;
@@ -125,6 +139,10 @@ const createCloudBackup = async () => {
             return;
         }
         message.success(t('dataBackup.createCloudBackupSuccess'));
+        // 没有加密口令时备份里没有密钥，必须当场说清楚，否则换机会以为备份是完整的
+        if (result.credentialsOmitted) {
+            message.warning(t('dataBackup.cloudBackupCredentialsOmitted'), { duration: 8000, closable: true });
+        }
         await loadCloudBackupList();
     } catch (error) {
         console.error('创建云端备份失败:', error);
@@ -138,6 +156,11 @@ const restoreCloudBackup = async (backupId: string) => {
         const result = await CloudBackupAPI.restoreCloudBackup(props.config.id, backupId);
         if (!result.success) {
             console.warn('恢复云端备份失败:', result.error || result.message);
+            // 加密备份解不开：这不是「恢复失败」而是「还没解锁」，给的是操作路径不是错误详情
+            if (result.code === 'password-required') {
+                promptUnlockForRestore();
+                return;
+            }
             // 恢复在替换本机数据之前失败，或者替换本身失败后整体回滚：本机数据都没有变
             showFailure(describeCloudBackupFailure(t('dataBackup.restoreFailed'), result.error, {
                 localFailure: result.localFailure,

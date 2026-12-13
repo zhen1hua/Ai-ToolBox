@@ -331,6 +331,9 @@
     "warning": "Warning"
   },
   "dataBackup": {
+    "cloudBackupCredentialsOmitted": "Backup created without credentials (no app lock password available). You will need to re-enter model keys after restoring on another device.",
+    "restoreNeedsUnlock": "This cloud backup is encrypted. Unlock the app lock first, then restore.",
+    "restoreNeedsAppLock": "This cloud backup is encrypted, but no app lock password is set on this device. Set one in Settings first.",
     "backupDirectory": "Backup folder",
     "backupDirectoryNotSet": "Not set (backups disabled)",
     "backupDirectoryHint": "Set a backup folder outside drive C before backing up or enabling automatic backups",

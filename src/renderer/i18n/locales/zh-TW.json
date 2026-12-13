@@ -331,6 +331,9 @@
     "warning": "警告"
   },
   "dataBackup": {
+    "cloudBackupCredentialsOmitted": "備份已建立，但裡面不含密鑰（目前沒有可用的應用鎖密碼）。換機還原後需要重新填寫模型密鑰。",
+    "restoreNeedsUnlock": "這份雲端備份已加密，請先解鎖應用鎖再還原。",
+    "restoreNeedsAppLock": "這份雲端備份已加密，但本機還沒設定應用鎖密碼，無法解開。請先在設定裡設定應用鎖。",
     "backupDirectory": "備份儲存目錄",
     "backupDirectoryNotSet": "未設定（備份已停用）",
     "backupDirectoryHint": "請先設定非 C 碟的備份目錄，才能備份或開啟自動備份",

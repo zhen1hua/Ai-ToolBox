@@ -15,6 +15,10 @@ import {
   createBackupPayload,
   parseBackupPayload
 } from '@shared/backup-integrity';
+import {
+  BackupDecryptError,
+  readBackupEncryption
+} from '@shared/backup-crypto';
 import type {
   CloudSyncManifest,
   CloudSyncManifestSaveOptions,
@@ -37,6 +41,7 @@ import type {
   CloudSyncV2StoredObjectInfo
 } from '@shared/cloud-sync-v2-repository';
 import { DatabaseServiceManager } from './database-manager.service';
+import { sealCloudBackupData, unsealCloudBackupData } from './cloud-backup-seal';
 
 const STORAGE_CONFIGS_KEY = 'xiaoma-guohe:web:cloud-storage-configs';
 const databaseService = DatabaseServiceManager.getInstance();
@@ -200,6 +205,7 @@ export class WebCloudBackupService {
     backupInfo?: CloudBackupInfo;
     error?: string;
     localFailure?: boolean;
+    credentialsOmitted?: number;
   }> {
     // 读本机数据失败和连不上存储分开报，界面只对后者给出连接方面的建议
     let localFailure = false;
@@ -220,12 +226,18 @@ export class WebCloudBackupService {
       const id = this.createId();
       const name = `${CLOUD_BACKUP_FILE_PREFIX}${createdAt.split('T')[0]}-${id.slice(0, 8)}`;
       const fileName = `${CLOUD_BACKUP_FILE_PREFIX}${id}${CLOUD_BACKUP_FILE_EXTENSION}`;
+
+      // 与桌面端同一套规则：有口令就加密，没口令就摘掉凭据字段 —— WebDAV 上的备份文件
+      // 谁拿到都能下载，不能留明文 API Key（见 cloud-backup-seal）
+      const sealed = await sealCloudBackupData(backupDataToWrite);
+
       const backupData = createBackupPayload({
         id,
         name,
         description: normalizedOptions?.description || 'Web 端云端备份',
         createdAt,
-        data: backupDataToWrite,
+        data: sealed.data,
+        encryption: sealed.encryption,
         backupType: normalizedOptions?.backupType,
         trigger: normalizedOptions?.trigger,
         deviceId: normalizedOptions?.deviceId,
@@ -241,7 +253,8 @@ export class WebCloudBackupService {
       return {
         success: true,
         message: '云端备份创建成功',
-        backupInfo
+        backupInfo,
+        ...(sealed.credentialsOmitted > 0 ? { credentialsOmitted: sealed.credentialsOmitted } : {})
       };
     } catch (error) {
       return {
@@ -258,6 +271,7 @@ export class WebCloudBackupService {
     message: string;
     backupInfo?: CloudBackupInfo;
     error?: string;
+    code?: string;
     localFailure?: boolean;
   }> {
     let localFailure = false;
@@ -274,9 +288,16 @@ export class WebCloudBackupService {
       }
 
       const parsedBackup = parseBackupPayload(backupData);
-      // 备份已经下载下来，之后的失败都发生在写入本机数据时
+
+      // 解密在写本机之前：这一步失败不涉及任何本机数据，不能报成「写入本地数据失败」
+      const plainData = await unsealCloudBackupData(
+        parsedBackup.data,
+        readBackupEncryption(backupData)
+      );
+
+      // 备份已经下载并解开，之后的失败都发生在写入本机数据时
       localFailure = true;
-      const importResult = await databaseService.replaceAllData(parsedBackup.data);
+      const importResult = await databaseService.replaceAllData(plainData);
       if (!importResult.success) {
         throw new Error(importResult.error || importResult.message || '写入本地数据失败');
       }
@@ -287,10 +308,14 @@ export class WebCloudBackupService {
         backupInfo
       };
     } catch (error) {
+      const decryptCode = error instanceof BackupDecryptError ? error.code : undefined;
       return {
         success: false,
-        message: '云端备份恢复失败',
+        message: decryptCode === 'password-required'
+          ? '这份云端备份已加密，请先解锁应用锁后再恢复'
+          : '云端备份恢复失败',
         error: this.formatError(error),
+        ...(decryptCode ? { code: decryptCode } : {}),
         ...(localFailure ? { localFailure } : {})
       };
     }

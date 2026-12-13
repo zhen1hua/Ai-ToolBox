@@ -66,7 +66,7 @@ export class BackupDecryptError extends Error {
  * 需要加密的字段名（全部小写、无下划线，和 normalizeFieldName 的归一化结果一致）。
  * 只匹配字段名，不匹配内容，避免误伤普通文本。
  */
-const SENSITIVE_FIELD_NAMES = new Set<string>([
+export const SENSITIVE_FIELD_NAMES = new Set<string>([
   'apikey', 'secretkey', 'accesskeyid', 'accesskeysecret',
   'accesstoken', 'refreshtoken', 'authorization',
   'token', 'password', 'passphrase'
@@ -88,7 +88,7 @@ function isRecord(value: unknown): value is Record<string, any> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function normalizeFieldName(name: string): string {
+export function normalizeFieldName(name: string): string {
   // 字段名大小写、下划线风格都归一化，覆盖 apiKey / api_key / APIKEY
   return name.toLowerCase().replace(/[-_]/g, '');
 }

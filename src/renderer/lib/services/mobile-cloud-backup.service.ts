@@ -58,6 +58,11 @@ import {
   createBackupPayload,
   parseBackupPayload
 } from '@shared/backup-integrity'
+import {
+  BackupDecryptError,
+  readBackupEncryption
+} from '@shared/backup-crypto'
+import { sealCloudBackupData, unsealCloudBackupData } from './cloud-backup-seal'
 import type {
   CloudSyncV2ObjectStorageAdapter,
   CloudSyncV2ObjectWriteOptions,
@@ -1874,12 +1879,18 @@ export class MobileCloudBackupService {
       const backupName = `backup-${timestamp.split('T')[0]}-${backupId.substring(0, 8)}`
 
       const normalizedOptions = typeof options === 'string' ? { description: options } : options
+
+      // 上传前封印：有口令按字段加密，没口令摘掉凭据字段 —— 与桌面端 / Web 端同一规则，
+      // 云备份文件放在 WebDAV / iCloud 上，不能留明文 API Key（见 cloud-backup-seal）
+      const sealed = await sealCloudBackupData(data)
+
       const backupData = createBackupPayload({
         id: backupId,
         name: backupName,
         description: normalizedOptions?.description || '移动端云端备份',
         createdAt: timestamp,
-        data,
+        data: sealed.data,
+        encryption: sealed.encryption,
         backupType: normalizedOptions?.backupType,
         trigger: normalizedOptions?.trigger,
         deviceId: normalizedOptions?.deviceId,
@@ -1890,17 +1901,23 @@ export class MobileCloudBackupService {
       // 文件名使用完整的 backup-{id}.json 格式
       const fileName = `backup-${backupId}.json`
 
+      let created: CloudBackupResult
       if (config.type === 'webdav') {
-        return await this.createWebDAVBackup(config as any, fileName, jsonString, backupData)
+        created = await this.createWebDAVBackup(config as any, fileName, jsonString, backupData)
       } else if (config.type === 'icloud') {
-        return await this.createICloudBackup(config as any, fileName, jsonString, backupData)
+        created = await this.createICloudBackup(config as any, fileName, jsonString, backupData)
+      } else {
+        return {
+          success: false,
+          message: '不支持的存储类型',
+          error: '不支持的存储类型'
+        }
       }
 
-      return {
-        success: false,
-        message: '不支持的存储类型',
-        error: '不支持的存储类型'
-      }
+      // 无口令降级：这份备份里没有密钥，界面要明确告诉用户
+      return sealed.credentialsOmitted > 0 && created.success
+        ? { ...created, credentialsOmitted: sealed.credentialsOmitted }
+        : created
     } catch (error) {
       this.debugLog('创建云端备份失败:', error)
       return {
@@ -2106,10 +2123,14 @@ export class MobileCloudBackupService {
       }
     } catch (error) {
       this.debugLog('恢复云端备份失败:', error)
+      const decryptCode = error instanceof BackupDecryptError ? error.code : undefined
       return {
         success: false,
-        message: '恢复云端备份失败',
-        error: error instanceof Error ? error.message : '未知错误'
+        message: decryptCode === 'password-required'
+          ? '这份云端备份已加密，请先解锁应用锁后再恢复'
+          : '恢复云端备份失败',
+        error: error instanceof Error ? error.message : '未知错误',
+        ...(decryptCode ? { code: decryptCode } : {})
       }
     }
   }
@@ -2150,11 +2171,11 @@ export class MobileCloudBackupService {
       }
 
       // CapacitorHttp 可能返回字符串或对象
-      let backupData
+      let parsedBackup
       if (typeof response.data === 'string') {
-        backupData = parseBackupPayload(JSON.parse(response.data)).payload
+        parsedBackup = parseBackupPayload(JSON.parse(response.data))
       } else if (typeof response.data === 'object') {
-        backupData = parseBackupPayload(response.data).payload
+        parsedBackup = parseBackupPayload(response.data)
       } else {
         return {
           success: false,
@@ -2163,11 +2184,17 @@ export class MobileCloudBackupService {
         }
       }
 
+      // 加密备份先解开再交给上层写库：解不开就让错误冒上去，绝不把密文写进本机
+      const plainData = await unsealCloudBackupData(
+        parsedBackup.data,
+        readBackupEncryption(parsedBackup.payload)
+      )
+
       return {
         success: true,
         message: '云端备份恢复成功',
         backupInfo: backup,
-        data: backupData.data
+        data: plainData
       }
     } catch (error) {
       this.debugLog('恢复 WebDAV 备份失败:', error)
@@ -2208,13 +2235,19 @@ export class MobileCloudBackupService {
         encoding: Encoding.UTF8
       })
 
-      const backupData = parseBackupPayload(JSON.parse(result.data as string)).payload
+      const parsedBackup = parseBackupPayload(JSON.parse(result.data as string))
+
+      // 加密备份先解开再交给上层写库（同 WebDAV 路径）
+      const plainData = await unsealCloudBackupData(
+        parsedBackup.data,
+        readBackupEncryption(parsedBackup.payload)
+      )
 
       return {
         success: true,
         message: '云端备份恢复成功',
         backupInfo: backup,
-        data: backupData.data
+        data: plainData
       }
     } catch (error) {
       this.debugLog('恢复 iCloud 备份失败:', error)

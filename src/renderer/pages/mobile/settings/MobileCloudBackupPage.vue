@@ -176,6 +176,10 @@ const createBackup = async () => {
       return
     }
     await showToast(t('dataBackup.createCloudBackupSuccess'))
+    // 没有加密口令时备份里没有密钥，必须当场说清楚，否则换机会以为备份是完整的
+    if (result.credentialsOmitted) {
+      await showToast(t('dataBackup.cloudBackupCredentialsOmitted'), 'warning')
+    }
     await loadBackups()
   } catch (error) {
     console.error('创建云端备份失败:', error)
@@ -200,6 +204,11 @@ const restoreBackup = async (backup: CloudBackupInfo) => {
 
     if (!result.success) {
       console.warn('恢复云端备份失败:', result.error || result.message)
+      // 加密备份解不开：这不是「恢复失败」而是「还没解锁」，给的是操作路径不是错误详情
+      if (result.code === 'password-required') {
+        await showToast(t('dataBackup.restoreNeedsUnlock'), 'warning')
+        return
+      }
       // 恢复在替换本机数据之前失败，或者替换本身失败后整体回滚：本机数据都没有变
       await showToast(describeCloudBackupFailure(t('dataBackup.restoreFailed'), result.error, {
         localFailure: result.localFailure,
