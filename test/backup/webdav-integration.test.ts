@@ -7,7 +7,8 @@
 
 // @vitest-environment node
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
+import { webcrypto } from 'node:crypto'
 import { JSDOM } from 'jsdom'
 import fsp from 'fs/promises'
 import path from 'path'
@@ -68,6 +69,7 @@ vi.mock('@capacitor/core', () => ({
 
 import { MobileCloudBackupService } from '~/lib/services/mobile-cloud-backup.service'
 import { WebCloudBackupService } from '~/lib/services/web-cloud-backup.service'
+import { backupPasswordService } from '~/lib/services/backup-password.service'
 import { DatabaseServiceManager } from '~/lib/services/database-manager.service'
 import { WebDAVProvider } from '../../src/main/cloud/webdav-provider'
 import { CloudSyncService } from '~/lib/services/cloud-sync.service'
@@ -2417,6 +2419,185 @@ describe('WebDAV 集成测试（真实 HTTP 服务器）', () => {
         } finally {
           warnSpy.mockRestore()
         }
+      } finally {
+        exportSpy.mockRestore()
+        replaceSpy.mockRestore()
+        await runtime.close()
+      }
+    })
+  })
+
+  // ----------------------------------------------------------------
+  // 5.5 加密口令路径（Web 端 / 渲染层）
+  //
+  // 上面的 web 备份用例跑的是「没有口令 → 摘掉凭据」的降级路径：
+  // node 环境里 window 不存在，渲染层的 getLocalPassword() 恒为 null。
+  // 这一段把口令放进会话，验证真正的主路径：上传的是密文，恢复用同一口令
+  // 还原出 API Key；口令缺失 / 不一致时界面能拿到明确的 code。
+  // ----------------------------------------------------------------
+
+  describe('云备份加密往返（Web 端）', () => {
+    const WEB_API_KEY_SECRET = 'sk-live-web-seal-001'
+    const WEB_SETTINGS_SECRET = 'db-legacy-web-001'
+    const WEB_PASSWORD = 'web-seal-password'
+
+    const createSealedBackupData = () => ({
+      ...mockExportData,
+      aiConfigs: [{ ...mockExportData.aiConfigs[0], apiKey: WEB_API_KEY_SECRET }],
+      settings: [
+        { key: 'theme', value: 'dark', type: 'string', description: 'theme setting' },
+        // 历史 / 导入数据里可能夹带凭据字段，凭据规则只看字段名
+        { key: 'legacy.db', value: '{"host":"10.0.0.5"}', type: 'object', description: '', password: WEB_SETTINGS_SECRET }
+      ]
+    })
+
+    const createRuntime = async (subDir: string) => {
+      const config = {
+        id: `cfg-web-seal-${subDir}`,
+        name: 'Web Seal WebDAV',
+        type: 'webdav',
+        enabled: true,
+        url: `${server.baseUrl}/${subDir}`,
+        username: USERNAME,
+        password: PASSWORD,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+      return { config, runtime: await createWebBackendCloudSyncClient(config) }
+    }
+
+    beforeEach(async () => {
+      // 加密走 WebCrypto；全局 setup 注入的假 crypto 只有 getRandomValues
+      Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true })
+      await backupPasswordService.clearPassword()
+    })
+
+    afterEach(async () => {
+      await backupPasswordService.clearPassword()
+    })
+
+    it('有口令时网盘上只有密文，恢复用同一口令还原 API Key', async () => {
+      const subDir = `web-seal-${Date.now()}`
+      const { config, runtime } = await createRuntime(subDir)
+      const exportSpy = vi.spyOn(DatabaseServiceManager.prototype, 'exportAllDataForBackup').mockResolvedValue({
+        success: true,
+        message: 'ok',
+        data: createSealedBackupData()
+      } as any)
+      const replaceSpy = vi.spyOn(DatabaseServiceManager.prototype, 'replaceAllData').mockResolvedValue({
+        success: true,
+        message: 'restored'
+      } as any)
+
+      try {
+        await backupPasswordService.setPassword(WEB_PASSWORD)
+        const created = await runtime.client.createCloudBackup(config.id, 'Web 端加密备份')
+        expect(created.success).toBe(true)
+        expect(created.credentialsOmitted).toBeUndefined()
+
+        const backupPath = path.join(
+          server.rootDir,
+          subDir,
+          'xiaoma-guohe-Backup',
+          path.basename(created.backupInfo!.cloudPath!)
+        )
+        const rawText = await fsp.readFile(backupPath, 'utf-8')
+        expect(rawText).not.toContain(WEB_API_KEY_SECRET)
+        expect(rawText).not.toContain(WEB_SETTINGS_SECRET)
+        expect(rawText).toContain('enc:v1:')
+
+        const rawPayload = JSON.parse(rawText)
+        expect(rawPayload.encryption).toMatchObject({ version: 1, algorithm: 'AES-256-GCM', fieldCount: 2 })
+        // 加密只替换字段值，提示词等业务数据照常带过去
+        expect(rawPayload.data.prompts[0].title).toBe(mockExportData.prompts[0].title)
+
+        const restored = await runtime.client.restoreCloudBackup(config.id, created.backupInfo!.id)
+        expect(restored.success).toBe(true)
+        expect(replaceSpy).toHaveBeenCalledTimes(1)
+        const restoredData = replaceSpy.mock.calls[0][0] as any
+        expect(restoredData.aiConfigs[0].apiKey).toBe(WEB_API_KEY_SECRET)
+        expect(restoredData.settings.find((row: any) => row.key === 'legacy.db')).toMatchObject({
+          password: WEB_SETTINGS_SECRET
+        })
+      } finally {
+        exportSpy.mockRestore()
+        replaceSpy.mockRestore()
+        await runtime.close()
+      }
+    })
+
+    it('恢复时没有口令报 password-required、口令不对报 wrong-password', async () => {
+      const subDir = `web-seal-code-${Date.now()}`
+      const { config, runtime } = await createRuntime(subDir)
+      const exportSpy = vi.spyOn(DatabaseServiceManager.prototype, 'exportAllDataForBackup').mockResolvedValue({
+        success: true,
+        message: 'ok',
+        data: createSealedBackupData()
+      } as any)
+      const replaceSpy = vi.spyOn(DatabaseServiceManager.prototype, 'replaceAllData').mockResolvedValue({
+        success: true,
+        message: 'restored'
+      } as any)
+
+      try {
+        await backupPasswordService.setPassword(WEB_PASSWORD)
+        const created = await runtime.client.createCloudBackup(config.id, 'Web 端加密备份')
+        expect(created.success).toBe(true)
+
+        await backupPasswordService.clearPassword()
+        const missing = await runtime.client.restoreCloudBackup(config.id, created.backupInfo!.id)
+        expect(missing.success).toBe(false)
+        expect(missing.code).toBe('password-required')
+
+        await backupPasswordService.setPassword('another-password')
+        const wrong = await runtime.client.restoreCloudBackup(config.id, created.backupInfo!.id)
+        expect(wrong.success).toBe(false)
+        expect(wrong.code).toBe('wrong-password')
+
+        // 解不开就绝不写本机
+        expect(replaceSpy).not.toHaveBeenCalled()
+      } finally {
+        exportSpy.mockRestore()
+        replaceSpy.mockRestore()
+        await runtime.close()
+      }
+    })
+
+    it('没有口令时 settings 行里的凭据也会被摘掉并计数', async () => {
+      const subDir = `web-strip-settings-${Date.now()}`
+      const { config, runtime } = await createRuntime(subDir)
+      const exportSpy = vi.spyOn(DatabaseServiceManager.prototype, 'exportAllDataForBackup').mockResolvedValue({
+        success: true,
+        message: 'ok',
+        data: createSealedBackupData()
+      } as any)
+      const replaceSpy = vi.spyOn(DatabaseServiceManager.prototype, 'replaceAllData').mockResolvedValue({
+        success: true,
+        message: 'restored'
+      } as any)
+
+      try {
+        const created = await runtime.client.createCloudBackup(config.id, 'Web 端无口令备份')
+        expect(created.success).toBe(true)
+        expect(created.credentialsOmitted).toBe(2)
+
+        const backupPath = path.join(
+          server.rootDir,
+          subDir,
+          'xiaoma-guohe-Backup',
+          path.basename(created.backupInfo!.cloudPath!)
+        )
+        const rawPayload = JSON.parse(await fsp.readFile(backupPath, 'utf-8'))
+        expect(rawPayload.encryption).toBeUndefined()
+        const parsed = parseBackupPayload(rawPayload)
+        expect(parsed.data.aiConfigs[0]).not.toHaveProperty('apiKey')
+        const legacySetting = parsed.data.settings.find((row: any) => row.key === 'legacy.db')
+        expect(legacySetting).not.toHaveProperty('password')
+        expect(legacySetting).toMatchObject({ value: '{"host":"10.0.0.5"}' })
+
+        const restored = await runtime.client.restoreCloudBackup(config.id, created.backupInfo!.id)
+        expect(restored.success).toBe(true)
+        expect(replaceSpy.mock.calls[0][0]).toEqual(parsed.data)
       } finally {
         exportSpy.mockRestore()
         replaceSpy.mockRestore()
