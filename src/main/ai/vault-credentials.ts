@@ -27,8 +27,19 @@ export const VAULT_CREDENTIAL_ERROR = 'VAULT_CREDENTIAL_UNAVAILABLE'
 
 export class VaultCredentialError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options)
+    super(message)
     this.name = 'VaultCredentialError'
+    // 主进程的 tsconfig 是 target ES2015，Error 构造函数的 options 参数（ES2022 的
+    // error.cause）在这里不合法，只能自己挂上去。用 defineProperty 保证不可枚举，
+    // 与原生 cause 行为一致（JSON 序列化日志时不会凭空多一个字段）。
+    if (options && 'cause' in options) {
+      Object.defineProperty(this, 'cause', {
+        value: options.cause,
+        enumerable: false,
+        writable: true,
+        configurable: true
+      })
+    }
   }
 }
 
