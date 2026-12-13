@@ -2264,7 +2264,7 @@
       "enableDesc": "Se attivo, prompt e vault richiedono lo sblocco prima dell’uso",
       "enableHint": "Scegli una password. L’app la richiederà anche dopo la configurazione di un modello.",
       "duration": "Richiedi la password dopo",
-      "durationDesc": "Per quanto tempo uno sblocco resta valido",
+      "durationDesc": "Per quanto tempo uno sblocco resta valido. In questa finestra la passphrase di sincronizzazione viene salvata su questa macchina con la crittografia di sistema (leggibile dallo stesso account); impostandola a 0 serve a ogni avvio e non viene salvata",
       "changePassword": "Cambia password",
       "changePasswordDesc": "Richiede la password attuale",
       "changePasswordAction": "Cambia",

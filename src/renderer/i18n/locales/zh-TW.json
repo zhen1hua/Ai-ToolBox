@@ -2264,7 +2264,7 @@
       "enableDesc": "開啟後，提示詞與密鑰庫需解鎖後才能使用",
       "enableHint": "設定一個密碼。設定大模型後系統也會要求你設定。",
       "duration": "免輸密碼時長",
-      "durationDesc": "輸入一次密碼後，多長時間內不再要求輸入",
+      "durationDesc": "輸入一次密碼後，多長時間內不再要求輸入。有效期內同步口令會以系統加密保存在本機（同一系統帳戶可解密）；設為 0 則每次啟動都要輸入、不保存",
       "changePassword": "修改密碼",
       "changePasswordDesc": "需要先驗證目前密碼",
       "changePasswordAction": "修改",

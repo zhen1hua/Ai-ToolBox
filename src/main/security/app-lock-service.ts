@@ -12,7 +12,10 @@
  * - 没有短信/邮箱，找回只靠设置密码时生成的恢复码；恢复码用一次即换新。
  *   恢复码也丢了，只能「重置应用锁」——渲染层会同时清掉 AI 配置里的密钥
  *   和密钥库的密钥值，避免「重置 = 零成本绕过」。
- * - 会话解锁状态只保留在内存里：进程重启即重新上锁。
+ * - 「输一次管多久」只按 lastUnlockAt 判定：重启后仍在有效期内仍视为已解锁。
+ * - 会话口令在免输期内会以系统加密存一份到 app-lock-session.dat
+ *   （见 session-secret-store），让「一天输一次」也覆盖重启后的加密同步。
+ *   系统加密不可用、或免输时长设为 0 时不落盘，行为退回纯内存。
  */
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
@@ -27,6 +30,12 @@ import {
 import type { AppLockActionResult, AppLockStatus } from '@shared/types/app-lock'
 import { getPasswordEncryptionUnavailableReason, resolveSafeStorage } from '../cloud/storage-config-secrets'
 import { machineId } from '../electron/machine-id'
+import {
+  clearSessionSecret,
+  loadSessionSecret,
+  saveSessionSecret,
+  type SessionSecretStoreOptions
+} from './session-secret-store'
 
 const DATA_FILE = 'app-lock.dat'
 const SKIPPED_FILE = 'app-lock-skipped.flag'
@@ -113,24 +122,33 @@ export class AppLockService {
   private sessionUnlocked = false
 
   /**
-   * 解锁会话里的主口令（内存缓存，绝不写盘）。
+   * 解锁会话里的主口令（内存缓存）。
    *
    * 这是「一个口令两用」的关键：应用锁密码既是本地门禁，也是密钥库跨设备
-   * 同步、加密备份的端到端加密口令。口令只在 setup / unlock / changePassword /
-   * recover 成功的那一刻进内存，lock / disable / reset / 重启即清除 —— 全程
-   * 不落盘、不可逆，符合「绝无可逆密文」的安全要求。
+   * 同步、加密备份的端到端加密口令。口令在 setup / unlock / changePassword /
+   * recover 成功的那一刻进内存，lock / disable / reset 即清除。
    *
-   * 代价（必然）：重启或锁定后内存无口令，加密类同步/备份要等用户再输一次
-   * 密码才能恢复。这正是「锁着 = 数据不出门」的体现。
+   * 重启后若仍在免输期内，会从 app-lock-session.dat 把口令捞回来
+   * （系统加密保护，过期即删）。撑不到就返回 null，同步暂停并提示重新输入。
    */
   private sessionPassword: string | null = null
 
+  /** 是否已经从磁盘尝试过恢复会话口令；只做一次，避免每轮状态查询都读盘 */
+  private sessionRestoreAttempted = false
+
   /** 取解锁会话缓存的主口令，供备份/同步加密使用；未解锁或已锁定返回 null */
   getSessionPassword(): string | null {
+    // 只在还没尝试过恢复时读盘：锁定状态下每轮同步都会问一次，别每次都去解一遍锁文件
+    if (!this.sessionPassword && !this.sessionRestoreAttempted) {
+      this.restoreSessionPassword(this.readStored())
+    }
     return this.sessionPassword
   }
 
-  constructor(private readonly dir?: string) {}
+  constructor(
+    private readonly dir?: string,
+    private readonly sessionOptions: SessionSecretStoreOptions = {}
+  ) {}
 
   private get filePath(): string {
     return path.join(this.dir ?? app.getPath('userData'), DATA_FILE)
@@ -269,14 +287,55 @@ export class AppLockService {
     return Date.now() < deadline
   }
 
+  /** 会话口令缓存用的参数：目录 + 测试替身 */
+  private sessionStoreOptions(): SessionSecretStoreOptions {
+    return { ...this.sessionOptions, dir: this.dir }
+  }
+
+  /**
+   * 免输期内重启时把口令从磁盘捞回来。
+   *
+   * 只尝试一次：手动锁定会删掉缓存文件，锁后每轮状态查询都去读一遍纯属浪费。
+   * 恢复条件严格对齐 isUnlocked —— 过期、已锁定、免输时长 0 都不恢复，
+   * 也就不会出现「锁了还能解密」的漏洞。
+   */
+  private restoreSessionPassword(stored: StoredLock | null): void {
+    if (this.sessionRestoreAttempted || this.sessionPassword) return
+    this.sessionRestoreAttempted = true
+    if (!stored || !this.isUnlocked(stored)) return
+    const restored = loadSessionSecret(this.sessionStoreOptions())
+    if (restored) this.sessionPassword = restored
+  }
+
+  /**
+   * 把口令写进 / 移出磁盘缓存。
+   * 免输时长 0、没有口令、没有锁文件时一律删除 —— 这三种情况都不该留副本。
+   */
+  private persistSessionPassword(password: string | null, stored: StoredLock | null): void {
+    if (!password || !stored || stored.unlockDurationMinutes <= 0) {
+      clearSessionSecret(this.dir)
+      return
+    }
+    const expiresAt = stored.lastUnlockAt + stored.unlockDurationMinutes * 60_000
+    saveSessionSecret(password, expiresAt, this.sessionStoreOptions())
+  }
+
+  /** 锁定 / 关闭 / 重置：口令既出内存也出磁盘 */
+  private dropSessionPassword(): void {
+    this.sessionPassword = null
+    clearSessionSecret(this.dir)
+  }
+
   private buildStatus(stored: StoredLock | null): AppLockStatus {
+    // 免输期内重启：先把缓存的会话口令捞回来，unlockedForSync 才是真实值
+    this.restoreSessionPassword(stored)
     const hasPassword = stored !== null
     const now = Date.now()
     const cooldownMs = stored && stored.lockedUntil > now ? stored.lockedUntil - now : 0
     return {
       hasPassword,
       unlocked: this.isUnlocked(stored),
-      // 同步口令可用性 = 本会话是否真正输过密码（免输期内重启后 sessionPassword 为空）
+      // 同步口令可用性 = 内存里有口令（本会话输过，或免输期内从磁盘恢复成功）
       unlockedForSync: this.sessionPassword !== null,
       hasRecoveryCode: !!stored?.recovery.hash,
       ...(stored?.updatedAt ? { updatedAt: stored.updatedAt } : {}),
@@ -349,6 +408,8 @@ export class AppLockService {
     this.sessionUnlocked = true
     // 主口令进内存会话：从此刻起，密钥库同步/加密备份可用它做端到端加密
     this.sessionPassword = password
+    // 免输期内允许从磁盘恢复（时长 0 时 persist 内部会直接跳过并删缓存）
+    this.persistSessionPassword(password, stored)
     this.clearSkippedAutoPrompt()
     return { ok: true, status: this.buildStatus(stored), recoveryCode }
   }
@@ -391,13 +452,14 @@ export class AppLockService {
     }
     this.sessionUnlocked = true
     this.sessionPassword = password
+    this.persistSessionPassword(password, next)
     return { ok: true, status: this.buildStatus(next) }
   }
 
   lock(): AppLockStatus {
     this.sessionUnlocked = false
-    // 手动锁定 = 数据不出门：清掉内存口令，加密同步/备份随即暂停
-    this.sessionPassword = null
+    // 手动锁定 = 数据不出门：口令既出内存也出磁盘，加密同步/备份随即暂停
+    this.dropSessionPassword()
     const stored = this.readStored()
     if (stored) {
       // 手动锁定（或快捷键锁定）要立刻生效，所以把持久化的解锁时间一起清掉
@@ -431,6 +493,8 @@ export class AppLockService {
       updatedAt: new Date().toISOString()
     }
     this.writeStored(next)
+    // 时长改短要立刻收紧缓存有效期；改成 0 时 persist 会直接删掉缓存
+    this.persistSessionPassword(this.sessionPassword, next)
     return { ok: true, status: this.buildStatus(next) }
   }
 
@@ -463,6 +527,8 @@ export class AppLockService {
     // 换成新主口令：本机数据用主密钥加密、不受影响；下次同步会用新口令
     // 重新封印上传覆盖云端。其他设备需改成同一新密码才能解密新数据。
     this.sessionPassword = newPassword
+    // 缓存必须跟着换，否则重启后会拿着旧口令去解新包，只会得到 invalid
+    this.persistSessionPassword(newPassword, next)
     return { ok: true, status: this.buildStatus(next) }
   }
 
@@ -505,6 +571,7 @@ export class AppLockService {
     this.writeStored(next)
     this.sessionUnlocked = true
     this.sessionPassword = newPassword
+    this.persistSessionPassword(newPassword, next)
     return { ok: true, status: this.buildStatus(next), recoveryCode: nextRecoveryCode }
   }
 
@@ -549,7 +616,7 @@ export class AppLockService {
     this.sessionUnlocked = true
     // 关闭应用锁 = 移除主口令：密钥库端到端同步加密随之失效（无口令可派生）。
     // 要恢复加密同步，需重新设置应用锁密码。本机数据不受影响（用主密钥加密）。
-    this.sessionPassword = null
+    this.dropSessionPassword()
     return { ok: true, status: this.buildStatus(null) }
   }
 
@@ -567,7 +634,7 @@ export class AppLockService {
     this.sessionUnlocked = true
     // 重置 = 清掉主口令：云端用旧口令封印的数据将无法解密（拿不到旧密码派生旧钥匙），
     // 需重新设密码后用新口令重新上传。本机密钥值已由渲染层在重置前清空。
-    this.sessionPassword = null
+    this.dropSessionPassword()
     return { ok: true, status: this.buildStatus(null) }
   }
 

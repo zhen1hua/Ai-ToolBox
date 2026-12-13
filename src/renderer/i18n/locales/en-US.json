@@ -2264,7 +2264,7 @@
       "enableDesc": "When on, prompts and the vault require unlocking before use",
       "enableHint": "Choose a password. The app will also require one after a model is configured.",
       "duration": "Ask for password again after",
-      "durationDesc": "How long one unlock lasts before the password is required again",
+      "durationDesc": "How long one unlock lasts before the password is required again. Within this window the sync passphrase is saved on this machine using OS encryption (readable by the same OS account); set it to 0 to require the password on every start and never save it",
       "changePassword": "Change password",
       "changePasswordDesc": "Requires the current password",
       "changePasswordAction": "Change",
