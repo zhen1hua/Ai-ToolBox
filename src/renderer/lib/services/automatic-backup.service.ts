@@ -59,7 +59,11 @@ export interface AutomaticBackupStatus {
   error?: string;
   /** 连续失败的次数，成功一次就清零 */
   consecutiveFailures?: number;
-  lastRunAction?: 'created' | 'unchanged' | 'maintenance';
+  /**
+   * 最近一次执行的结果。`skipped-locked` 表示应用锁锁定中、本次没产出备份：
+   * 这时既不算成功也不算失败，连续失败计数保持原样。
+   */
+  lastRunAction?: 'created' | 'unchanged' | 'maintenance' | 'skipped-locked';
   deletedCount?: number;
 }
 
@@ -100,11 +104,32 @@ export interface AutomaticBackupServiceDeps {
     pruneAutomatic(retention: number): Promise<number>;
   };
   subscribeToDataChanges?: (listener: (change: DataChangeEventPayload) => void) => () => void;
+  /**
+   * 应用锁是否处于「已设密码且当前未解锁」。
+   * 不传时查主进程状态；读不到就当未锁定（见 readAppLockLocked 的取舍说明）。
+   */
+  isLocked?: () => Promise<boolean>;
 }
 
 interface AutomaticBackupRunResult {
   success: boolean;
   error?: string;
+  /** 本轮没做任何事（应用锁锁定中）。flush 的补轮循环据此提前收手。 */
+  skipped?: boolean;
+}
+
+/**
+ * 查主进程的应用锁状态。
+ *
+ * 三处 fail-open（读不到就当未锁定，照常备份）：非 Electron / Web 端没有 appLock 能力、
+ * 状态读取出错、状态字段缺失。方向是刻意选的 —— 误跳过会让用户以为一直在备份、
+ * 实际一份都没有；误备份只是多一个文件，代价小得多。
+ */
+async function readAppLockLocked(): Promise<boolean> {
+  const api = typeof window !== 'undefined' ? window.electronAPI?.appLock : undefined;
+  if (!api) return false;
+  const status = await api.status();
+  return Boolean(status?.hasPassword && !status.unlocked);
 }
 
 export class AutomaticBackupService {
@@ -112,6 +137,7 @@ export class AutomaticBackupService {
   private readonly settings: NonNullable<AutomaticBackupServiceDeps['settings']>;
   private readonly backupService: NonNullable<AutomaticBackupServiceDeps['backupService']>;
   private readonly subscribeToDataChanges: NonNullable<AutomaticBackupServiceDeps['subscribeToDataChanges']>;
+  private readonly checkLocked: () => Promise<boolean>;
   private readonly listeners = new Set<AutomaticBackupListener>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<AutomaticBackupRunResult> | null = null;
@@ -132,6 +158,7 @@ export class AutomaticBackupService {
     this.backupService = deps.backupService || localBackupService;
     this.subscribeToDataChanges = deps.subscribeToDataChanges ||
       (listener => onDataChange(BACKUP_STORE_NAMES, listener));
+    this.checkLocked = deps.isLocked || readAppLockLocked;
   }
 
   static getInstance(): AutomaticBackupService {
@@ -286,7 +313,7 @@ export class AutomaticBackupService {
       const result = await Promise.race([
         task.then(run => ({
           success: run.success,
-          skipped: false,
+          skipped: run.skipped ?? false,
           timedOut: false,
           error: run.error
         })),
@@ -333,12 +360,40 @@ export class AutomaticBackupService {
     for (let round = 0; round < MAX_FLUSH_ROUNDS && this.hasPendingChanges(); round += 1) {
       const result = await (this.running || this.startBackup(reason));
       if (!result.success) return result;
+      // 锁定跳过时待备份标记不会清零，不提前收手的话每一轮都会再查一次锁状态、再记一条日志
+      if (result.skipped) return result;
     }
     return { success: true };
   }
 
+  /** 锁定判定读失败时按未锁定处理：跳过备份的代价比多备一份大得多。 */
+  private async isLockedForBackup(): Promise<boolean> {
+    try {
+      return await this.checkLocked();
+    } catch (error) {
+      console.warn('[backup] 读取应用锁状态失败，按未锁定继续备份:', error);
+      return false;
+    }
+  }
+
   private async performBackup(trigger: AutomaticBackupTrigger): Promise<AutomaticBackupRunResult> {
     const pendingVersion = this.pendingChangeVersion;
+
+    // 应用锁锁定期间不产出备份：这时拿不到口令，备份服务按 automatic 场景又不会内联密钥，
+    // 写出来的只是一份换机用不上的空壳，还会把本机保留名额里可用的那份挤掉。
+    // 只拦自动触发（startup/interval/blur/background/shutdown）；用户手动点「立即备份」照做。
+    // 跳过后**不清 pendingChangeVersion**：解锁后第一次触发要把这段时间的改动补上。
+    if (trigger !== 'manual' && await this.isLockedForBackup()) {
+      this.updateStatus({
+        status: 'idle',
+        error: undefined,
+        lastRunAction: 'skipped-locked',
+        nextBackupAt: undefined
+      });
+      console.info(`[backup] 应用锁已锁定，跳过本次自动备份（${trigger}）`);
+      return { success: true, skipped: true };
+    }
+
     this.updateStatus({ status: 'backing-up', error: undefined, nextBackupAt: undefined });
     this.ignoreSelfChanges += 1;
     try {
