@@ -27,6 +27,7 @@ import {
   zhNameCoverage,
   type AgencyAgentView,
 } from '@shared/agency-agents-names';
+import type { AgencyTranslationIndex } from '@shared/agency-agents-translation';
 import {
   importAgencyDraft,
   importAgencyDrafts,
@@ -49,9 +50,13 @@ export function useAgencyAgents() {
   // 合并结果只活在内存里，清单缓存与云同步中的数据保持原样。
   const zhNames = ref<AgentZhNames>({});
 
-  /** 清单条目 + 中文显示字段 */
+  // ─── 已落盘的 AI 译文索引（标题/简介） ─────────────────────────────────────
+  // 按上游正文 blob SHA 索引，正文没改就一直命中；只读展示，不写回清单。
+  const translationIndex = ref<AgencyTranslationIndex>({});
+
+  /** 清单条目 + 官方中文名 + 本机 AI 译文 */
   const agentViews = computed<AgencyAgentView[]>(() => (
-    mergeAgentZhNames(catalog.value?.agents ?? [], zhNames.value)
+    mergeAgentZhNames(catalog.value?.agents ?? [], zhNames.value, translationIndex.value)
   ));
 
   /** 上游收录了多少条中文名，用于界面如实说明覆盖情况 */
@@ -367,6 +372,33 @@ export function useAgencyAgents() {
     }
   }
 
+  /** 读已落盘的标题/简介译文；失败只是没有 AI 译名，不影响浏览 */
+  async function loadTranslationIndex(): Promise<void> {
+    const api = window.electronAPI?.agency;
+    if (!api?.listTranslationIndex) return;
+    try {
+      translationIndex.value = await api.listTranslationIndex();
+    } catch {
+      translationIndex.value = {};
+    }
+  }
+
+  /** 后台预翻译翻好一条：换新对象触发列表重算 */
+  function applyTranslation(
+    contentHash: string,
+    patch: { titleZh: string; descriptionZh: string }
+  ): void {
+    const hash = contentHash.toLowerCase();
+    const previous = translationIndex.value[hash];
+    translationIndex.value = {
+      ...translationIndex.value,
+      [hash]: {
+        titleZh: patch.titleZh || previous?.titleZh || '',
+        descriptionZh: patch.descriptionZh || previous?.descriptionZh || '',
+      },
+    };
+  }
+
   /** 读本地清单；未刷新过时返回 null，由界面引导刷新 */
   async function loadCatalog(): Promise<void> {
     const api = window.electronAPI?.agency;
@@ -379,8 +411,9 @@ export function useAgencyAgents() {
     try {
       catalog.value = await api.listCatalog();
       if (!catalog.value) notice.value = '本地还没有清单，请刷新后浏览';
-      // 不 await：中文名晚到就让卡片先显示英文名，到了自动换成中文
+      // 不 await：中文名与已落盘译文晚到就让卡片先显示英文名，到了自动换成中文
       void loadZhNames();
+      void loadTranslationIndex();
     } catch (e) {
       error.value = e instanceof Error ? e.message : '读取本地清单失败';
     } finally {
@@ -400,6 +433,7 @@ export function useAgencyAgents() {
       zhNames.value = {};
       catalog.value = await api.refreshCatalog();
       void loadZhNames();
+      void loadTranslationIndex();
       notice.value = `清单已更新，共 ${catalog.value.agents.length} 个角色`;
       if (
         activeDivision.value !== AGENCY_ALL_DIVISIONS
@@ -439,6 +473,9 @@ export function useAgencyAgents() {
     zhNameCount,
     zhNamesFailed,
     zhNamesLoading,
+    translationIndex,
+    loadTranslationIndex,
+    applyTranslation,
     groups,
     visibleGroups,
     totalCount,

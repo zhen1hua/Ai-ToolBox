@@ -552,6 +552,18 @@ export default interface ElectronApi {
       items: { agentId: string; ok: boolean; draft?: AgencyPromptDraft; error?: string }[]
       error?: string
     }>
+    /** 读已落盘的译文（按上游正文 blob SHA）；没有或损坏返回 null */
+    getTranslation: (payload: { contentHash: string }) => Promise<
+      import('../agency-agents-translation').AgencyTranslationRecord | null
+    >
+    /** 增量写译文：非空字段才覆盖，标题与正文的先后顺序不影响结果 */
+    saveTranslation: (payload: {
+      record: Partial<import('../agency-agents-translation').AgencyTranslationRecord> & { contentHash: string }
+    }) => Promise<import('../agency-agents-translation').AgencyTranslationRecord | null>
+    /** 标题/简介索引：列表用，避免把全部正文读进内存 */
+    listTranslationIndex: () => Promise<
+      import('../agency-agents-translation').AgencyTranslationIndex
+    >
   }
 
   github: {

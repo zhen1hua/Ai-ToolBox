@@ -8,6 +8,9 @@
  * - agency:listZhNames     拉取上游中文名表（按清单 commitSha 缓存于内存），失败返回空表
  * - agency:previewAgent    按 blob 下载单篇并返回草稿，**不入库**（单篇预览后由用户确认）
  * - agency:downloadBatch   批量下载并返回草稿，**不入库**（批量导入跳过预览）
+ * - agency:getTranslation     读某篇已落盘的译文（标题/简介/正文）
+ * - agency:saveTranslation    增量写译文（标题与正文分开请求，非空才覆盖）
+ * - agency:listTranslationIndex  只读标题/简介索引，供列表把所有卡片铺成中文
  *
  * 缓存不进安装包、不进云同步；检查更新走 GitHub 未认证 API，手动触发为主，
  * 上层若做定时也须低频（避免触发速率限制）。所有远端请求走域名白名单 + 20s 超时。
@@ -21,9 +24,15 @@ import {
 } from '@shared/agency-agents-catalog';
 import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
 import type { AgentZhNames } from '@shared/agency-agents-agent';
+import type { AgencyTranslationRecord } from '@shared/agency-agents-translation';
 import { AGENCY_AGENTS_REPO } from '@shared/agency-agents-source';
 import { fetchRemoteContent } from './remote-fetch';
 import { clearCatalog, readCatalog, writeCatalog } from './agency-catalog-cache';
+import {
+  readTranslation,
+  readTranslationIndex,
+  saveTranslation,
+} from './agency-translation-cache';
 import {
   downloadAgentDraft,
   downloadAgentDrafts,
@@ -123,6 +132,36 @@ export function registerAgencyIpcHandlers(): void {
       return { items };
     }
   );
+
+  // 译文：只存不给网络，渲染层负责调模型、主进程只做落盘与读取
+  ipcMain.handle(
+    'agency:getTranslation',
+    async (_event, payload: { contentHash?: unknown }): Promise<AgencyTranslationRecord | null> => {
+      const contentHash = typeof payload?.contentHash === 'string' ? payload.contentHash : '';
+      if (!contentHash) return null;
+      return readTranslation(contentHash);
+    }
+  );
+
+  ipcMain.handle(
+    'agency:saveTranslation',
+    async (
+      _event,
+      payload: { record?: Partial<AgencyTranslationRecord> & { contentHash?: unknown } }
+    ): Promise<AgencyTranslationRecord | null> => {
+      const record = payload?.record;
+      const contentHash = typeof record?.contentHash === 'string' ? record.contentHash : '';
+      if (!record || !contentHash) return null;
+      try {
+        return await saveTranslation({ ...record, contentHash });
+      } catch {
+        // 落盘失败不该打断阅读：调用方继续用内存里的译文，下次再尝试写
+        return null;
+      }
+    }
+  );
+
+  ipcMain.handle('agency:listTranslationIndex', async () => readTranslationIndex());
 }
 
 /** 在清单中按稳定 id 查条目；白名单内一层结构，id 唯一 */

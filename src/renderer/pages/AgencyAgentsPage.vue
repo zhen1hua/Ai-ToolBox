@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NSpin, NTag } from 'naive-ui'
 import { Check, CloudDownload, Refresh, Search } from '@vicons/tabler'
 import { AGENCY_ALL_DIVISIONS, useAgencyAgents } from '~/composables/useAgencyAgents'
 import { useAgencyTranslation } from '~/composables/useAgencyTranslation'
 import { formatAgentSize } from '@shared/agency-agents-group'
-import type { AgencyAgentView } from '@shared/agency-agents-names'
+import { displayAgentDescription, displayAgentTitle, type AgencyAgentView } from '@shared/agency-agents-names'
 import AgencyAgentPreviewModal from '~/components/agency/AgencyAgentPreviewModal.vue'
 
 const {
@@ -65,20 +65,24 @@ onMounted(() => {
   void loadImported()
 })
 
-/** 卡片主标题：上游有中文名就用中文，否则保留英文名 */
+/** 卡片主标题：官方中文名 > 本机 AI 预翻译 > 英文原名 */
 function agentDisplayName(agent: AgencyAgentView): string {
-  return agent.nameZh || agent.nameFromPath
+  return displayAgentTitle(agent)
 }
 
 // 译文只读派生：与入库流程完全分开，切换角色或关闭弹窗都要作废在途结果
 const {
   contentZh,
+  titleZh,
+  descriptionZh,
   isTranslating,
+  isTranslatingMeta,
   progressLabel,
   translateError,
   failedChunks,
   hasTranslation,
-  translate,
+  prepare: prepareTranslation,
+  retranslate,
   reset: resetTranslation,
 } = useAgencyTranslation()
 
@@ -87,8 +91,8 @@ function handleOpenPreview(agent: AgencyAgentView): void {
   void openPreview(agent)
 }
 
-function handleTranslate(): void {
-  void translate(previewDraft.value)
+function handleRetranslate(): void {
+  void retranslate(previewDraft.value)
 }
 
 /** 弹窗关闭（取消 / Esc / 遮罩）统一走 closePreview，顺带作废在途下载与翻译 */
@@ -310,12 +314,12 @@ const MAX_VISIBLE_FAILURES = 5
                     <div class="ui-card__titles">
                       <span class="ui-card__title" :title="agentDisplayName(agent)">{{ agentDisplayName(agent) }}</span>
                       <span class="ui-card__subtitle" :title="agent.path">
-                        {{ agent.nameZh ? agent.nameFromPath : agent.path }}
+                        {{ agentDisplayName(agent) !== agent.nameFromPath ? agent.nameFromPath : agent.path }}
                       </span>
                     </div>
                   </div>
-                  <div v-if="agent.descriptionZh" class="ui-card__body">
-                    <div class="ui-card__clamp">{{ agent.descriptionZh }}</div>
+                  <div v-if="displayAgentDescription(agent)" class="ui-card__body">
+                    <div class="ui-card__clamp">{{ displayAgentDescription(agent) }}</div>
                   </div>
                   <div class="ui-card__foot">
                     <span class="ui-card__meta">Markdown 提示词</span>
@@ -342,7 +346,10 @@ const MAX_VISIBLE_FAILURES = 5
       :import-error="importError"
       :already-imported="isPreviewImported"
       :content-zh="contentZh"
+      :title-zh="titleZh"
+      :description-zh="descriptionZh"
       :translating="isTranslating"
+      :translating-title="isTranslatingMeta"
       :translate-progress="progressLabel"
       :translate-error="translateError"
       :translate-failed-chunks="failedChunks"
@@ -350,7 +357,7 @@ const MAX_VISIBLE_FAILURES = 5
       @update:show="handlePreviewShow"
       @confirm="confirmImport"
       @retry="retryPreview"
-      @translate="handleTranslate"
+      @translate="handleRetranslate"
     />
   </div>
 </template>

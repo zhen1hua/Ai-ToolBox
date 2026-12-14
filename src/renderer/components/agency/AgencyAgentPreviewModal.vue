@@ -17,9 +17,10 @@
     <template #header>
       <div class="preview-head">
         <div class="preview-head__titles">
-          <span class="preview-head__title">{{ displayTitle }}</span>
+          <span class="preview-head__title" :title="displayTitle">{{ displayTitle }}</span>
           <span v-if="displaySubtitle" class="preview-head__subtitle">{{ displaySubtitle }}</span>
         </div>
+        <span v-if="translatingTitle" class="preview-head__hint">标题翻译中…</span>
         <span v-if="agent" class="preview-head__division">{{ divisionName }}</span>
       </div>
     </template>
@@ -31,6 +32,9 @@
       <span class="preview-meta__sep">·</span>
       <span>{{ languageLabel }}</span>
     </div>
+
+    <!-- 简介：官方中文描述优先，其次本机 AI 译文；两者都没有就不占位置 -->
+    <p v-if="displayDescription" class="preview-description">{{ displayDescription }}</p>
 
     <NAlert
       v-if="alreadyImported"
@@ -163,14 +167,22 @@ const props = withDefaults(defineProps<{
   alreadyImported: boolean;
   /** 译文视图（只读派生，不参与导入） */
   contentZh?: string;
+  /** 标题/简介的中文译文：官方中文名优先，其次是本机已落盘的 AI 译文 */
+  titleZh?: string;
+  descriptionZh?: string;
   translating?: boolean;
+  /** 标题/简介还在翻译，弹窗头部给一个轻提示 */
+  translatingTitle?: boolean;
   translateProgress?: string;
   translateError?: string;
   translateFailedChunks?: number[];
   hasTranslation?: boolean;
 }>(), {
   contentZh: '',
+  titleZh: '',
+  descriptionZh: '',
   translating: false,
+  translatingTitle: false,
   translateProgress: '',
   translateError: '',
   translateFailedChunks: () => [],
@@ -203,15 +215,19 @@ const failedChunkList = computed(() => (
   props.translateFailedChunks.map((index) => index + 1).join('、')
 ));
 
-// 草稿里的标题已是「中文名优先、未命中回落英文」，预览阶段先用它；
-// 正文还没到之前用清单里的文件名兜底，避免弹窗空白。
+// 标题三档：本机/官方中文译文 > 草稿标题（已是中文名优先）> 清单文件名兜底。
+// 副标题保留英文原名，方便对照上游。
 const displayTitle = computed(
-  () => props.draft?.title || props.agent?.nameFromPath || '角色提示词'
+  () => props.titleZh || props.draft?.title || props.agent?.nameFromPath || '角色提示词'
 );
 const displaySubtitle = computed(() => {
   const english = props.agent?.nameFromPath ?? '';
   return english && english !== displayTitle.value ? english : '';
 });
+// 简介同理：AI 译文 > 草稿里的描述（官方中文描述或上游英文描述）
+const displayDescription = computed(
+  () => props.descriptionZh || props.draft?.description || ''
+);
 const divisionName = computed(() => {
   const entry = props.agent;
   if (!entry) return '';
@@ -264,6 +280,19 @@ const languageLabel = computed(() => {
   background: var(--accent-soft);
   font-size: var(--font-size-xs);
   color: var(--accent-soft-text);
+}
+
+.preview-head__hint {
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--content-tertiary);
+}
+
+.preview-description {
+  margin: 0 0 10px;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  color: var(--content-secondary);
 }
 
 .preview-meta {

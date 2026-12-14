@@ -7,6 +7,8 @@ import {
   lookupAgentZhName,
   mergeAgentZhNames,
   normalizeAgentNameKey,
+  displayAgentDescription,
+  displayAgentTitle,
   zhNameCoverage,
 } from '../../src/shared/agency-agents-names';
 
@@ -158,5 +160,69 @@ describe('zhNameCoverage', () => {
     ], NAMES);
     expect(zhNameCoverage(views)).toBe(1);
     expect(zhNameCoverage([])).toBe(0);
+  });
+});
+
+describe('本机 AI 译文（titleZhAuto）', () => {
+  const TRANSLATIONS = {
+    'engineering-code-reviewer-sha': { titleZh: '代码审查员', descriptionZh: '审查代码质量与安全。' },
+    'engineering-drupal-performance-sha': { titleZh: '', descriptionZh: '' },
+  };
+
+  it('官方中文名优先，命中时不再挂 AI 译文', () => {
+    const views = mergeAgentZhNames([
+      entry('engineering', 'engineering-code-reviewer', 'Code Reviewer'),
+    ], NAMES, TRANSLATIONS);
+
+    expect(views[0].nameZh).toBe('代码审查工程师');
+    expect(views[0].titleZhAuto).toBe('');
+  });
+
+  it('官方未收录时用 AI 译文顶上', () => {
+    const views = mergeAgentZhNames([
+      entry('engineering', 'engineering-unlisted', 'Unlisted Role'),
+    ], NAMES, { 'engineering-unlisted-sha': { titleZh: '未收录角色', descriptionZh: '简介' } });
+
+    expect(views[0].nameZh).toBe('');
+    expect(views[0].titleZhAuto).toBe('未收录角色');
+    expect(views[0].descriptionZhAuto).toBe('简介');
+  });
+
+  it('AI 译文为空时仍回落英文原名', () => {
+    const views = mergeAgentZhNames([
+      entry('engineering', 'engineering-drupal-performance', 'Drupal Performance'),
+    ], NAMES, TRANSLATIONS);
+
+    expect(views[0].titleZhAuto).toBe('');
+    expect(displayAgentTitle(views[0])).toBe('Drupal Performance');
+  });
+
+  it('显示标题按 官方 > AI > 英文 取第一档', () => {
+    expect(displayAgentTitle({ nameZh: '官方', titleZhAuto: '机器', nameFromPath: 'English' })).toBe('官方');
+    expect(displayAgentTitle({ nameZh: '', titleZhAuto: '机器', nameFromPath: 'English' })).toBe('机器');
+    expect(displayAgentTitle({ nameZh: '', titleZhAuto: '', nameFromPath: 'English' })).toBe('English');
+  });
+
+  it('显示简介按 官方 > AI 取第一档', () => {
+    expect(displayAgentDescription({ descriptionZh: '官方简介', descriptionZhAuto: '机器简介' })).toBe('官方简介');
+    expect(displayAgentDescription({ descriptionZh: '', descriptionZhAuto: '机器简介' })).toBe('机器简介');
+    expect(displayAgentDescription({ descriptionZh: '', descriptionZhAuto: '' })).toBe('');
+  });
+
+  it('AI 译名也能被搜索命中', () => {
+    const views = mergeAgentZhNames([
+      entry('engineering', 'engineering-unlisted', 'Unlisted Role'),
+    ], NAMES, { 'engineering-unlisted-sha': { titleZh: '冷门角色', descriptionZh: '没人认领的活' } });
+
+    expect(filterAgentViews(views, '冷门').map((v) => v.role)).toEqual(['engineering-unlisted']);
+    expect(filterAgentViews(views, '没人认领').map((v) => v.role)).toEqual(['engineering-unlisted']);
+  });
+
+  it('覆盖率只统计官方表，不把机器译文算进去', () => {
+    const views = mergeAgentZhNames([
+      entry('engineering', 'engineering-unlisted', 'Unlisted Role'),
+    ], NAMES, { 'engineering-unlisted-sha': { titleZh: '冷门角色', descriptionZh: '' } });
+
+    expect(zhNameCoverage(views)).toBe(0);
   });
 });
