@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
-import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NSpin, NTag } from 'naive-ui'
+import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NSpin, NSwitch, NTag } from 'naive-ui'
 import { Check, CloudDownload, Refresh, Search } from '@vicons/tabler'
 import { AGENCY_ALL_DIVISIONS, useAgencyAgents } from '~/composables/useAgencyAgents'
 import { useAgencyTranslation } from '~/composables/useAgencyTranslation'
@@ -105,6 +105,17 @@ watch(
   { immediate: true }
 )
 
+/** 开关走 computed：拨一下立即生效并记住，不必等下次进页面 */
+const preTranslateEnabled = computed({
+  get: () => preTranslate.enabled.value,
+  set: (value: boolean) => preTranslate.setEnabled(value),
+})
+/** 停因（没配模型 / 连续失败）要显示出来，否则用户只看到进度条消失 */
+const preTranslateStopped = preTranslate.stoppedReason
+function retryPreTranslate(): void {
+  preTranslate.retry()
+}
+
 // 正文下载完再开始翻：预览打开即自动补标题/简介/正文，命中缓存则一次请求都不发
 watch(
   () => previewDraft.value?.contentHash,
@@ -182,6 +193,17 @@ const MAX_VISIBLE_FAILURES = 5
     </NAlert>
     <NAlert v-else-if="notice" class="agency-page__alert" type="info" :bordered="false" closable>
       {{ notice }}
+    </NAlert>
+
+    <!-- 后台预翻译停了要讲清原因：否则用户只看到进度条消失，以为是卡住了 -->
+    <NAlert
+      v-if="preTranslateStopped"
+      class="agency-page__alert"
+      type="warning"
+      :bordered="false"
+    >
+      {{ preTranslateStopped }}
+      <NButton size="tiny" quaternary @click="retryPreTranslate">重试</NButton>
     </NAlert>
 
     <!-- 批量导入的失败明细：逐条给出角色与原因，不只报一个数字 -->
@@ -303,6 +325,10 @@ const MAX_VISIBLE_FAILURES = 5
             </template>
             <template v-else>上游中文名 {{ zhNameCount }}/{{ totalCount }}，其余显示英文名</template>
           </span>
+          <label v-if="hasCatalog" class="agency-page__switch">
+            <NSwitch v-model:value="preTranslateEnabled" size="small" />
+            <span class="agency-page__switch-label">后台翻译</span>
+          </label>
         </div>
 
         <NSpin :show="isLoading">
@@ -481,6 +507,21 @@ const MAX_VISIBLE_FAILURES = 5
   flex: none;
   font-size: 11px;
   color: var(--content-tertiary);
+}
+
+/* 后台预翻译开关：与覆盖说明同一行，开关本身不带文字，标签由外层给 */
+.agency-page__switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.agency-page__switch-label {
+  font-size: 11px;
+  color: var(--content-tertiary);
+  user-select: none;
 }
 
 .agency-page__empty {

@@ -27,7 +27,9 @@ vi.mock('~/lib/services/agency-ai', () => ({
 }));
 
 const { useAgencyTranslation } = await import('~/composables/useAgencyTranslation');
-const { useAgencyPreTranslate } = await import('~/composables/useAgencyPreTranslate');
+const { useAgencyPreTranslate, PRE_TRANSLATE_ENABLED_KEY } = await import(
+  '~/composables/useAgencyPreTranslate'
+);
 
 const HASH = 'a'.repeat(40);
 
@@ -79,6 +81,8 @@ beforeEach(() => {
   mocks.streamGeneration.mockResolvedValue({ generatedPrompt: '译文' });
   mocks.saveTranslation.mockResolvedValue({});
   mocks.getTranslation.mockResolvedValue(null);
+  // 开关存在 localStorage 里，用例之间必须清掉，否则先后顺序会互相影响
+  localStorage.removeItem(PRE_TRANSLATE_ENABLED_KEY);
   (globalThis as unknown as { window: { electronAPI: unknown } }).window.electronAPI = {
     agency: {
       getTranslation: (...args: unknown[]) => mocks.getTranslation(...args),
@@ -249,5 +253,121 @@ describe('useAgencyPreTranslate - 后台预翻译', () => {
     pre.resume();
     await flush(20);
     expect(mocks.streamGeneration).toHaveBeenCalled();
+  });
+});
+
+describe('useAgencyPreTranslate - 开关与停因', () => {
+  it('默认开启：不写存储也按开处理', () => {
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    expect(pre.enabled.value).toBe(true);
+  });
+
+  it('关掉后不再排队，并把选择记在本地', async () => {
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.setEnabled(false);
+    // 即使调用方继续喊 start（清单就绪的 watch 会喊），也不该发请求
+    pre.start();
+    await flush();
+
+    expect(pre.enabled.value).toBe(false);
+    expect(localStorage.getItem(PRE_TRANSLATE_ENABLED_KEY)).toBe('0');
+    expect(mocks.streamGeneration).not.toHaveBeenCalled();
+    expect(pre.isRunning.value).toBe(false);
+  });
+
+  it('重新进页面时沿用上次的关闭选择', async () => {
+    localStorage.setItem(PRE_TRANSLATE_ENABLED_KEY, '0');
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush();
+
+    expect(pre.enabled.value).toBe(false);
+    expect(mocks.streamGeneration).not.toHaveBeenCalled();
+  });
+
+  it('跑到一半关掉开关，立即停手且不显示成失败', async () => {
+    // 第一条请求悬着不返回，模拟正在翻
+    mocks.streamGeneration.mockImplementation(() => new Promise(() => undefined));
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [
+        view(),
+        view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' }),
+      ],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush();
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
+
+    pre.setEnabled(false);
+    await flush(10);
+
+    // 关闭是用户意图，不该留下「失败」字样
+    expect(pre.stoppedReason.value).toBe('');
+    expect(pre.isRunning.value).toBe(false);
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
+  });
+
+  it('没配模型停下后，配好模型点重试能接着翻', async () => {
+    mocks.getAgencyAIModel.mockResolvedValue(null);
+    mocks.streamGeneration.mockResolvedValue({ generatedPrompt: '{"title":"学术人类学家","description":""}' });
+
+    const translated: string[] = [];
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      onTranslated: (hash) => translated.push(hash),
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush();
+    expect(pre.stoppedReason.value).toContain('未配置 AI 模型');
+
+    // 用户在设置里配好模型后回来点重试
+    mocks.getAgencyAIModel.mockResolvedValue({ config: {}, model: 'model-a' });
+    pre.retry();
+    await flush(20);
+
+    expect(pre.stoppedReason.value).toBe('');
+    expect(translated).toEqual([HASH]);
+  });
+
+  it('关着开关时点重试不会偷偷跑起来', async () => {
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.setEnabled(false);
+    pre.retry();
+    await flush();
+
+    expect(mocks.streamGeneration).not.toHaveBeenCalled();
   });
 });

@@ -26,6 +26,25 @@ import { streamGeneration } from '~/lib/utils/ai-request';
 export const PRE_TRANSLATE_GAP_MS = 500;
 /** 连续失败到几次就停：正常网络抖动不该让整个队列空跑 */
 export const PRE_TRANSLATE_MAX_FAILURES = 3;
+/**
+ * 开关的存储键。
+ * 只存本机：花的是这台机器配的模型额度，没必要跟着云同步跑到别的设备上。
+ */
+export const PRE_TRANSLATE_ENABLED_KEY = 'agency.pretranslate.enabled';
+
+/**
+ * 默认开启。
+ * 用户要的是「空闲时后台自动预翻译」，所以缺省按开处理；
+ * 只有明确存过 '0' 才算关。
+ */
+function readEnabledPreference(): boolean {
+  try {
+    return localStorage.getItem(PRE_TRANSLATE_ENABLED_KEY) !== '0';
+  } catch {
+    // 存储不可用（隐私模式等）：按默认开启，仅本次会话有效
+    return true;
+  }
+}
 
 interface PreTranslateOptions {
   /** 当前所有角色视图；内部按「官方无中文名、也没有已落盘译文」筛排队 */
@@ -61,10 +80,12 @@ function alreadyChinese(text: string): boolean {
 export function useAgencyPreTranslate(options: PreTranslateOptions) {
   const isRunning = ref(false);
   const isPaused = ref(false);
+  /** 用户开关：关掉后不再排新队列，正在跑的立即停 */
+  const enabled = ref(readEnabledPreference());
   /** 本轮排队总数与已完成数，界面用来显示「后台翻译 12/168」 */
   const total = ref(0);
   const done = ref(0);
-  /** 停止原因：失败、没模型、或本轮翻完 */
+  /** 停止原因：失败、没模型；翻完或用户主动关闭时为空 */
   const stoppedReason = ref('');
 
   let stopped = true;
@@ -187,8 +208,9 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
     }
   }
 
-  /** 开始后台预翻译；已在跑就不重复启动 */
+  /** 开始后台预翻译；已在跑、已关闭或不缺条目时什么都不做 */
   function start(): void {
+    if (!enabled.value) return;
     if (isRunning.value && !stopped) return;
     if (!pendingCandidates().length) return;
     stopped = false;
@@ -201,9 +223,37 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
     whenIdle(() => { void runQueue(); });
   }
 
+  /**
+   * 用户拨开关。
+   * 关闭要立刻停并清掉「失败」字样——那是用户的选择，不是出错；
+   * 打开则重新排队，已经落盘的角色仍会被 pendingCandidates 跳过。
+   */
+  function setEnabled(value: boolean): void {
+    enabled.value = value;
+    try {
+      localStorage.setItem(PRE_TRANSLATE_ENABLED_KEY, value ? '1' : '0');
+    } catch {
+      // 存不住也不影响本次会话的开关效果
+    }
+    if (!value) {
+      stop();
+      stoppedReason.value = '';
+      return;
+    }
+    start();
+  }
+
+  /** 界面上的「重试」：清掉失败停因后重新排队（失败的会再试一次，已落盘的跳过） */
+  function retry(): void {
+    if (!enabled.value) return;
+    stoppedReason.value = '';
+    start();
+  }
+
   return {
     isRunning,
     isPaused,
+    enabled,
     total,
     done,
     remaining,
@@ -212,5 +262,7 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
     stop,
     pause,
     resume,
+    setEnabled,
+    retry,
   };
 }

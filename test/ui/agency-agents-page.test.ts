@@ -107,6 +107,8 @@ beforeEach(() => {
     imported: [...drafts],
     failures: [],
   }));
+  // 后台翻译开关存在 localStorage 里，用例之间要清掉，免得互相影响
+  localStorage.removeItem('agency.pretranslate.enabled');
 });
 
 afterEach(() => {
@@ -205,7 +207,10 @@ describe('角色库页面 - 部门分组列表', () => {
   });
 
   it('says the name table is loading instead of showing a fake zero coverage', async () => {
-    type ZhResponse = { ok: boolean; names: Record<string, { name: string; description: string }> };
+    interface ZhResponse {
+      ok: boolean;
+      names: Record<string, { name: string; description: string }>;
+    }
     let resolveNames: (value: ZhResponse) => void = () => undefined;
     const listZhNames = vi.fn(() => new Promise<ZhResponse>((resolve) => { resolveNames = resolve; }));
     const root = await mountPage(async () => CATALOG, { listZhNames });
@@ -472,5 +477,53 @@ describe('角色库页面 - 批量导入', () => {
     // 全成功就不必再留着选择
     expect(findButton(root, '导入选中')).toBeUndefined();
     expect(root.querySelectorAll('.agent-card.is-selected')).toHaveLength(0);
+  });
+});
+
+describe('角色库页面 - 后台翻译开关', () => {
+  it('有清单时给出开关，默认打开，关掉后记住选择', async () => {
+    const root = await mountPage(async () => CATALOG, {
+      listZhNames: async () => ({ ok: true, names: {} }),
+    });
+
+    const wrap = root.querySelector<HTMLElement>('.agency-page__switch');
+    expect(wrap).toBeTruthy();
+    expect(wrap!.textContent).toContain('后台翻译');
+
+    const toggle = wrap!.querySelector<HTMLElement>('.n-switch');
+    expect(toggle).toBeTruthy();
+    // 默认开：不写存储也按开处理
+    expect(toggle!.classList.contains('n-switch--active')).toBe(true);
+
+    toggle!.click();
+    await flush();
+
+    expect(toggle!.classList.contains('n-switch--active')).toBe(false);
+    expect(localStorage.getItem('agency.pretranslate.enabled')).toBe('0');
+  });
+
+  it('没有清单时不显示开关', async () => {
+    const root = await mountPage(async () => null);
+
+    expect(root.querySelector('.agency-page__switch')).toBeNull();
+  });
+});
+
+describe('角色库页面 - 后台翻译停因', () => {
+  it('预翻译停下时给出原因与重试入口，且不顶掉中文名覆盖说明', async () => {
+    const root = await mountPage(async () => CATALOG, {
+      listZhNames: async () => ({ ok: true, names: {} }),
+    });
+    await flush();
+    await flush();
+
+    // 测试环境没有可用的 AI 配置，队列会以「未配置 AI 模型」停下
+    const alerts = Array.from(root.querySelectorAll<HTMLElement>('.agency-page__alert'));
+    const stopped = alerts.find((el) => el.textContent?.includes('未配置 AI 模型'));
+    expect(stopped).toBeTruthy();
+    expect(stopped!.textContent).toContain('重试');
+
+    // 覆盖说明仍留在工具栏：停因不该抢占它
+    expect(root.textContent).toContain('上游中文名 0/4');
   });
 });
