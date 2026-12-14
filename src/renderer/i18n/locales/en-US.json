@@ -252,6 +252,11 @@
     "auto": "Follow system",
     "dark": "Dark theme",
     "light": "Light theme",
+    "railIcon": "Sidebar icons",
+    "railIconAppicon": "Rounded app icon",
+    "railIconChip": "Color chip",
+    "railIconHint": "Only changes how sidebar icons look. Sizes and palette stay the same.",
+    "railIconOutline": "Colored outline",
     "theme": "Theme",
     "title": "Appearance"
   },

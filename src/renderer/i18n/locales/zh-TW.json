@@ -252,6 +252,11 @@
     "auto": "跟隨系統",
     "dark": "深色主題",
     "light": "淺色主題",
+    "railIcon": "側欄圖示",
+    "railIconAppicon": "圓角應用程式圖示",
+    "railIconChip": "彩色底片",
+    "railIconHint": "只改變左側欄圖示的外觀，圖示尺寸與配色保持不變。",
+    "railIconOutline": "描邊換彩",
     "theme": "主題模式",
     "title": "外觀"
   },

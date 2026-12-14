@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import path from 'path';
 
 // 本地模块导入
-import { ShortcutPreferences, UserPreferences } from '@shared/types';
+import { RailIconStyle, ShortcutPreferences, UserPreferences } from '@shared/types';
 import { isSupportedLocale } from '@shared/locale';
 import { themeManager } from './theme-manager';
 
@@ -59,6 +59,8 @@ class PreferencesManager {
     startMinimized: false,
     autoLaunch: false,
     themeSource: 'system',
+    // 左侧栏图标外观：A 描边换彩（默认）/ B 彩色底片 / C 圆角应用图标
+    railIconStyle: 'outline',
     // 新属性
     theme: 'system',
     language: 'zh-CN',
@@ -180,6 +182,7 @@ class PreferencesManager {
       startMinimized: loadedPrefs.startMinimized ?? this.defaultPreferences.startMinimized,
       autoLaunch: loadedPrefs.autoLaunch ?? this.defaultPreferences.autoLaunch,
       themeSource: loadedPrefs.themeSource ?? this.defaultPreferences.themeSource,
+      railIconStyle: this.normalizeRailIconStyle(loadedPrefs.railIconStyle),
       // 新属性
       theme: loadedPrefs.theme ?? this.defaultPreferences.theme,
       language: loadedPrefs.language ?? this.defaultPreferences.language,
@@ -210,6 +213,11 @@ class PreferencesManager {
         enabled: loadedPrefs.cliBridge?.enabled ?? this.defaultPreferences.cliBridge!.enabled,
       },
     };
+  }
+
+  /** 侧栏图标外观只接受三个已知值；手改、旧版遗留、已下线的 duotone 一律回落到描边换彩 */
+  private normalizeRailIconStyle(value: unknown): RailIconStyle {
+    return value === 'chip' || value === 'appicon' ? value : 'outline';
   }
 
   private normalizeShortcuts(input: any): ShortcutPreferences {

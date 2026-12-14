@@ -550,7 +550,7 @@ export function getThemeOverrides(themeName: ThemeName): GlobalThemeOverrides {
 // 获取 CSS 变量
 export function getCssVars(themeName: ThemeName): Record<string, string> {
   const palette = tokens.palette[themeName]
-  const { surface, content, accent, indicator, border, interactive, variable, diff, category, overlay, elevation } = palette
+  const { surface, content, accent, indicator, border, interactive, variable, diff, category, rail, overlay, elevation } = palette
   const layout = tokens.layout
 
   return {
@@ -634,6 +634,14 @@ export function getCssVars(themeName: ThemeName): Record<string, string> {
     "category-amber": category.amber,
     "category-grey": category.grey,
 
+    // 侧栏图标色：每个入口一个固定色相，深浅主题各一套
+    "rail-icon-prompts": rail.prompts,
+    "rail-icon-github": rail.github,
+    "rail-icon-skillstore": rail.skillstore,
+    "rail-icon-agentprojects": rail.agentprojects,
+    "rail-icon-specsync": rail.specsync,
+    "rail-icon-vault": rail.vault,
+
     // 浮层遮罩
     "overlay-backdrop": overlay.backdrop,
     "overlay-preview": overlay.preview,
@@ -670,6 +678,10 @@ export function getCssVars(themeName: ThemeName): Record<string, string> {
     "compact-padding": component.compactPadding,
     "section-gap": component.sectionGap,
     "rail-width": layout.railWidth,
+    "rail-item-size": layout.railItemSize,
+    "rail-chip-size": layout.railChipSize,
+    "rail-icon-size": layout.railIconSize,
+    "rail-glyph-size": layout.railGlyphSize,
     "list-width": layout.listWidth,
     "nav-width": layout.navWidth,
     "side-panel-width": layout.sidePanelWidth,

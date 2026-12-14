@@ -252,6 +252,11 @@
     "auto": "Segui il sistema",
     "dark": "Tema scuro",
     "light": "Tema chiaro",
+    "railIcon": "Icone della barra laterale",
+    "railIconAppicon": "Icona app arrotondata",
+    "railIconChip": "Pastiglia colorata",
+    "railIconHint": "Cambia solo l'aspetto delle icone della barra laterale. Dimensioni e palette restano invariate.",
+    "railIconOutline": "Contorno colorato",
     "theme": "Modalità tema",
     "title": "Aspetto"
   },

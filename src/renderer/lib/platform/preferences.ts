@@ -23,6 +23,7 @@ export const defaultPreferences: UserPreferences = {
   startMinimized: false,
   autoLaunch: false,
   themeSource: 'system',
+  railIconStyle: 'outline',
   dataSync: {
     lastSyncTime: null,
     autoBackup: true,

@@ -252,6 +252,11 @@
     "auto": "システムに従う",
     "dark": "ダークテーマ",
     "light": "ライトテーマ",
+    "railIcon": "サイドバーのアイコン",
+    "railIconAppicon": "角丸アプリアイコン",
+    "railIconChip": "カラーチップ",
+    "railIconHint": "左サイドバーのアイコンの見た目だけを変えます。サイズと配色は変わりません。",
+    "railIconOutline": "線の色分け",
     "theme": "テーマモード",
     "title": "外観"
   },

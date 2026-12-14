@@ -7,6 +7,14 @@
  */
 export type SupportedLocale = 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'it-IT';
 
+/**
+ * 左侧栏图标外观
+ * - outline：描边换彩（默认，A 案）
+ * - chip：彩色底片（B 案）
+ * - appicon：圆角应用图标（C 案，浅色底板 + 彩色符号）
+ */
+export type RailIconStyle = 'outline' | 'chip' | 'appicon';
+
 export type ShortcutAction = 'copy' | 'paste';
 
 export type ShortcutCommandId = 'launcher' | 'showMainWindow' | 'lockApp';
@@ -135,6 +143,8 @@ export interface UserPreferences {
   startMinimized: boolean; // 启动时是否最小化到托盘
   autoLaunch: boolean; // 是否开机自启动
   themeSource: 'system' | 'light' | 'dark'; // 主题设置
+  /** 左侧栏图标外观，未设置时按 outline（描边换彩）显示 */
+  railIconStyle?: RailIconStyle;
   dataSync?: {
     lastSyncTime: string | null;
     autoBackup: boolean;

@@ -252,6 +252,11 @@
     "auto": "跟随系统",
     "dark": "深色主题",
     "light": "浅色主题",
+    "railIcon": "侧栏图标",
+    "railIconAppicon": "圆角应用图标",
+    "railIconChip": "彩色底片",
+    "railIconHint": "只改变左侧栏图标的外观，图标尺寸与配色保持不变。",
+    "railIconOutline": "描边换彩",
     "theme": "主题模式",
     "title": "外观"
   },

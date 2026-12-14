@@ -56,8 +56,14 @@
 
                 <!-- 通用设置：外观、语言、技能下载目录 -->
                 <template v-if="activeSettingKey === 'general'">
-                    <AppearanceSettings :model-value="{ themeSource: settings.themeSource }"
-                        @update:model-value="(val) => { settings.themeSource = val.themeSource; updateSetting(); }" />
+                    <AppearanceSettings
+                        :model-value="{ themeSource: settings.themeSource, railIconStyle: settings.railIconStyle }"
+                        @update:model-value="(val) => {
+                            settings.themeSource = val.themeSource;
+                            settings.railIconStyle = val.railIconStyle;
+                            applyRailIconStyle(val.railIconStyle);
+                            updateSetting();
+                        }" />
                     <LanguageSettings />
                 </template>
 
@@ -131,6 +137,8 @@ import UiPanel from "@/components/ui/UiPanel.vue";
 import { PlatformDetector } from "@shared/platform";
 import { preferencesClient } from "@/lib/platform/preferences";
 import { useTheme } from "~/composables/useTheme";
+import { applyRailIconStyle, normalizeRailIconStyle } from "~/composables/useRailAppearance";
+import type { RailIconStyle } from "@shared/types/preferences";
 
 // Props 定义
 interface Props {
@@ -235,6 +243,8 @@ const settings = reactive({
     startMinimized: false,
     autoLaunch: false,
     themeSource: "system" as "system" | "light" | "dark",
+    // 左侧栏图标外观：A 描边换彩（默认）/ B 彩色底片 / C 圆角应用图标
+    railIconStyle: "outline" as RailIconStyle,
     // 网络代理设置
     networkProxy: {
         mode: 'system' as 'direct' | 'system' | 'manual',
@@ -339,6 +349,8 @@ const loadSettings = async () => {
         settings.startMinimized = prefs.startMinimized || false;
         settings.autoLaunch = prefs.autoLaunch || false;
         settings.themeSource = prefs.themeSource || "system";
+        settings.railIconStyle = normalizeRailIconStyle(prefs.railIconStyle);
+        applyRailIconStyle(settings.railIconStyle);
         
         // 网络代理配置
         if (prefs.networkProxy) {
@@ -377,6 +389,7 @@ const updateSetting = async () => {
                 startMinimized: settings.startMinimized,
                 autoLaunch: settings.autoLaunch,
                 themeSource: settings.themeSource,
+                railIconStyle: settings.railIconStyle,
                 networkProxy: settings.networkProxy,
             })
         );

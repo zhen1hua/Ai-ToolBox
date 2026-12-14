@@ -40,7 +40,11 @@ describe('desktop design-system contract', () => {
     expect(tokens.component.contentPadding).toBe('16px');
     expect(tokens.controlHeights).toEqual({ xs: '22px', sm: '28px', md: '34px', lg: '40px' });
     expect(tokens.layout).toMatchObject({
-      railWidth: '52px',
+      railWidth: '56px',
+      railItemSize: '40px',
+      railChipSize: '36px',
+      railIconSize: '24px',
+      railGlyphSize: '20px',
       listWidth: '264px',
       navWidth: '232px',
       sidePanelWidth: '340px',

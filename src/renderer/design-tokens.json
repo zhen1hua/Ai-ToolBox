@@ -36,7 +36,11 @@
 		"lg": "40px"
 	},
 	"layout": {
-		"railWidth": "52px",
+		"railWidth": "56px",
+		"railItemSize": "40px",
+		"railChipSize": "36px",
+		"railIconSize": "24px",
+		"railGlyphSize": "20px",
 		"listWidth": "264px",
 		"navWidth": "232px",
 		"sidePanelWidth": "340px",
@@ -163,6 +167,14 @@
 				"amber": "rgb(255, 190, 11)",
 				"grey": "rgb(152, 161, 175)"
 			},
+			"rail": {
+				"prompts": "rgb(38, 103, 224)",
+				"github": "rgb(36, 41, 47)",
+				"skillstore": "rgb(217, 119, 6)",
+				"agentprojects": "rgb(11, 122, 69)",
+				"specsync": "rgb(8, 145, 178)",
+				"vault": "rgb(124, 58, 237)"
+			},
 			"overlay": {
 				"backdrop": "rgba(23, 32, 51, 0.40)",
 				"preview": "rgba(2, 6, 23, 0.88)"
@@ -252,6 +264,14 @@
 				"teal": "rgb(0, 180, 216)",
 				"amber": "rgb(255, 190, 11)",
 				"grey": "rgb(152, 161, 175)"
+			},
+			"rail": {
+				"prompts": "rgb(96, 165, 250)",
+				"github": "rgb(203, 213, 225)",
+				"skillstore": "rgb(251, 191, 36)",
+				"agentprojects": "rgb(52, 211, 153)",
+				"specsync": "rgb(56, 189, 248)",
+				"vault": "rgb(167, 139, 250)"
 			},
 			"overlay": {
 				"backdrop": "rgba(5, 8, 14, 0.62)",
