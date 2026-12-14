@@ -52,6 +52,23 @@
       </NScrollbar>
 
       <div class="ai-panel__composer">
+        <!-- 角色只影响试运行：让模型以该角色的人设执行这条提示词 -->
+        <div v-if="roleSelectOptions.length" class="ai-panel__role">
+          <span class="ai-panel__role-label" :title="t('promptAI.roleHint')">{{ t('promptAI.role') }}</span>
+          <NSelect
+            class="ai-panel__role-select"
+            size="small"
+            :value="props.session.roleId.value"
+            :options="roleSelectOptions"
+            :loading="props.session.rolesLoading.value"
+            :placeholder="t('promptAI.rolePlaceholder')"
+            :aria-label="t('promptAI.role')"
+            :disabled="busy"
+            clearable
+            filterable
+            @update:value="handleRoleChange"
+          />
+        </div>
         <div class="ai-panel__chips">
           <!-- 和底部栏的「试运行」一样：必填变量没填完时照样能点，点了跳到第一个没填的变量，悬停说明原因 -->
           <NTooltip :show-arrow="false" :disabled="busy || canRun || !canEdit || !runHint">
@@ -110,7 +127,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, NScrollbar, NSpin, NTooltip, useMessage } from 'naive-ui'
+import { NButton, NIcon, NScrollbar, NSelect, NSpin, NTooltip, useMessage } from 'naive-ui'
 import { AlertCircle, AlertTriangle, PlayerPlay, PlayerStop, Send, Settings, Stars } from '@vicons/tabler'
 import type { QuickOptimizationConfig } from '@shared/types/ai'
 import AIErrorNotice from '@/components/ai/AIErrorNotice.vue'
@@ -149,6 +166,16 @@ const scrollRef = ref<InstanceType<typeof NScrollbar>>()
 
 const busy = computed(() => props.session.running.value || props.summarizing)
 const lastMessageId = computed(() => props.session.messages.value.at(-1)?.id)
+
+/** 角色下拉只有「已从角色库导入」的角色，没有候选时整行不显示 */
+const roleSelectOptions = computed(() => props.session.roleOptions.value.map(role => ({
+  label: role.title,
+  value: role.id,
+})))
+
+const handleRoleChange = (value: string | number | null) => {
+  props.session.setRole(typeof value === 'number' ? value : null)
+}
 
 const retryFailed = (item: AISessionMessage) => {
   if (item.retry === 'summarize') emit('summarize')
@@ -356,6 +383,23 @@ watch(() => props.session.messages.value.map(item => item.text.length).join(',')
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+/* 角色选择：只作用于试运行，放在胶囊按钮之上单独一行，避免和快捷优化挤在一起 */
+.ai-panel__role {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-panel__role-label {
+  flex: none;
+  font-size: 12px;
+  color: var(--content-tertiary);
+}
+
+.ai-panel__role-select {
+  width: 180px;
 }
 
 .ai-panel__manage {

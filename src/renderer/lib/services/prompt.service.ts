@@ -252,14 +252,23 @@ export class PromptService extends BaseDatabaseService {
   }
 
   /**
+   * 只取「id / 标题 / 标签」的轻量索引。
+   * 用于列出可注入的角色（角色库里导入过来的提示词）以及判断是否已导入，
+   * 不必为此组装分类与变量。正文按 IndexedDB 记录整体读取，仍会被读出，只是不参与组装。
+   */
+  async getPromptSummaryIndex(): Promise<{ id?: number; title: string; tags: string[] | string }[]> {
+    const prompts = await this.getAll<Prompt>('prompts');
+    return prompts.map(prompt => ({ id: prompt.id, title: prompt.title, tags: prompt.tags }));
+  }
+
+  /**
    * 只取标签字段的轻量索引
    * 用于判断某个外部来源（如角色库）是否已经导入过，避免为此组装分类与变量。
-   * 注意：IndexedDB 按记录整体读取，正文仍会被读出，只是不参与后续组装。
    * @returns Promise<{ id?: number; tags: string[] | string }[]>
    */
   async getPromptTagIndex(): Promise<{ id?: number; tags: string[] | string }[]> {
-    const prompts = await this.getAll<Prompt>('prompts');
-    return prompts.map(prompt => ({ id: prompt.id, tags: prompt.tags }));
+    const rows = await this.getPromptSummaryIndex();
+    return rows.map(row => ({ id: row.id, tags: row.tags }));
   }
 
   /**

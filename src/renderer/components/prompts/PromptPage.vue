@@ -763,6 +763,10 @@ const ai = usePromptAISession({
   rendered: () => rendered.value.content,
   title: () => form.value.title,
 })
+// 角色候选来自提示词库：每次切到 AI 页签都重读，用户可能刚在角色库导入过新角色
+watch(sideTab, (tab) => {
+  if (tab === 'ai') void ai.loadRoles()
+})
 const suggestion = ai.suggestion
 const suggestionDiff = computed(() => (
   suggestion.value ? diffText(suggestion.value.original, suggestion.value.proposed || suggestion.value.original) : []

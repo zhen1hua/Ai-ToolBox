@@ -117,50 +117,66 @@ export class PromptTemplateManager {
 
   /**
    * 根据请求类型选择合适的模板
+   *
+   * 系统提示词优先级：请求自带 > 配置里保存的 > 模板内置默认。
+   * 请求自带的那一路是「角色注入」用的——渲染层把选中的角色正文随请求发下来，
+   * 只影响这一次调用，不该去改用户保存的 AI 配置。
+   *
+   * 试运行的判定只看 customPrompt：原来还看 topic 里是否出现「调试」「请直接回应」，
+   * 用户把主题写成「调试登录流程」就会被当成 raw 请求，整段需求被原样发给模型。
    */
   selectTemplate(request: any, config: any): { systemPrompt: string; userPrompt: string } {
-    const isDebugRequest = request.topic.includes('请直接回应') || 
-                          request.topic.includes('调试') ||
-                          request.customPrompt;
-    
-    // 存下来的系统提示词和内置默认一字不差时也按默认处理，「重置为默认」不会切到自定义的模板
-    const hasCustomSystemPrompt = normalizeCustomSystemPrompt(config.systemPrompt);
-    
+    const requestSystemPrompt = typeof request?.systemPrompt === 'string'
+      ? request.systemPrompt.trim()
+      : '';
+    const configSystemPrompt = normalizeCustomSystemPrompt(config?.systemPrompt);
+    const effectiveSystemPrompt = requestSystemPrompt || configSystemPrompt;
+
+    const rawPrompt = typeof request?.customPrompt === 'string' ? request.customPrompt : '';
+    const isRawRequest = rawPrompt.trim().length > 0;
+
     let templateName: string;
-    
-    if (isDebugRequest) {
+
+    if (isRawRequest) {
       templateName = 'debug-mode';
-    } else if (hasCustomSystemPrompt) {
+    } else if (effectiveSystemPrompt) {
       templateName = 'simple-prompt';
     } else {
       templateName = 'ai-prompt-engineer';
     }
-    
+
     const template = this.getTemplate(templateName);
     if (!template) {
       throw new Error(`未找到模板: ${templateName}`);
     }
-    
-    return this.renderTemplate(template, request, config);
+
+    return this.renderTemplate(template, request, effectiveSystemPrompt);
   }
 
   /**
    * 渲染模板
    */
-  private renderTemplate(template: PromptTemplate, request: any, config: any): { systemPrompt: string; userPrompt: string } {
+  private renderTemplate(
+    template: PromptTemplate,
+    request: any,
+    effectiveSystemPrompt: string
+  ): { systemPrompt: string; userPrompt: string } {
     let systemPrompt = template.systemPrompt;
     let userPrompt = template.userPromptTemplate;
-    
+
     // 替换系统提示词中的占位符
     if (template.name === 'simple-prompt') {
-      systemPrompt = systemPrompt.replace('{systemPrompt}', config.systemPrompt || '');
+      systemPrompt = systemPrompt.replace('{systemPrompt}', effectiveSystemPrompt);
+    } else if (template.name === 'debug-mode' && effectiveSystemPrompt) {
+      // 试运行也要用生效的系统提示词：注入的角色否则会被「你是一个有用的AI助手」盖掉
+      systemPrompt = effectiveSystemPrompt;
     }
-    
+
     // 替换用户提示词中的占位符
     userPrompt = userPrompt
-      .replace('{topic}', request.topic || '')
-      .replace('{customPrompt}', request.customPrompt || request.topic || '');
-    
+      .replace('{topic}', request?.topic || '')
+      .replace('{customPrompt}', request?.customPrompt || request?.topic || '');
+
     return { systemPrompt, userPrompt };
   }
 

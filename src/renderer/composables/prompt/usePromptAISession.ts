@@ -6,6 +6,11 @@ import { api } from '@/lib/api'
 import { AISummaryParseError, buildAISummaryPrompt, parseAISummaryResponse, type AISummaryResult } from '@/lib/utils/ai-summary'
 import { GenerationStoppedError, stopGeneration, streamGeneration } from '@/lib/utils/ai-request'
 import { describeAIError } from '@/lib/utils/ai-error'
+import {
+  listPromptRoles,
+  readPromptRoleContent,
+  type PromptRoleOption,
+} from '@/lib/services/prompt-role.service'
 import { useAIModels } from './useAIModels'
 
 export interface AISessionMessage {
@@ -55,13 +60,58 @@ export function usePromptAISession(source: SessionSource) {
   const message = useMessage()
   const models = useAIModels()
 
+  // ─── 角色注入 ────────────────────────────────────────────────────────────
+  // 角色只作用于「试运行」：用它的人设去执行这条提示词。
+  // 改写建议与生成标题仍走默认系统提示词，否则角色会污染「把这段提示词改好」的结果。
+  const roleOptions = ref<PromptRoleOption[]>([])
+  const roleId = ref<number | null>(null)
+  const rolesLoading = ref(false)
+  /** 正文缓存：同一个角色反复试运行不重复读库；角色被删时缓存里是空串 */
+  const roleContent = new Map<number, string>()
+
+  const loadRoles = async () => {
+    rolesLoading.value = true
+    try {
+      roleOptions.value = await listPromptRoles()
+    } catch {
+      roleOptions.value = []
+    } finally {
+      rolesLoading.value = false
+    }
+  }
+
+  /** 选角色时顺手把正文读进来，试运行时就不必现读一次 */
+  const setRole = (id: number | null) => {
+    roleId.value = id ?? null
+    const target = roleId.value
+    if (target === null || roleContent.has(target)) return
+    void readPromptRoleContent(target)
+      .then(content => roleContent.set(target, content))
+      .catch(() => roleContent.set(target, ''))
+  }
+
+  /** 本次试运行要用的系统提示词；没选角色、或角色正文已不在时返回 undefined */
+  const resolveRoleSystemPrompt = async (): Promise<string | undefined> => {
+    const id = roleId.value
+    if (id === null) return undefined
+    let content = roleContent.get(id)
+    if (content === undefined) {
+      try {
+        content = await readPromptRoleContent(id)
+      } catch {
+        content = ''
+      }
+      roleContent.set(id, content)
+    }
+    return content.trim() ? content : undefined
+  }
+
   const messages = ref<AISessionMessage[]>([])
   const suggestion = shallowRef<AISuggestion | null>(null)
   const running = ref(false)
   let stopRequested = false
   let lastRequest: SuggestionRequest | null = null
-  let nextId = 1
-  // 「已生成修改建议，在正文下方采纳或放弃」「已生成标题和描述…」这两条说明：
+  let nextId = 1  // 「已生成修改建议，在正文下方采纳或放弃」「已生成标题和描述…」这两条说明：
   // 采纳、放弃或被新结果替换后改写成结果，会话里不再留着让人去处理的提示
   let suggestionNoteId: number | null = null
   let summaryNoteId: number | null = null
@@ -110,11 +160,14 @@ export function usePromptAISession(source: SessionSource) {
     const answerId = push({ role: 'assistant', kind: 'run', text: '', streaming: true })
     const started = Date.now()
     try {
+      // 角色正文作为这次试运行的系统提示词：只影响本次请求，不改用户保存的 AI 配置
+      const systemPrompt = await resolveRoleSystemPrompt()
       const result = await streamGeneration({
         config: selected.config,
         model: selected.model,
         prompt,
         topic: source.title(),
+        ...(systemPrompt ? { systemPrompt } : {}),
         onPartial: text => patch(answerId, { text }),
         shouldStop: () => stopRequested,
       })
@@ -280,6 +333,12 @@ export function usePromptAISession(source: SessionSource) {
     suggestion,
     running,
     models,
+    // 角色注入（只作用于试运行）
+    roleOptions,
+    roleId,
+    rolesLoading,
+    loadRoles,
+    setRole,
     run,
     optimize,
     adjust,
