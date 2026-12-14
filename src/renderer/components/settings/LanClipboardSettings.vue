@@ -9,57 +9,8 @@
                 {{ notice.message }}
             </UiAlert>
 
-            <!-- 本机身份：设备名是给对端看的，改完立刻生效 -->
-            <UiPanel title="本机" description="其他电脑会看到这个名字。设备名和端口都能随时改，不用重新配对。">
-                <div class="lan-clipboard__fields">
-                    <div class="lan-clipboard__field">
-                        <span class="ui-help">设备名称</span>
-                        <div class="lan-clipboard__row">
-                            <NInput v-model:value="nameDraft" maxlength="64" placeholder="我的电脑" />
-                            <NButton :disabled="!nameDirty || isBusy" :loading="busy === 'name'" @click="saveName">
-                                保存名称
-                            </NButton>
-                        </div>
-                    </div>
-                    <div class="lan-clipboard__field">
-                        <span class="ui-help">监听端口（被占用时会自动换一个，并广播真实端口）</span>
-                        <div class="lan-clipboard__row">
-                            <NInputNumber v-model:value="portDraft" :min="1" :max="65535" :show-button="false"
-                                class="lan-clipboard__port" />
-                            <NButton :disabled="portDraft === configPort || isBusy" :loading="busy === 'port'"
-                                @click="savePort">
-                                保存端口
-                            </NButton>
-                        </div>
-                    </div>
-                    <div class="lan-clipboard__field">
-                        <span class="ui-help">设备标识（只用于认人，不会显示给对方）</span>
-                        <code class="lan-clipboard__id">{{ status?.device.deviceId || '—' }}</code>
-                    </div>
-                </div>
-                <template #footer>
-                    <span class="ui-help">
-                        第一次开启时 Windows 会弹窗询问是否允许访问网络，请选择「专用网络」，否则别的电脑连不进来。
-                    </span>
-                </template>
-            </UiPanel>
-
-            <UiPanel body="rows">
-                <UiSettingRow title="启用局域网剪贴板"
-                    description="开启后自动发现同网段的电脑；复制文字或截图会推给已配对的设备。">
-                    <NSwitch :value="!!status?.enabled" :loading="busy === 'toggle'" :disabled="isBusy"
-                        aria-label="启用局域网剪贴板" @update:value="toggleEnabled" />
-                </UiSettingRow>
-                <UiSettingRow title="自动发现（UDP 广播）"
-                    description="公司网和校园网常屏蔽广播；关掉后只能用手动填 IP 的方式连接。">
-                    <NSwitch :value="status?.discoveryEnabled !== false" :disabled="!status?.running || isBusy"
-                        aria-label="自动发现" @update:value="toggleDiscovery" />
-                </UiSettingRow>
-            </UiPanel>
-
             <!-- 手机：扫码即用，不装 App -->
-            <UiPanel title="手机访问"
-                description="手机用浏览器扫下面的二维码就行，不用装 App。扫完页面里「来」是电脑复制过的东西，点「复制」进手机；「往」是手机发过来的，点「发送」推回电脑。">
+            <UiPanel title="手机访问" description="手机浏览器扫码即用，不用装 App。">
                 <p v-if="!webInfo?.info?.running" class="ui-help">
                     打开上面的「启用局域网剪贴板」后，这里会出现二维码。
                     <template v-if="webInfo?.error">启动失败：{{ webInfo.error }}</template>
@@ -81,19 +32,100 @@
                         </div>
                     </div>
                 </div>
-                <template #footer>
-                    <span class="ui-help">
-                        手机浏览器不允许网页自己读写剪贴板（系统限制），所以要在手机上点一下「复制」或「发送」；点「发送」时在输入框里长按粘贴即可。
-                    </span>
+                <p class="ui-help lan-clipboard__hint">
+                    页面里「来」是电脑复制过的内容，点「复制」进手机；「往」是手机发来的，点「发送」推回电脑。
+                    手机浏览器不允许网页自己读写剪贴板，所以要手动点一下；发送时长按输入框粘贴即可。
+                </p>
+            </UiPanel>
+
+            <!-- 最近同步：只在内存里，不落库 -->
+            <UiPanel title="最近同步" description="只保留最近 50 条，关掉应用就没了，不写数据库也不同步。">
+                <template #actions>
+                    <NButton size="small" :disabled="!history.length || isBusy" @click="clearHistory">清空记录</NButton>
                 </template>
+                <p v-if="!history.length" class="ui-help">还没有收发记录。</p>
+                <ul v-else class="lan-clipboard__history">
+                    <li v-for="entry in history" :key="entry.id" class="lan-clipboard__history-item">
+                        <div class="lan-clipboard__history-main">
+                            <span class="lan-clipboard__history-dir"
+                                :class="entry.direction === 'received' ? 'is-in' : 'is-out'">
+                                {{ entry.direction === 'received' ? '收到' : '发出' }}
+                            </span>
+                            <span class="lan-clipboard__history-text">{{ entry.preview }}</span>
+                        </div>
+                        <div class="lan-clipboard__history-meta ui-help">
+                            <span>{{ formatTime(entry.at) }}</span>
+                            <span>{{ formatBytes(entry.byteLength) }}</span>
+                            <span v-if="entry.deviceName">{{ entry.deviceName }}</span>
+                            <span v-else-if="entry.delivered === 0">仅本机</span>
+                            <NButton v-if="entry.content" text size="tiny" :disabled="isBusy"
+                                @click="copyHistory(entry.id)">
+                                复制
+                            </NButton>
+                        </div>
+                    </li>
+                </ul>
+                <p class="ui-help lan-clipboard__hint">图片只保留 2MB 以内的内容用于预览，更大的只记录元信息。</p>
+            </UiPanel>
+
+            <!-- 本机身份：设备名是给对端看的，改完立刻生效 -->
+            <UiPanel title="本机" description="其他电脑会看到这个名字，随时可改。">
+                <div class="lan-clipboard__fields">
+                    <div class="lan-clipboard__field">
+                        <span class="ui-help">设备名称</span>
+                        <div class="lan-clipboard__row">
+                            <NInput v-model:value="nameDraft" maxlength="64" placeholder="我的电脑" />
+                            <NButton :disabled="!nameDirty || isBusy" :loading="busy === 'name'" @click="saveName">
+                                保存名称
+                            </NButton>
+                        </div>
+                    </div>
+                    <div class="lan-clipboard__field">
+                        <span class="ui-help">监听端口（被占用时自动换一个，并广播真实端口）</span>
+                        <div class="lan-clipboard__row">
+                            <NInputNumber v-model:value="portDraft" :min="1" :max="65535" :show-button="false"
+                                class="lan-clipboard__port" />
+                            <NButton :disabled="portDraft === configPort || isBusy" :loading="busy === 'port'"
+                                @click="savePort">
+                                保存端口
+                            </NButton>
+                        </div>
+                    </div>
+                    <div class="lan-clipboard__field">
+                        <span class="ui-help">设备标识（只用于认人，不会显示给对方）</span>
+                        <code class="lan-clipboard__id">{{ status?.device.deviceId || '—' }}</code>
+                    </div>
+                </div>
+                <p class="ui-help lan-clipboard__hint">
+                    第一次开启时 Windows 会弹窗询问是否允许访问网络，请选择「专用网络」，否则别的电脑连不进来。
+                </p>
+            </UiPanel>
+
+            <UiPanel body="rows">
+                <UiSettingRow title="启用局域网剪贴板"
+                    description="开启后自动发现同网段电脑，复制的文字和截图会推给已配对设备。">
+                    <NSwitch :value="!!status?.enabled" :loading="busy === 'toggle'" :disabled="isBusy"
+                        aria-label="启用局域网剪贴板" @update:value="toggleEnabled" />
+                </UiSettingRow>
+                <UiSettingRow title="自动发现（UDP 广播）"
+                    description="公司网、校园网常屏蔽广播；关掉后只能手动填 IP 连接。">
+                    <NSwitch :value="status?.discoveryEnabled !== false" :disabled="!status?.running || isBusy"
+                        aria-label="自动发现" @update:value="toggleDiscovery" />
+                </UiSettingRow>
             </UiPanel>
 
             <!-- 设备列表：配对之后才能互相写剪贴板 -->
             <UiPanel title="附近的电脑"
-                description="配对后才会同步。配对时两台电脑会显示同一个 6 位码，确认一致再点确认；以后记住不再问。">
+                description="配对后才会同步。两台电脑显示同一个 6 位码，一致再确认，之后不再问。">
+                <template #actions>
+                    <NButton size="small" :disabled="!status?.running || isBusy" :loading="busy === 'send'"
+                        @click="sendCurrent">
+                        发送当前剪贴板
+                    </NButton>
+                </template>
                 <p v-if="!peers.length" class="ui-help">
-                    还没有发现设备。确认两台电脑在同一个局域网、都开启了本功能，并且防火墙放行了专用网络
-                    （本功能用到的端口：设备互联 TCP 43118、设备发现 UDP 43119、手机访问 TCP 43120）。
+                    还没有发现设备。确认两台电脑在同一局域网、都开启了本功能，并且防火墙放行了专用网络
+                    （端口：互联 TCP 43118、发现 UDP 43119、手机访问 TCP 43120）。
                 </p>
                 <ul v-else class="lan-clipboard__peers">
                     <li v-for="peer in peers" :key="peer.deviceId" class="lan-clipboard__peer">
@@ -126,13 +158,7 @@
                         </div>
                     </li>
                 </ul>
-                <template #footer>
-                    <span class="ui-help">「发送当前剪贴板」不受自动同步开关影响，适合临时发一张大图。</span>
-                    <NButton size="small" :disabled="!status?.running || isBusy" :loading="busy === 'send'"
-                        @click="sendCurrent">
-                        发送当前剪贴板
-                    </NButton>
-                </template>
+                <p class="ui-help lan-clipboard__hint">「发送当前剪贴板」不受自动同步开关影响，适合临时发一张大图。</p>
             </UiPanel>
 
             <!-- 名录：别的已配对电脑推荐的设备，点一次确认即可，不用核 6 位码 -->
@@ -180,7 +206,7 @@
             </UiPanel>
 
             <!-- 广播被挡住时的兜底 -->
-            <UiPanel title="手动连接" description="自动发现失效时，直接填对方电脑的 IP；端口填对方的监听端口，默认 43118。">
+            <UiPanel title="手动连接" description="自动发现失效时直接填对方 IP，端口默认 43118。">
                 <div class="lan-clipboard__row">
                     <NInput v-model:value="manualAddress" placeholder="192.168.1.20" class="lan-clipboard__manual" />
                     <NInputNumber v-model:value="manualPort" :min="1" :max="65535" :show-button="false"
@@ -190,42 +216,11 @@
                         连接
                     </NButton>
                 </div>
-                <template #footer>
-                    <span class="ui-help">
-                        在对方电脑的「设备标识」上方可以看到它实际使用的端口。连接成功后仍需要在设备列表里配对。
-                    </span>
-                </template>
+                <p class="ui-help lan-clipboard__hint">
+                    对方实际使用的端口显示在它「设备标识」上方。连上后仍需要在设备列表里配对。
+                </p>
             </UiPanel>
 
-            <!-- 最近同步：只在内存里，不落库 -->
-            <UiPanel title="最近同步" description="只保留最近 50 条，关掉应用就没了，也不会写进数据库或同步到别处。">
-                <p v-if="!history.length" class="ui-help">还没有收发记录。</p>
-                <ul v-else class="lan-clipboard__history">
-                    <li v-for="entry in history" :key="entry.id" class="lan-clipboard__history-item">
-                        <div class="lan-clipboard__history-main">
-                            <span class="lan-clipboard__history-dir"
-                                :class="entry.direction === 'received' ? 'is-in' : 'is-out'">
-                                {{ entry.direction === 'received' ? '收到' : '发出' }}
-                            </span>
-                            <span class="lan-clipboard__history-text">{{ entry.preview }}</span>
-                        </div>
-                        <div class="lan-clipboard__history-meta ui-help">
-                            <span>{{ formatTime(entry.at) }}</span>
-                            <span>{{ formatBytes(entry.byteLength) }}</span>
-                            <span v-if="entry.deviceName">{{ entry.deviceName }}</span>
-                            <span v-else-if="entry.delivered === 0">仅本机</span>
-                            <NButton v-if="entry.content" text size="tiny" :disabled="isBusy"
-                                @click="copyHistory(entry.id)">
-                                复制
-                            </NButton>
-                        </div>
-                    </li>
-                </ul>
-                <template #footer>
-                    <span class="ui-help">图片只保留 2MB 以内的内容用于预览，更大的只记录元信息。</span>
-                    <NButton size="small" :disabled="!history.length || isBusy" @click="clearHistory">清空记录</NButton>
-                </template>
-            </UiPanel>
         </template>
     </div>
 </template>
@@ -512,13 +507,18 @@ onUnmounted(() => {
 .lan-clipboard {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 12px;
+}
+
+/* 面板底部的补充说明：从 footer 挪进 body，省掉一条分隔线与 24px 上下内边距 */
+.lan-clipboard__hint {
+    margin-top: 10px;
 }
 
 .lan-clipboard__fields {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
 }
 
 .lan-clipboard__field {
@@ -552,13 +552,13 @@ onUnmounted(() => {
 .lan-clipboard__web {
     display: flex;
     align-items: flex-start;
-    gap: 16px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
 .lan-clipboard__qr {
-    width: 148px;
-    height: 148px;
+    width: 116px;
+    height: 116px;
     flex-shrink: 0;
     /* 二维码是浅色底黑模块，深色主题下也要保持可扫，所以底色写死白色 */
     background: #ffffff;
@@ -590,13 +590,20 @@ onUnmounted(() => {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 0;
+    padding: 6px 0;
     border-bottom: 1px solid var(--border-default);
 }
 
 .lan-clipboard__peer:last-child,
 .lan-clipboard__history-item:last-child {
     border-bottom: none;
+}
+
+/* 50 条记录全铺开会把页面拉到几千像素，限高滚动即可 */
+.lan-clipboard__history {
+    max-height: 264px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .lan-clipboard__peer-main {
@@ -625,8 +632,8 @@ onUnmounted(() => {
 .lan-clipboard__pair {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px 0;
+    gap: 8px;
+    padding: 8px 0;
     border-bottom: 1px solid var(--border-default);
 }
 
