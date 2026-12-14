@@ -152,6 +152,9 @@ describe('desktop packaging', () => {
     expect(builderConfig.files).toContain('!node_modules/@capacitor/ios/**');
     expect(builderConfig.files).toContain('!node_modules/@capacitor/*/android/**');
     expect(builderConfig.files).toContain('!node_modules/@capacitor/*/ios/**');
+    // @lucide/vue 是 md-editor-v3 的传递依赖，2182 个图标共 10MB 被打进 asar，
+    // 但源码零引用，用到的图标已由 Vite 内联进渲染层 bundle，运行时不读这个文件。
+    expect(builderConfig.files).toContain('!node_modules/@lucide/vue/**');
   });
 
   it('uses hardened runtime entitlements for notarized macOS releases', () => {

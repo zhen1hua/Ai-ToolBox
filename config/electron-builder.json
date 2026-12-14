@@ -49,6 +49,7 @@
         "!node_modules/@capacitor/ios/**",
         "!node_modules/@capacitor/*/android/**",
         "!node_modules/@capacitor/*/ios/**",
+        "!node_modules/@lucide/vue/**",
         "!node_modules/**/*.map",
         "!node_modules/**/*.d.ts",
         "!node_modules/**/*.d.mts",
