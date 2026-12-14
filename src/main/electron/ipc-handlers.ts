@@ -33,6 +33,7 @@ import { vaultStore } from "../vault/vault-store";
 import { withVaultCredentials } from "../ai/vault-credentials";
 import { registerAppLockIpcHandlers } from "./app-lock-ipc";
 import { registerDiagnosticLogIpcHandlers } from "../logging/diagnostic-log-ipc";
+import { registerAgencyIpcHandlers } from "./agency-ipc";
 import { projectBackupService } from "../project-backup/service";
 
 /**
@@ -75,6 +76,7 @@ class IpcHandlers {
     registerVaultIpcHandlers();
     registerAppLockIpcHandlers();
     registerDiagnosticLogIpcHandlers();
+    registerAgencyIpcHandlers();
   }
 
   /**

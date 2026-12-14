@@ -449,6 +449,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('skill:createManual', payload),
     installFromGit: (url: string) => ipcRenderer.invoke('skill:installFromGit', { url }),
   },
+  agency: {
+    listCatalog: () => ipcRenderer.invoke('agency:listCatalog'),
+    checkUpdates: () => ipcRenderer.invoke('agency:checkUpdates'),
+    refreshCatalog: () => ipcRenderer.invoke('agency:refreshCatalog'),
+    clearCatalog: () => ipcRenderer.invoke('agency:clearCatalog'),
+  },
   github: {
     fetchDrafts: (inputs: string[]) => ipcRenderer.invoke('github:fetchDrafts', { inputs }),
     searchRepos: (query: string, perPage?: number, token?: string, raw?: boolean, page?: number) =>

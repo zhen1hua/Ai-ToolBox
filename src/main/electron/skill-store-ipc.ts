@@ -14,7 +14,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appUserAgent } from './app-user-agent';
+import { fetchRemoteContent } from './remote-fetch';
 import { legacyMachineIds, machineId, machineName } from './machine-id';
 import { bundledRuntimeDirs, diagnosePython, requirePython } from './python-runtime';
 import { listAgentProjectSnapshots, publishAgentProjectSnapshot } from './mysql-sync-ipc';
@@ -35,61 +35,6 @@ import type {
 import { normalizeProjectScope, parseCleanPlan, selectCleanPaths } from '../../shared/clean-plan-utils';
 
 const execFileAsync = promisify(execFile);
-
-// ─── 远端内容拉取（技能商店）────────────────────────────────────────────────
-
-const ALLOWED_REMOTE_HOSTS = [
-  'github.com',
-  'raw.githubusercontent.com',
-  'api.github.com',
-  'gitee.com',
-  'gitlab.com',
-  'codeload.github.com',
-  'skills.sh',
-  'www.skills.sh',
-];
-
-function assertAllowedUrl(raw: string): URL {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error('无效的 URL');
-  }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error('仅支持 http/https');
-  }
-  if (!ALLOWED_REMOTE_HOSTS.includes(url.hostname)) {
-    throw new Error(`不支持的域名：${url.hostname}`);
-  }
-  return url;
-}
-
-async function fetchRemoteContent(raw: string): Promise<string> {
-  const url = assertAllowedUrl(raw);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
-  try {
-    const resp = await fetch(url.toString(), {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': appUserAgent(),
-        Accept: 'text/plain, application/json, */*',
-      },
-    });
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}：${url.pathname}`);
-    }
-    return await resp.text();
-  } catch (e) {
-    if (e instanceof Error && e.name === 'AbortError') {
-      throw new Error('请求超时（20 秒）');
-    }
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 // ─── Python 扫描器路径与运行环境 ────────────────────────────────────────────
 

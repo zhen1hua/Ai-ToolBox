@@ -101,6 +101,10 @@ export const SETTINGS_SYNC_REGISTRY: readonly SettingsSyncEntry[] = Object.freez
     reason: '可由技能目录重建的本地索引，不同步',
     source: ['src/main/electron/workbuddy-store-ipc.ts']
   }),
+  entry('agency-agents-catalog', 'Agent 角色清单缓存', 'runtime', 'userData-json', 'file:agency-agents-catalog.json', {
+    reason: '可由 GitHub 上游重建的角色清单，含临时缓存目录，不同步',
+    source: ['src/main/electron/agency-catalog-cache.ts', 'src/main/electron/agency-ipc.ts']
+  }),
 
   // ── 桌面端配置文件（~/.xiaoma-guohe） ────────────────────────────────────
   entry('cloud-storage', '云存储配置', 'sync', 'home-json', 'file:cloud-config.json', {

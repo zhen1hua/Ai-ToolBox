@@ -22,6 +22,7 @@ import type {
 } from './cloud-backup';
 import type { PendingInstall, UpdateDownloadResult, UpdateProgress } from '../update-install';
 import type { DiagnosticLogEntry } from '../diagnostic-log';
+import type { AgencyCatalog } from '../agency-agents-catalog';
 import type {
   LanClipboardActionResult,
   LanClipboardConfigPatch,
@@ -516,6 +517,22 @@ export default interface ElectronApi {
     }) => Promise<{ dir: string; slug: string; name: string }>
     /** 从 Git 仓库安装技能 */
     installFromGit: (url: string) => Promise<{ dir: string; slug: string; name: string }>
+  }
+
+  /** agency-agents 角色清单：清单缓存与更新检测，正文按需下载（阶段 2 接入） */
+  agency: {
+    /** 读本地清单缓存，不联网 */
+    listCatalog: () => Promise<AgencyCatalog | null>
+    /** 只比对 commit SHA，不下载正文 */
+    checkUpdates: () => Promise<{
+      hasUpdate: boolean
+      localSha: string | null
+      remoteSha: string
+    }>
+    /** 拉取上游清单并重建缓存 */
+    refreshCatalog: () => Promise<AgencyCatalog>
+    /** 清空清单缓存 */
+    clearCatalog: () => Promise<void>
   }
 
   github: {
