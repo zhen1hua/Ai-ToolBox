@@ -1,0 +1,126 @@
+/**
+ * agency-agents 单篇下载编排（主进程，可注入 fetcher 便于单测）
+ *
+ * 职责边界：本模块只负责「下载正文 → 解析 → 构造入库草稿」，**不写数据库**。
+ * Prompt 的持久化在渲染层 prompt.service.createPrompt，主进程无法直接写 Prompt，
+ * 因此 IPC 只把草稿交给渲染层，由用户确认后入库（单篇预览 / 批量跳过预览）。
+ *
+ * 安全边界：下载前用清单 size 快速拒绝，下载中再以 64KB 流式上限兜底；
+ * 正文只做只读解析，不执行、调用任何工具。
+ */
+import { zhNamesRawUrl } from '@shared/agency-agents-catalog';
+import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
+import {
+  buildPromptDraft,
+  parseAgentDocument,
+  type AgencyPromptDraft,
+  type AgentZhNames,
+} from '@shared/agency-agents-agent';
+import { AGENCY_AGENT_MAX_BYTES } from '@shared/agency-agents-source';
+
+/** 可注入的抓取器：默认是主进程的白名单 fetch，单测可替换为假实现 */
+export type RemoteFetcher = (url: string, options?: { maxBytes?: number }) => Promise<string>;
+
+/** 单篇下载结果：失败时 ok=false 且 error 说明原因，不抛异常给 IPC 层 */
+export interface DownloadedAgent {
+  agentId: string;
+  ok: boolean;
+  draft?: AgencyPromptDraft;
+  error?: string;
+}
+
+/** 批量下载结果；error 仅在整体前置条件不满足（如未刷新清单）时出现 */
+export interface DownloadBatchResult {
+  items: DownloadedAgent[];
+  error?: string;
+}
+
+/**
+ * 下载单篇并解析，不落库。
+ * 两道大小闸：清单 size 超限则不发请求；实际内容超限由流式读取中止。
+ */
+export async function downloadAgentDraft(
+  entry: AgencyAgentEntry,
+  catalog: AgencyCatalog,
+  zhNames: AgentZhNames,
+  fetchFn: RemoteFetcher
+): Promise<DownloadedAgent> {
+  if (entry.size > AGENCY_AGENT_MAX_BYTES) {
+    return {
+      agentId: entry.id,
+      ok: false,
+      error: `正文超过 ${AGENCY_AGENT_MAX_BYTES} 字节上限，拒绝下载`,
+    };
+  }
+
+  let raw: string;
+  try {
+    raw = await fetchFn(entry.sourceUrl, { maxBytes: AGENCY_AGENT_MAX_BYTES });
+  } catch (e) {
+    return { agentId: entry.id, ok: false, error: e instanceof Error ? e.message : '下载失败' };
+  }
+
+  const parsed = parseAgentDocument(raw, entry, zhNames);
+  if (!parsed.ok || !parsed.agent) {
+    return { agentId: entry.id, ok: false, error: parsed.error ?? '正文解析失败' };
+  }
+  return { agentId: entry.id, ok: true, draft: buildPromptDraft(parsed.agent, entry, catalog) };
+}
+
+/**
+ * 批量下载（批量导入跳过预览时使用）。
+ * 限制并发避免触发 GitHub 速率限制，结果按输入顺序返回，单篇失败不影响其余。
+ */
+export async function downloadAgentDrafts(
+  entries: AgencyAgentEntry[],
+  catalog: AgencyCatalog,
+  zhNames: AgentZhNames,
+  fetchFn: RemoteFetcher,
+  concurrency = 4
+): Promise<DownloadedAgent[]> {
+  const results = new Array<DownloadedAgent>(entries.length);
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, entries.length));
+  const workers = Array.from({ length: workerCount }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= entries.length) return;
+      results[index] = await downloadAgentDraft(entries[index], catalog, zhNames, fetchFn);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+// 中文名映射：按 commitSha 缓存于内存（几十 KB，不落盘、不进同步）；
+// 拉取失败只是没有中文显示名，不阻断导入，故返回空表。
+let zhCache: { sha: string; names: AgentZhNames } | null = null;
+
+/** 拉取并缓存中文名映射（key 为 frontmatter 英文 name） */
+export async function loadZhNames(
+  commitSha: string,
+  fetchFn: RemoteFetcher
+): Promise<AgentZhNames> {
+  if (zhCache && zhCache.sha === commitSha) return zhCache.names;
+  try {
+    const raw = await fetchFn(zhNamesRawUrl(), { maxBytes: 4 * 1024 * 1024 });
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const names: AgentZhNames = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object') continue;
+      const v = value as Record<string, unknown>;
+      names[key] = { name: String(v.name ?? ''), description: String(v.description ?? '') };
+    }
+    zhCache = { sha: commitSha, names };
+    return names;
+  } catch {
+    return {};
+  }
+}
+
+/** 仅供单测：清空中文名缓存，避免用例间互相污染 */
+export function resetZhNamesCacheForTest(): void {
+  zhCache = null;
+}

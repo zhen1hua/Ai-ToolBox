@@ -1,9 +1,12 @@
 /**
- * agency-agents 清单 IPC（主进程）
+ * agency-agents 清单与正文 IPC（主进程）
  *
  * - agency:listCatalog     读本地清单缓存，不联网
  * - agency:checkUpdates    只比对 commit SHA，判断上游是否有更新；不下载正文
  * - agency:refreshCatalog  拉取 divisions.json + git tree，重建缓存；返回新清单
+ * - agency:clearCatalog    清空清单缓存
+ * - agency:previewAgent    按 blob 下载单篇并返回草稿，**不入库**（单篇预览后由用户确认）
+ * - agency:downloadBatch   批量下载并返回草稿，**不入库**（批量导入跳过预览）
  *
  * 缓存不进安装包、不进云同步；检查更新走 GitHub 未认证 API，手动触发为主，
  * 上层若做定时也须低频（避免触发速率限制）。所有远端请求走域名白名单 + 20s 超时。
@@ -15,9 +18,17 @@ import {
   isCatalogStale,
   treeApiUrl,
 } from '@shared/agency-agents-catalog';
+import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
 import { AGENCY_AGENTS_REPO } from '@shared/agency-agents-source';
 import { fetchRemoteContent } from './remote-fetch';
 import { clearCatalog, readCatalog, writeCatalog } from './agency-catalog-cache';
+import {
+  downloadAgentDraft,
+  downloadAgentDrafts,
+  loadZhNames,
+  type DownloadedAgent,
+  type DownloadBatchResult,
+} from './agency-agent-service';
 
 interface CheckUpdatesResult {
   hasUpdate: boolean;
@@ -59,4 +70,44 @@ export function registerAgencyIpcHandlers(): void {
   });
 
   ipcMain.handle('agency:clearCatalog', async () => clearCatalog());
+
+  // 单篇：下载 + 解析，返回草稿但不入库；由渲染层预览后确认再 createPrompt
+  ipcMain.handle(
+    'agency:previewAgent',
+    async (_event, payload: { agentId?: unknown }): Promise<DownloadedAgent> => {
+      const agentId = typeof payload?.agentId === 'string' ? payload.agentId : '';
+      const catalog = await readCatalog();
+      if (!catalog) return { agentId, ok: false, error: '请先刷新清单' };
+      const entry = findEntry(catalog, agentId);
+      if (!entry) return { agentId, ok: false, error: '清单中找不到该角色，请先刷新清单' };
+      const zhNames = await loadZhNames(catalog.commitSha, fetchRemoteContent);
+      return downloadAgentDraft(entry, catalog, zhNames, fetchRemoteContent);
+    }
+  );
+
+  // 批量：跳过预览，直接返回全部草稿；单篇失败不影响其余
+  ipcMain.handle(
+    'agency:downloadBatch',
+    async (_event, payload: { agentIds?: unknown }): Promise<DownloadBatchResult> => {
+      const catalog = await readCatalog();
+      if (!catalog) return { items: [], error: '请先刷新清单' };
+      const ids = Array.isArray(payload?.agentIds)
+        ? payload.agentIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      if (ids.length === 0) return { items: [], error: '未选择要导入的角色' };
+      const entries = ids
+        .map((id) => findEntry(catalog, id))
+        .filter((entry): entry is AgencyAgentEntry => entry !== undefined);
+      if (entries.length === 0) return { items: [], error: '所选角色不在清单中，请先刷新清单' };
+      const zhNames = await loadZhNames(catalog.commitSha, fetchRemoteContent);
+      const items = await downloadAgentDrafts(entries, catalog, zhNames, fetchRemoteContent);
+      return { items };
+    }
+  );
+}
+
+/** 在清单中按稳定 id 查条目；白名单内一层结构，id 唯一 */
+function findEntry(catalog: AgencyCatalog, agentId: string): AgencyAgentEntry | undefined {
+  if (!agentId) return undefined;
+  return catalog.agents.find((entry) => entry.id === agentId);
 }

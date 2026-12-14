@@ -23,6 +23,7 @@ import type {
 import type { PendingInstall, UpdateDownloadResult, UpdateProgress } from '../update-install';
 import type { DiagnosticLogEntry } from '../diagnostic-log';
 import type { AgencyCatalog } from '../agency-agents-catalog';
+import type { AgencyPromptDraft } from '../agency-agents-agent';
 import type {
   LanClipboardActionResult,
   LanClipboardConfigPatch,
@@ -533,6 +534,18 @@ export default interface ElectronApi {
     refreshCatalog: () => Promise<AgencyCatalog>
     /** 清空清单缓存 */
     clearCatalog: () => Promise<void>
+    /** 单篇下载：返回入库草稿但不入库，供预览后由用户确认 */
+    previewAgent: (payload: { agentId: string }) => Promise<{
+      agentId: string
+      ok: boolean
+      draft?: AgencyPromptDraft
+      error?: string
+    }>
+    /** 批量下载：跳过预览，返回全部草稿（仍由渲染层入库） */
+    downloadBatch: (payload: { agentIds: string[] }) => Promise<{
+      items: { agentId: string; ok: boolean; draft?: AgencyPromptDraft; error?: string }[]
+      error?: string
+    }>
   }
 
   github: {

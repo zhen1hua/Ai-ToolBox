@@ -35,8 +35,19 @@ export function assertAllowedUrl(raw: string): URL {
   return url;
 }
 
-/** 远端文本抓取：20 秒超时，白名单域名，统一 UA */
-export async function fetchRemoteContent(raw: string): Promise<string> {
+export interface RemoteFetchOptions {
+  /**
+   * 超过该字节数立即中止并抛错。用于按需下载正文时防止上游返回异常大文件
+   * 把整篇读进内存；不传则不限制（技能商店等既有调用保持原行为）。
+   */
+  maxBytes?: number;
+}
+
+/** 远端文本抓取：20 秒超时，白名单域名，统一 UA；可选字节上限 */
+export async function fetchRemoteContent(
+  raw: string,
+  options: RemoteFetchOptions = {}
+): Promise<string> {
   const url = assertAllowedUrl(raw);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
@@ -51,7 +62,35 @@ export async function fetchRemoteContent(raw: string): Promise<string> {
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}：${url.pathname}`);
     }
-    return await resp.text();
+
+    const max = options.maxBytes;
+    if (!max) return await resp.text();
+
+    const body = resp.body;
+    if (!body) {
+      const text = await resp.text();
+      if (new TextEncoder().encode(text).byteLength > max) {
+        throw new Error(`内容超过 ${max} 字节上限`);
+      }
+      return text;
+    }
+
+    // 流式读取并按累计字节数中止，避免超限内容整体进内存
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel();
+        throw new Error(`内容超过 ${max} 字节上限`);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
       throw new Error('请求超时（20 秒）');
