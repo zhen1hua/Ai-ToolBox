@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, watch } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NSpin, NTag } from 'naive-ui'
 import { Check, CloudDownload, Refresh, Search } from '@vicons/tabler'
 import { AGENCY_ALL_DIVISIONS, useAgencyAgents } from '~/composables/useAgencyAgents'
 import { useAgencyTranslation } from '~/composables/useAgencyTranslation'
+import { useAgencyPreTranslate } from '~/composables/useAgencyPreTranslate'
 import { formatAgentSize } from '@shared/agency-agents-group'
 import { displayAgentDescription, displayAgentTitle, type AgencyAgentView } from '@shared/agency-agents-names'
 import AgencyAgentPreviewModal from '~/components/agency/AgencyAgentPreviewModal.vue'
@@ -16,6 +17,9 @@ const {
   zhNameCount,
   zhNamesFailed,
   zhNamesLoading,
+  translationIndex,
+  applyTranslation,
+  agentViews,
   hasCatalog,
   isFiltering,
   isLoading,
@@ -86,8 +90,39 @@ const {
   reset: resetTranslation,
 } = useAgencyTranslation()
 
+// 卡片标题/简介的后台预翻译：只在空闲时跑，翻好一条落一条
+const preTranslate = useAgencyPreTranslate({
+  getCandidates: () => agentViews.value,
+  getIndex: () => translationIndex.value,
+  onTranslated: (contentHash, patch) => applyTranslation(contentHash, patch),
+})
+
+/** 清单与官方中文名都就绪后再排队，避免拿英文名白翻一遍官方已收录的 */
+const canPreTranslate = computed(() => hasCatalog.value && !zhNamesLoading.value)
+watch(
+  canPreTranslate,
+  (ready) => { if (ready) preTranslate.start() },
+  { immediate: true }
+)
+
+// 正文下载完再开始翻：预览打开即自动补标题/简介/正文，命中缓存则一次请求都不发
+watch(
+  () => previewDraft.value?.contentHash,
+  (hash) => {
+    if (hash && isPreviewOpen.value) void prepareTranslation(previewDraft.value)
+  }
+)
+
+/** 关闭或失败时不要留下上一轮的队列状态 */
+const preTranslateLabel = computed(() => {
+  if (!preTranslate.isRunning.value) return ''
+  return `后台翻译 ${preTranslate.done.value}/${preTranslate.total.value}`
+})
+
 function handleOpenPreview(agent: AgencyAgentView): void {
   resetTranslation()
+  // 正文翻译优先：后台预翻译先让路，关掉弹窗再继续
+  preTranslate.pause()
   void openPreview(agent)
 }
 
@@ -100,6 +135,7 @@ function handlePreviewShow(value: boolean): void {
   if (!value) {
     resetTranslation()
     closePreview()
+    preTranslate.resume()
   }
 }
 
@@ -262,6 +298,9 @@ const MAX_VISIBLE_FAILURES = 5
             >
               中文名表未获取，点此重试
             </NButton>
+            <template v-else-if="preTranslateLabel">
+              {{ preTranslateLabel }} · 上游中文名 {{ zhNameCount }}/{{ totalCount }}
+            </template>
             <template v-else>上游中文名 {{ zhNameCount }}/{{ totalCount }}，其余显示英文名</template>
           </span>
         </div>
