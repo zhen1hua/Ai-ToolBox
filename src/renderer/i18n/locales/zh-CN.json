@@ -147,6 +147,7 @@
       "vaultSecretBoundShort": "密钥存储 · {name}",
       "vaultSecretChange": "更换",
       "vaultSecretEmpty": "密钥存储里还没有密钥，先去「密钥存储」添加",
+      "vaultEndpointFilled": "已按该密钥所属平台自动填入接口地址，可自行修改。",
       "vaultSecretMissing": "引用的密钥已不存在，请重新选择",
       "vaultSecretMobileHint": "当前使用密钥存储里的密钥；换密钥请到桌面端操作，在这里填写新密钥会改为手填。",
       "vaultSecretPick": "从密钥存储选择",
@@ -175,7 +176,7 @@
       "customClaudeDesc": "连接实现 Anthropic Messages API 的自定义服务或代理。",
       "customOpenAI": "OpenAI 兼容服务",
       "customOpenAIDesc": "连接实现 OpenAI API 协议的自定义服务。",
-      "customServiceEndpoint": "兼容服务地址",
+      "customServiceEndpoint": "接口地址",
       "customServices": "自定义服务",
       "defaultPromptInUse": "当前使用内置默认系统提示词。",
       "defaultSystemPrompt": "你是一个专业的 AI 提示词工程师。你的任务是根据用户的需求，生成高质量、结构化的 AI 提示词。\n\n要求：\n1. 提示词应该清晰、具体、易于理解\n2. 包含必要的上下文和约束条件\n3. 使用适当的格式和结构\n4. 确保提示词能够引导 AI 生成期望的输出\n\n请直接输出生成的提示词内容，不要添加额外的解释或说明。",
@@ -219,7 +220,7 @@
       "commonModelsFilled": "已填入 {count} 个常见模型名，它们不是从服务获取的，请先测试确认可用。",
       "apiKeyLabel": "API Key",
       "providerApiKeyLabel": "{provider} API Key",
-      "pleaseEnterServiceEndpoint": "请输入兼容服务地址",
+      "pleaseEnterServiceEndpoint": "请输入接口地址",
       "endpointNeedsProtocol": "地址要以 http:// 或 https:// 开头，例如 https://api.example.com/v1"
     },
     "editSystemPrompt": "编辑系统提示词"

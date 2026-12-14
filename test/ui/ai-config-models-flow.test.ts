@@ -210,8 +210,8 @@ describe('custom service connection fields (#462)', () => {
     await choice(editor, 'custom:openai')
     expect(editor.selectedProviderChoiceId.value).toBe('custom:openai')
     expect(editor.apiKeyLabel.value).toBe('API Key')
-    expect(editor.baseURLInfo.value.label).toBe('兼容服务地址')
-    expect(editor.baseURLInfo.value.requiredMessage).toBe('请输入兼容服务地址')
+    expect(editor.baseURLInfo.value.label).toBe('接口地址')
+    expect(editor.baseURLInfo.value.requiredMessage).toBe('请输入接口地址')
 
     await choice(editor, 'preset:moonshot')
     expect(editor.apiKeyLabel.value).toBe('Moonshot AI API Key')

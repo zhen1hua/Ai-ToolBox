@@ -147,6 +147,7 @@
       "vaultSecretBoundShort": "Vault · {name}",
       "vaultSecretChange": "Change",
       "vaultSecretEmpty": "No secrets yet — add one in the Vault first",
+      "vaultEndpointFilled": "Filled in from the key's platform. You can change it.",
       "vaultSecretMissing": "The linked secret no longer exists. Please pick another one.",
       "vaultSecretMobileHint": "Using a key from the vault. Change it on desktop; typing a new key here switches to manual entry.",
       "vaultSecretPick": "Choose from vault",
@@ -175,7 +176,7 @@
       "customClaudeDesc": "Connect a custom service or proxy implementing the Anthropic Messages API.",
       "customOpenAI": "OpenAI-compatible service",
       "customOpenAIDesc": "Connect a custom service implementing the OpenAI API protocol.",
-      "customServiceEndpoint": "Compatible service endpoint",
+      "customServiceEndpoint": "Service endpoint",
       "customServices": "Custom services",
       "defaultPromptInUse": "The built-in default system prompt is currently in use.",
       "defaultSystemPrompt": "You are a professional AI prompt engineer. Your task is to turn the user's request into a high-quality, well-structured AI prompt.\n\nRequirements:\n1. The prompt is clear, specific and easy to understand\n2. It includes the necessary context and constraints\n3. It uses an appropriate format and structure\n4. It guides the AI toward the expected output\n\nOutput only the generated prompt, without any extra explanation or commentary.",
@@ -219,7 +220,7 @@
       "commonModelsFilled": "Added {count} common model name. It was not fetched from the service; test it before relying on it. | Added {count} common model names. They were not fetched from the service; test one before relying on them.",
       "apiKeyLabel": "API key",
       "providerApiKeyLabel": "{provider} API key",
-      "pleaseEnterServiceEndpoint": "Enter the compatible service endpoint",
+      "pleaseEnterServiceEndpoint": "Enter the service endpoint",
       "endpointNeedsProtocol": "The address must start with http:// or https://, for example https://api.example.com/v1"
     },
     "editSystemPrompt": "Edit system prompt"

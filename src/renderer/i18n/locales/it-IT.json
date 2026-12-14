@@ -147,6 +147,7 @@
       "vaultSecretBoundShort": "Archivio · {name}",
       "vaultSecretChange": "Cambia",
       "vaultSecretEmpty": "Nessuna chiave nell'archivio: aggiungine una in «Archivio chiavi»",
+      "vaultEndpointFilled": "Compilato dalla piattaforma della chiave. Puoi modificarlo.",
       "vaultSecretMissing": "La chiave collegata non esiste più. Scegline un'altra.",
       "vaultSecretMobileHint": "In uso una chiave dall'archivio. Cambiala dal desktop; digitando qui una nuova chiave passi all'inserimento manuale.",
       "vaultSecretPick": "Scegli dall'archivio",
@@ -175,7 +176,7 @@
       "customClaudeDesc": "Connetti un servizio personalizzato o un proxy che implementa l'API Anthropic Messages.",
       "customOpenAI": "Servizio compatibile con OpenAI",
       "customOpenAIDesc": "Connetti un servizio personalizzato che implementa il protocollo API OpenAI.",
-      "customServiceEndpoint": "Endpoint di servizio compatibile",
+      "customServiceEndpoint": "Endpoint del servizio",
       "customServices": "Servizi personalizzati",
       "defaultPromptInUse": "Il prompt di sistema predefinito integrato è attualmente in uso.",
       "defaultSystemPrompt": "Sei un esperto di prompt engineering per l'AI. Il tuo compito è trasformare la richiesta dell'utente in un prompt per l'AI di alta qualità e ben strutturato.\n\nRequisiti:\n1. Il prompt deve essere chiaro, specifico e facile da capire\n2. Deve includere il contesto e i vincoli necessari\n3. Deve usare un formato e una struttura adeguati\n4. Deve guidare l'AI verso il risultato atteso\n\nRestituisci solo il prompt generato, senza spiegazioni o commenti aggiuntivi.",
@@ -219,7 +220,7 @@
       "commonModelsFilled": "Aggiunto {count} nome di modello comune. Non proviene dal servizio: provalo prima di usarlo. | Aggiunti {count} nomi di modelli comuni. Non provengono dal servizio: provane uno prima di usarli.",
       "apiKeyLabel": "Chiave API",
       "providerApiKeyLabel": "Chiave API {provider}",
-      "pleaseEnterServiceEndpoint": "Inserisci l'endpoint di servizio compatibile",
+      "pleaseEnterServiceEndpoint": "Inserisci l'endpoint del servizio",
       "endpointNeedsProtocol": "L'indirizzo deve iniziare con http:// o https://, ad esempio https://api.example.com/v1"
     },
     "editSystemPrompt": "Modifica prompt di sistema"

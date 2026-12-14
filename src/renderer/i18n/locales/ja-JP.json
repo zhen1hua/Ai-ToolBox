@@ -147,6 +147,7 @@
       "vaultSecretBoundShort": "キー保存 · {name}",
       "vaultSecretChange": "変更",
       "vaultSecretEmpty": "キー保存にキーがありません。先に「キー保存」で追加してください",
+      "vaultEndpointFilled": "キーのプラットフォームから自動入力しました。変更できます。",
       "vaultSecretMissing": "リンクしたキーが存在しません。選び直してください",
       "vaultSecretMobileHint": "キー保存のキーを使用中です。変更はデスクトップ版で行ってください。ここに新しいキーを入力すると手入力に切り替わります。",
       "vaultSecretPick": "キー保存から選択",
@@ -175,7 +176,7 @@
       "customClaudeDesc": "Anthropic Messages API を実装するカスタムサービスまたはプロキシに接続します。",
       "customOpenAI": "OpenAI 互換サービス",
       "customOpenAIDesc": "OpenAI API プロトコルを実装するカスタムサービスに接続します。",
-      "customServiceEndpoint": "互換サービスのエンドポイント",
+      "customServiceEndpoint": "サービスのエンドポイント",
       "customServices": "カスタムサービス",
       "defaultPromptInUse": "現在は組み込みの既定のシステムプロンプトを使用しています。",
       "defaultSystemPrompt": "あなたはプロの AI プロンプトエンジニアです。ユーザーの要望をもとに、質が高く構造化された AI プロンプトを作成してください。\n\n要件：\n1. 明確・具体的で、わかりやすいプロンプトにする\n2. 必要な背景情報と制約条件を含める\n3. 適切な形式と構成を使う\n4. AI が期待どおりの出力を生成できるよう導く\n\n生成したプロンプトだけを出力し、説明や補足は付けないでください。",
@@ -219,7 +220,7 @@
       "commonModelsFilled": "一般的なモデル名を {count} 件入力しました。サービスから取得したものではないため、使う前にテストして確認してください。",
       "apiKeyLabel": "API キー",
       "providerApiKeyLabel": "{provider} API キー",
-      "pleaseEnterServiceEndpoint": "互換サービスのエンドポイントを入力してください",
+      "pleaseEnterServiceEndpoint": "サービスのエンドポイントを入力してください",
       "endpointNeedsProtocol": "アドレスは http:// または https:// で始めてください（例：https://api.example.com/v1）"
     },
     "editSystemPrompt": "システムプロンプトを編集"

@@ -10,6 +10,7 @@ import { mergeLegacyCustomModel, shouldPreferNewConfig } from '@/lib/utils/ai-co
 import {
     AI_MODEL_LIST_TIMEOUT_MS, AI_TEST_TIMEOUT_MS, describeAIError, isLocalAIConfig, withAIRequestTimeout,
 } from '@/lib/utils/ai-error'
+import { deriveBaseURLFromProbeUrl, shouldApplyDerivedEndpoint } from '@/lib/utils/vault-endpoint'
 import { getConfigTypeLabel, isLocalProvider, useAIProviderChoices, type ProviderChoice } from './useAIProviderChoices'
 
 export type EditorSection = 'provider' | 'connection' | 'models'
@@ -80,6 +81,8 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
     const vaultLoaded = ref(false)
     const loadingVault = ref(false)
     const pickingVault = ref(false)
+    /** 上一次由密钥来源推导并填入的接口地址；用户手改后这个值失效，不再覆盖 */
+    const autoFilledBaseURL = ref('')
     // 每次测试一个编号：取消或超时后，迟到的结果按编号丢弃
     let connectionTestRun = 0
     let modelTestRun = 0
@@ -164,12 +167,39 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
 
     const closeVaultPicker = () => { pickingVault.value = false }
 
+    /**
+     * 选了密钥后按它所属来源的「校验地址」推导接口地址。
+     *
+     * 只在两种情况下写入：地址是空的，或者地址还是上次自动填进去的那个。
+     * 用户手填/手改过的地址一律不动 —— 那多半是平台文档里的正式地址，
+     * 比从校验地址剥出来的结果更可靠。
+     */
+    const applyVaultEndpoint = () => {
+        if (!needsBaseURL.value) return
+        const secret = vaultSecrets.value.find(item => item.id === formData.vaultSecretId)
+        if (!secret) return
+        const source = vaultSources.value.find(item => item.id === secret.sourceId)
+        const candidate = deriveBaseURLFromProbeUrl(source?.probeUrl)
+        // 服务商自带的默认地址不算用户填过：换了平台的密钥，地址要跟着密钥走
+        const untouchedDefaults = [getDefaultBaseURL(formData.type)]
+        if (!shouldApplyDerivedEndpoint(formData.baseURL, autoFilledBaseURL.value, candidate, untouchedDefaults)) return
+        formData.baseURL = candidate
+        autoFilledBaseURL.value = candidate
+    }
+
     /** 选中密钥只记 id 并清掉输入框明文：一条配置里不同时留两份凭据 */
     const selectVaultSecret = (id: string | null) => {
         formData.vaultSecretId = (id || '').trim()
-        if (formData.vaultSecretId) formData.apiKey = ''
+        if (formData.vaultSecretId) {
+            formData.apiKey = ''
+            applyVaultEndpoint()
+        }
         pickingVault.value = false
     }
+
+    /** 地址当前是否来自自动填充（用于界面提示「已自动填入，可修改」） */
+    const vaultEndpointAutofilled = computed(() =>
+        Boolean(autoFilledBaseURL.value) && formData.baseURL.trim() === autoFilledBaseURL.value)
 
     /** 解除引用后必须重新输入 Key：渲染层本来就拿不到明文，不能自动回填 */
     const clearVaultSecret = () => {
@@ -225,6 +255,7 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         selectedProviderChoiceId.value = resolveProviderChoiceId(config)
         lastAutoConfigName.value = config ? '' : getConfigTypeLabel(formData.type)
         pickingVault.value = false
+        autoFilledBaseURL.value = ''
         resetModelState()
         selectedTestModel.value = defaultModel
         snapshot.value = serializeForm()
@@ -290,6 +321,7 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         formData.apiKey = ''
         formData.vaultSecretId = ''
         pickingVault.value = false
+        autoFilledBaseURL.value = ''
         formData.models = []
         formData.defaultModel = ''
         resetModelState()
@@ -582,6 +614,7 @@ export function useAIConfigEditor(onSaved: (config: AIConfig) => void | Promise<
         vaultSecretName,
         vaultSecretMissing,
         vaultSecretOptions,
+        vaultEndpointAutofilled,
         loadingVault,
         pickingVault,
         openVaultPicker,

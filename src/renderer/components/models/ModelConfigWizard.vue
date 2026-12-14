@@ -53,7 +53,11 @@
               <NInput v-model:value="formData.name" :placeholder="t('aiConfig.configNamePlaceholder')" />
             </NFormItem>
             <NFormItem v-if="needsBaseURL || supportsCustomEndpoint" :label="baseURLInfo.label" path="baseURL" class="wizard-form__wide">
-              <NInput v-model:value="formData.baseURL" :placeholder="baseURLInfo.placeholder" />
+              <div class="wizard-endpoint">
+                <NInput v-model:value="formData.baseURL" :placeholder="baseURLInfo.placeholder" />
+                <!-- 地址是选密钥时按来源推导出来的：说明来源，允许用户直接改掉 -->
+                <span v-if="vaultEndpointAutofilled" class="ui-help">{{ t('aiConfig.workspace.vaultEndpointFilled') }}</span>
+              </div>
             </NFormItem>
             <NFormItem v-if="needsApiKey" :label="apiKeyLabel" path="apiKey" class="wizard-form__wide">
               <!-- 三态：已引用密钥库 / 正在挑选 / 手填。引用态只显示名称，明文永远不回到渲染进程 -->
@@ -261,7 +265,7 @@ const {
   providerLinks, needsBaseURL, supportsCustomEndpoint, needsApiKey, canTestConnection, apiKeyLabel, baseURLInfo,
   modelOptions, testingConnection, connectionResult, fetchingModels, modelFetchState, modelFetchMessage, modelFetchError,
   isLocalTarget, commonModels, selectedTestModel, testingModel, modelTestResult, openCreate, openEdit, requestClose,
-  vaultSecretName, vaultSecretMissing, vaultSecretOptions, loadingVault, pickingVault,
+  vaultSecretName, vaultSecretMissing, vaultSecretOptions, vaultEndpointAutofilled, loadingVault, pickingVault,
   openVaultPicker, closeVaultPicker, selectVaultSecret, clearVaultSecret,
   selectProviderChoice, changeProviderChoice, isSectionComplete, goToSection, previousStep, nextStep, testConnection,
   cancelConnectionTest, submitConnectionStep, fetchModelList, fillCommonModels, setDefaultModel, testSelectedModel,
@@ -498,6 +502,15 @@ defineExpose({ openCreate, openEdit })
 
 .wizard-form__wide {
   grid-column: 1 / -1;
+}
+
+/* 接口地址：输入框 + 「已自动填入」说明（说明只占一行，不挤压输入框） */
+.wizard-endpoint {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
 }
 
 /* 凭据区：一行控件 + 一行说明；引用态用「已绑定」条代替输入框 */
