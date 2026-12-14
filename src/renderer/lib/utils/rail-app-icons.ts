@@ -10,12 +10,13 @@ import {
     documentTextOutline,
     logoGithub,
     cubeOutline,
+    peopleOutline,
     folderOutline,
     gitCompareOutline,
     keyOutline,
 } from 'ionicons/icons'
 
-export type RailAppIconName = 'prompts' | 'github' | 'skillstore' | 'agentprojects' | 'specsync' | 'vault'
+export type RailAppIconName = 'prompts' | 'github' | 'skillstore' | 'agency' | 'agentprojects' | 'specsync' | 'vault'
 
 export interface RailGlyphNode {
     tag: string
@@ -26,6 +27,7 @@ const SOURCES: Record<RailAppIconName, string> = {
     prompts: documentTextOutline,
     github: logoGithub,
     skillstore: cubeOutline,
+    agency: peopleOutline,
     agentprojects: folderOutline,
     specsync: gitCompareOutline,
     vault: keyOutline,

@@ -47,7 +47,44 @@ describe('agency-agents 清单缓存', () => {
     expect(catalogFilePath(dir)).toBe(path.join(dir, AGENCY_CATALOG_FILE));
     expect(await readCatalog(dir)).toBeNull();
     await writeCatalog(catalog, dir);
-    expect(await readCatalog(dir)).toEqual(catalog);
+
+    const read = await readCatalog(dir);
+    expect(read?.commitSha).toBe(catalog.commitSha);
+    expect(read?.fetchedAt).toBe(catalog.fetchedAt);
+    expect(read?.agents).toHaveLength(1);
+    // 上游原始字段原样保留
+    expect(read?.agents[0]).toMatchObject({
+      id: 'engineering/eng-a',
+      division: 'engineering',
+      role: 'eng-a',
+      path: 'engineering/eng-a.md',
+      blobSha: 'a'.repeat(40),
+      size: 8000,
+    });
+    // 派生字段按当前代码重算：下载地址固定到 commitSha
+    expect(read?.agents[0].sourceUrl).toContain(`/${catalog.commitSha}/engineering/eng-a.md`);
+    expect(read?.agents[0].nameFromPath).toBe('Engineering Eng A');
+  });
+
+  it('旧缓存里的过期派生名会在读回时按当前规则重算', async () => {
+    const dir = await tmpDir();
+    await fsp.mkdir(dir, { recursive: true });
+    const stale: AgencyCatalog = {
+      ...catalog,
+      agents: [{
+        ...catalog.agents[0],
+        role: 'engineering-code-reviewer',
+        path: 'engineering/engineering-code-reviewer.md',
+        // 旧规则产物：部门前缀被重复拼接
+        nameFromPath: 'Engineering Engineering Code Reviewer',
+        sourceUrl: 'https://example.test/stale.md',
+      }],
+    };
+    await fsp.writeFile(catalogFilePath(dir), JSON.stringify(stale), 'utf8');
+
+    const read = await readCatalog(dir);
+    expect(read?.agents[0].nameFromPath).toBe('Code Reviewer');
+    expect(read?.agents[0].sourceUrl).toContain(`/${catalog.commitSha}/engineering/engineering-code-reviewer.md`);
   });
 
   it('损坏的缓存读回 null，不抛错', async () => {

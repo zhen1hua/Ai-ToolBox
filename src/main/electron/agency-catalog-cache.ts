@@ -8,7 +8,12 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
-import type { AgencyCatalog } from '@shared/agency-agents-catalog';
+import {
+  nameFromPath,
+  rawAgentUrl,
+  type AgencyAgentEntry,
+  type AgencyCatalog,
+} from '@shared/agency-agents-catalog';
 
 /** 缓存文件名；避免与技能目录的 catalog.json 混淆 */
 export const AGENCY_CATALOG_FILE = 'agency-agents-catalog.json';
@@ -23,6 +28,20 @@ export function catalogFilePath(dir = agencyCacheDir()): string {
   return path.join(dir, AGENCY_CATALOG_FILE);
 }
 
+/**
+ * 缓存里只认上游原始字段（path / blobSha / size / commitSha），
+ * 显示名与下载地址一律按当前代码重算：派生规则调整后，
+ * 旧缓存不会继续显示过期的名字，也不需要用户手动清缓存。
+ */
+function refreshDerived(entry: AgencyAgentEntry, commitSha: string): AgencyAgentEntry {
+  if (!entry || typeof entry.path !== 'string' || typeof entry.role !== 'string') return entry;
+  return {
+    ...entry,
+    nameFromPath: nameFromPath(entry.division, entry.role),
+    sourceUrl: rawAgentUrl(commitSha, entry.path),
+  };
+}
+
 /** 读缓存；文件不存在或 JSON 损坏都返回 null（让调用方走重新拉取） */
 export async function readCatalog(dir = agencyCacheDir()): Promise<AgencyCatalog | null> {
   try {
@@ -30,7 +49,10 @@ export async function readCatalog(dir = agencyCacheDir()): Promise<AgencyCatalog
     const data = JSON.parse(raw) as AgencyCatalog | null;
     if (!data || typeof data !== 'object') return null;
     if (typeof data.commitSha !== 'string' || !Array.isArray(data.agents)) return null;
-    return data;
+    return {
+      ...data,
+      agents: data.agents.map((entry) => refreshDerived(entry, data.commitSha)),
+    };
   } catch {
     return null;
   }

@@ -111,6 +111,12 @@ describe('agency-agents 清单解析', () => {
   });
 
   it('显示名由文件名派生，接口地址固定到上游', () => {
+    // 上游真实形态：文件名已带部门前缀，不能再拼一次
+    expect(nameFromPath('engineering', 'engineering-code-reviewer')).toBe('Code Reviewer');
+    expect(nameFromPath('engineering', 'engineering-ai-data-remediation-engineer')).toBe(
+      'AI Data Remediation Engineer'
+    );
+    // 兼容不带前缀的写法
     expect(nameFromPath('engineering', 'code-reviewer')).toBe('Engineering Code Reviewer');
     expect(treeApiUrl('main')).toContain('/git/trees/main?recursive=1');
     expect(divisionsRawUrl()).toMatch(/\/main\/divisions\.json$/);

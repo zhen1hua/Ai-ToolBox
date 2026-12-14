@@ -171,6 +171,7 @@
 				"prompts": "rgb(38, 103, 224)",
 				"github": "rgb(36, 41, 47)",
 				"skillstore": "rgb(217, 119, 6)",
+				"agency": "rgb(225, 29, 72)",
 				"agentprojects": "rgb(11, 122, 69)",
 				"specsync": "rgb(8, 145, 178)",
 				"vault": "rgb(124, 58, 237)"
@@ -269,6 +270,7 @@
 				"prompts": "rgb(96, 165, 250)",
 				"github": "rgb(203, 213, 225)",
 				"skillstore": "rgb(251, 191, 36)",
+				"agency": "rgb(251, 113, 133)",
 				"agentprojects": "rgb(52, 211, 153)",
 				"specsync": "rgb(56, 189, 248)",
 				"vault": "rgb(167, 139, 250)"

@@ -65,11 +65,11 @@ describe('desktop app shell', () => {
 
   it('gives every rail entry its own tone color and takes sizes from tokens', async () => {
     const root = await mountRail({ active: 'prompts' });
-    const tones = ['prompts', 'github', 'skillstore', 'agentprojects', 'specsync', 'vault'];
+    const tones = ['prompts', 'github', 'skillstore', 'agency', 'agentprojects', 'specsync', 'vault'];
     for (const tone of tones) {
       expect(root.querySelector(`.is-tone-${tone}`), tone).not.toBeNull();
     }
-    // 六个色相互不相同：否则「彩色」退化成两三个颜色重复用
+    // 七个色相互不相同：否则「彩色」退化成两三个颜色重复用
     const light = getCssVars('light');
     const colors = tones.map(tone => light[`rail-icon-${tone}`]);
     expect(colors.every(Boolean)).toBe(true);
@@ -94,7 +94,7 @@ describe('desktop app shell', () => {
     const rail = () => root.querySelector('.app-rail')!;
 
     expect(rail().classList.contains('is-style-outline')).toBe(true);
-    expect(root.querySelectorAll('.app-rail__chip svg')).toHaveLength(7);
+    expect(root.querySelectorAll('.app-rail__chip svg')).toHaveLength(8);
     expect(root.querySelector('.app-rail__chip svg')?.getAttribute('viewBox')).toBe('0 0 24 24');
 
     // 每个位置只有一个 <NIcon>，切换只换 component 值：不增删节点，就不会叠出重影
@@ -111,24 +111,24 @@ describe('desktop app shell', () => {
     applyRailIconStyle('chip');
     await nextTick();
     expect(rail().classList.contains('is-style-chip')).toBe(true);
-    expect(root.querySelectorAll('.app-rail__chip svg')).toHaveLength(7);
+    expect(root.querySelectorAll('.app-rail__chip svg')).toHaveLength(8);
 
     applyRailIconStyle('appicon');
     await nextTick();
     expect(rail().classList.contains('is-style-appicon')).toBe(true);
-    expect(root.querySelectorAll('.app-rail__chip svg')).toHaveLength(7);
+    expect(root.querySelectorAll('.app-rail__chip svg')).toHaveLength(8);
     // 符号来源真的换了：ionicons 是 512 视图，tabler 是 24 视图
     expect(root.querySelector('.app-rail__chip svg')?.getAttribute('viewBox')).toBe('0 0 512 512');
 
     applyRailIconStyle('outline');
     await nextTick();
-    expect(root.querySelectorAll('.app-rail__chip svg')).toHaveLength(7);
+    expect(root.querySelectorAll('.app-rail__chip svg')).toHaveLength(8);
     expect(root.querySelector('.app-rail__chip svg')?.getAttribute('viewBox')).toBe('0 0 24 24');
   });
 
-  it('parses the six rounded-app-icon symbols, including outline strokes and circles', () => {
+  it('parses the seven rounded-app-icon symbols, including outline strokes and circles', () => {
     const glyphs = RAIL_APP_GLYPHS;
-    expect(Object.keys(glyphs)).toEqual(['prompts', 'github', 'skillstore', 'agentprojects', 'specsync', 'vault']);
+    expect(Object.keys(glyphs)).toEqual(['prompts', 'github', 'skillstore', 'agency', 'agentprojects', 'specsync', 'vault']);
     for (const [name, nodes] of Object.entries(glyphs)) {
       expect(nodes.length, name).toBeGreaterThan(0);
       expect(nodes.every(node => node.attrs.fill), name).toBe(true);

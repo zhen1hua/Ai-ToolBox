@@ -56,7 +56,7 @@
 import { computed, h, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NIcon, NTooltip } from 'naive-ui'
-import { FileText, Search, Settings, BrandGithub, Package, Folder, FileDiff, Key } from '@vicons/tabler'
+import { FileText, Search, Settings, BrandGithub, Package, Users, Folder, FileDiff, Key } from '@vicons/tabler'
 import type { AppView } from './types'
 import { useRailAppearance } from '~/composables/useRailAppearance'
 import { RAIL_APP_GLYPHS, type RailAppIconName } from '~/lib/utils/rail-app-icons'
@@ -102,6 +102,8 @@ const primaryItems = computed(() => {
       activeIcon: useAppIcon ? appGlyphs.github : BrandGithub },
     { key: 'skillstore' as const, label: t('mainPage.rail.skillstore'), tone: 'skillstore' as const,
       activeIcon: useAppIcon ? appGlyphs.skillstore : Package },
+    { key: 'agency' as const, label: t('mainPage.rail.agency'), tone: 'agency' as const,
+      activeIcon: useAppIcon ? appGlyphs.agency : Users },
     { key: 'agentprojects' as const, label: t('mainPage.rail.agentprojects'), tone: 'agentprojects' as const,
       activeIcon: useAppIcon ? appGlyphs.agentprojects : Folder },
     { key: 'specsync' as const, label: t('mainPage.rail.specsync'), tone: 'specsync' as const,
@@ -233,6 +235,7 @@ const launcherLabel = computed(() => (
 .is-tone-prompts { --rail-tone: var(--rail-icon-prompts); }
 .is-tone-github { --rail-tone: var(--rail-icon-github); }
 .is-tone-skillstore { --rail-tone: var(--rail-icon-skillstore); }
+.is-tone-agency { --rail-tone: var(--rail-icon-agency); }
 .is-tone-agentprojects { --rail-tone: var(--rail-icon-agentprojects); }
 .is-tone-specsync { --rail-tone: var(--rail-icon-specsync); }
 .is-tone-vault { --rail-tone: var(--rail-icon-vault); }

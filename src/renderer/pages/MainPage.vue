@@ -7,6 +7,7 @@ import PromptsPage from './PromptsPage.vue'
 import GithubProjectsPage from './GithubProjectsPage.vue'
 import SkillStorePage from './SkillStorePage.vue'
 import AgentProjectsPage from './AgentProjectsPage.vue'
+import AgencyAgentsPage from './AgencyAgentsPage.vue'
 import SpecSyncPage from './SpecSyncPage.vue'
 import VaultPage from './VaultPage.vue'
 import AppRail from '~/components/layout/AppRail.vue'
@@ -153,6 +154,7 @@ onBeforeUnmount(() => removeShortcutNavigation?.())
                 <GithubProjectsPage v-else-if="currentView === 'github'" />
                 <SkillStorePage v-else-if="currentView === 'skillstore'" @open-settings="handleOpenSettings('data-management#skill-download')" />
                 <AgentProjectsPage v-else-if="currentView === 'agentprojects'" />
+                <AgencyAgentsPage v-else-if="currentView === 'agency'" />
                 <SpecSyncPage v-else-if="currentView === 'specsync'" />
                 <VaultPage v-else-if="currentView === 'vault'" />
             </main>

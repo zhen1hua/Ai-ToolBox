@@ -86,11 +86,31 @@ export function parseDivisions(raw: string): AgencyDivision[] {
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-/** 文件名派生英文显示名：academic-anthropologist → Academic Anthropologist */
+/** 文件名里保持大写的常见缩写，避免出现 "Ai"、"Api" 这类误写 */
+const ACRONYMS = new Set([
+  'ai', 'api', 'ats', 'aws', 'cli', 'cms', 'css', 'devops', 'gcp', 'gis', 'html',
+  'http', 'https', 'ios', 'llm', 'ml', 'qa', 'saas', 'sdk', 'seo', 'sql', 'ui', 'ux',
+]);
+
+/**
+ * 文件名派生英文显示名：academic-anthropologist → Academic Anthropologist
+ *
+ * 上游文件命名是 `<division>-<role>.md`，role 段本身已带部门前缀，
+ * 所以 role 以 `${division}-` 开头时只取后半段，否则才补前缀——
+ * 否则会出现「Engineering Engineering Code Reviewer」这种重复。
+ */
 export function nameFromPath(division: string, role: string): string {
-  return `${division}-${role}`
+  const prefix = `${division}-`;
+  const base = role.startsWith(prefix) ? role.slice(prefix.length) : `${division}-${role}`;
+  return base
     .split('-')
-    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ''))
+    .map((part) => {
+      if (!part) return '';
+      const lower = part.toLowerCase();
+      if (ACRONYMS.has(lower)) return lower.toUpperCase();
+      return part[0].toUpperCase() + part.slice(1);
+    })
+    .filter(Boolean)
     .join(' ');
 }
 

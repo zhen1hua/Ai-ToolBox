@@ -638,6 +638,7 @@ export function getCssVars(themeName: ThemeName): Record<string, string> {
     "rail-icon-prompts": rail.prompts,
     "rail-icon-github": rail.github,
     "rail-icon-skillstore": rail.skillstore,
+    "rail-icon-agency": rail.agency,
     "rail-icon-agentprojects": rail.agentprojects,
     "rail-icon-specsync": rail.specsync,
     "rail-icon-vault": rail.vault,
