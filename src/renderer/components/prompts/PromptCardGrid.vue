@@ -10,31 +10,31 @@
       </UiEmptyState>
     </div>
     <div v-else class="card-grid">
-      <article v-for="prompt in visible" :key="prompt.id" class="prompt-card" tabindex="0" role="button"
+      <article v-for="prompt in visible" :key="prompt.id" class="ui-card ui-card--interactive prompt-card" tabindex="0" role="button"
         :aria-label="prompt.title" @click="emit('open', prompt)" @keydown.enter.prevent="emit('open', prompt)">
-        <div class="prompt-card__head">
-          <div class="prompt-card__titles">
-            <span class="prompt-card__title">{{ prompt.title }}</span>
-            <span v-if="prompt.description" class="prompt-card__description">{{ prompt.description }}</span>
+        <div class="ui-card__head prompt-card__head">
+          <div class="ui-card__titles prompt-card__titles">
+            <span class="ui-card__title">{{ prompt.title }}</span>
+            <span v-if="prompt.description" class="ui-card__subtitle">{{ prompt.description }}</span>
           </div>
           <NIcon v-if="prompt.isFavorite" :size="14" class="prompt-card__star" :aria-label="t('promptLibrary.favorited')"><Star /></NIcon>
           <NDropdown trigger="click" placement="bottom-end" :options="menu(prompt, Boolean(shortcuts[prompt.uuid]))"
             @select="key => emit('action', key as PromptMenuAction, prompt)">
-            <NButton quaternary size="tiny" class="prompt-card__more" :aria-label="t('promptBrowse.actionsFor', { title: prompt.title })"
+            <NButton quaternary size="tiny" class="ui-card__hover-action prompt-card__more" :aria-label="t('promptBrowse.actionsFor', { title: prompt.title })"
               @click.stop>
               <template #icon><NIcon :size="14"><Dots /></NIcon></template>
             </NButton>
           </NDropdown>
         </div>
-        <div class="prompt-card__snippet"><PromptSnippet :content="prompt.content" /></div>
-        <div class="prompt-card__foot">
-          <span class="prompt-card__taxonomy">
+        <div class="ui-card__body prompt-card__snippet"><PromptSnippet :content="prompt.content" /></div>
+        <div class="ui-card__foot prompt-card__foot">
+          <span class="ui-card__meta prompt-card__taxonomy">
             <span class="ui-tag prompt-card__category" :title="categoryName(prompt)">
               <UiCategoryDot :color="category(prompt)?.color" /><span class="ui-tag__text">{{ categoryName(prompt) }}</span>
             </span>
             <UiKbd v-if="shortcuts[prompt.uuid]">{{ shortcuts[prompt.uuid] }}</UiKbd>
           </span>
-          <span class="prompt-card__uses">{{ t('promptPage.usedTimes', { count: prompt.useCount || 0 }) }}</span>
+          <span class="ui-card__trailing prompt-card__uses">{{ t('promptPage.usedTimes', { count: prompt.useCount || 0 }) }}</span>
         </div>
       </article>
     </div>
@@ -117,69 +117,14 @@ watch(() => JSON.stringify([filters.query, filters.scope, filters.categoryId, fi
   padding-top: 16px;
 }
 
+/* 外壳（圆角 / 边框 / 底色 / 阴影 / 悬停抬起）统一在全局 .ui-card，见 assets/scss/design-system.scss，
+   这里只留提示词卡片自己的细节。 */
 .prompt-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--border-default);
-  border-radius: 14px;
-  background: var(--surface-primary);
-  cursor: pointer;
-  /* 每张卡片独立：圆角 + 柔和阴影，hover 轻微抬起 */
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 4px 12px rgba(0, 0, 0, 0.06);
-  transition:
-    border-color 0.2s,
-    background 0.2s,
-    box-shadow 0.2s,
-    transform 0.2s;
-}
-
-.prompt-card:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-secondary);
-  box-shadow:
-    0 2px 4px rgba(0, 0, 0, 0.06),
-    0 8px 20px rgba(0, 0, 0, 0.1);
-  transform: translateY(-2px);
-}
-
-.prompt-card:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
 }
 
 .prompt-card__head {
-  display: flex;
   align-items: flex-start;
-  gap: 8px;
-}
-
-.prompt-card__titles {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.prompt-card__title {
-  overflow: hidden;
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.prompt-card__description {
-  overflow: hidden;
-  color: var(--content-tertiary);
-  font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .prompt-card__star {
@@ -196,29 +141,14 @@ watch(() => JSON.stringify([filters.query, filters.scope, filters.categoryId, fi
   width: 22px;
   margin: -2px -6px 0 0;
   padding: 0;
-  opacity: 0;
-}
-
-.prompt-card:hover .prompt-card__more,
-.prompt-card:focus-within .prompt-card__more {
-  opacity: 1;
 }
 
 .prompt-card__snippet {
   padding: 8px 10px;
-  border-radius: var(--radius-control);
-  background: var(--surface-secondary);
-}
-
-.prompt-card:hover .prompt-card__snippet {
-  background: var(--surface-primary);
 }
 
 .prompt-card__foot {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 8px;
 }
 
 /* 分类名太长时在这里省略，「使用 N 次」始终完整显示 */
@@ -232,7 +162,5 @@ watch(() => JSON.stringify([filters.query, filters.scope, filters.categoryId, fi
 
 .prompt-card__uses {
   flex: none;
-  color: var(--content-tertiary);
-  font-size: var(--font-size-xs);
 }
 </style>

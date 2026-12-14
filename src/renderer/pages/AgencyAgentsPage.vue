@@ -124,12 +124,16 @@ onMounted(() => {
                 <span class="division-block__count">{{ group.count }}</span>
               </div>
               <div class="agent-grid">
-                <article v-for="agent in group.agents" :key="agent.id" class="agent-card">
-                  <div class="agent-card__name" :title="agent.nameFromPath">{{ agent.nameFromPath }}</div>
-                  <div class="agent-card__path" :title="agent.path">{{ agent.path }}</div>
-                  <div class="agent-card__meta">
-                    <span class="agent-card__size">{{ formatAgentSize(agent.size) }}</span>
-                    <span class="agent-card__shape">Markdown 提示词</span>
+                <article v-for="agent in group.agents" :key="agent.id" class="ui-card ui-card--interactive agent-card">
+                  <div class="ui-card__head">
+                    <div class="ui-card__titles">
+                      <span class="ui-card__title" :title="agent.nameFromPath">{{ agent.nameFromPath }}</span>
+                      <span class="ui-card__subtitle" :title="agent.path">{{ agent.path }}</span>
+                    </div>
+                  </div>
+                  <div class="ui-card__foot">
+                    <span class="ui-card__meta">Markdown 提示词</span>
+                    <span class="ui-card__trailing">{{ formatAgentSize(agent.size) }}</span>
                   </div>
                 </article>
               </div>
@@ -350,46 +354,7 @@ onMounted(() => {
 
 .agent-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 8px;
-}
-
-.agent-card {
-  padding: 10px 12px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-small);
-  background: var(--surface-primary);
-}
-
-.agent-card__name {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--content-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-card__path {
-  margin-top: 4px;
-  overflow: hidden;
-  font-size: 11px;
-  color: var(--content-tertiary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-card__meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 8px;
-  font-size: 11px;
-  color: var(--content-tertiary);
-}
-
-.agent-card__shape {
-  flex: none;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: var(--spacing-lg);
 }
 </style>

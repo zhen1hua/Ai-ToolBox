@@ -666,6 +666,8 @@ export function getCssVars(themeName: ThemeName): Record<string, string> {
     "radius-modal": component.modalRadius,
     "radius-image": component.imageRadius,
     "radius-tag": component.tagRadius,
+    // 内容卡片：提示词库 / GitHub 项目 / 技能商店 / 角色库共用同一种外壳
+    "radius-card": component.cardRadius,
 
     // 控件高度
     "control-height-xs": heights.xs,
@@ -701,10 +703,11 @@ export function getCssVars(themeName: ThemeName): Record<string, string> {
     "overlay-width-drawer": tokens.overlaySizes.drawer,
     "overlay-width-launcher": tokens.overlaySizes.launcher,
 
-    // 阴影：只给浮层；card 和 floating 只用于移动端
+    // 阴影：浮层用 popover / overlay；内容卡片用 card + cardHover（鼠标悬停抬起一档）
     "shadow-popover": elevation.popover,
     "shadow-overlay": elevation.overlay,
     "shadow-card": elevation.card,
+    "shadow-card-hover": elevation.cardHover,
     "shadow-floating": elevation.floating,
 
     // 字体

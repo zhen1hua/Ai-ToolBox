@@ -323,6 +323,146 @@
 	}
 }
 
+// ---------- 内容卡片 ----------
+// 提示词库、GitHub 项目、技能商店、角色库共用同一套卡片外壳：
+// 圆角 + 轻阴影，悬停抬起一档；内部固定「标题行 / 正文块 / 脚注行」三段。
+.ui-card {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+	padding: 14px 16px;
+	border: 1px solid var(--border-default);
+	border-radius: var(--radius-card);
+	background: var(--surface-primary);
+	box-shadow: var(--shadow-card);
+	transition:
+		border-color 0.2s,
+		background 0.2s,
+		box-shadow 0.2s,
+		transform 0.2s;
+
+	&--interactive {
+		cursor: pointer;
+	}
+
+	&:hover {
+		border-color: var(--border-strong);
+		background: var(--surface-secondary);
+		box-shadow: var(--shadow-card-hover);
+		transform: translateY(-2px);
+	}
+
+	&:focus-visible {
+		outline: none;
+		box-shadow: var(--focus-ring);
+	}
+
+	// 选中只换底色，不加彩色边框（与 V5 选中规则一致）
+	&.is-selected {
+		border-color: var(--border-strong);
+		background: var(--accent-soft);
+	}
+}
+
+.ui-card__head {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.ui-card__titles {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.ui-card__title {
+	overflow: hidden;
+	font-size: var(--font-size-base);
+	font-weight: var(--font-weight-medium);
+	color: var(--content-primary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ui-card__subtitle {
+	overflow: hidden;
+	color: var(--content-tertiary);
+	font-size: var(--font-size-xs);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ui-card__actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+}
+
+// 正文块：卡片里唯一带底色的区域，悬停时与外层底色对调
+.ui-card__body {
+	flex: 1;
+	min-height: 0;
+	padding: 8px 10px;
+	border-radius: var(--radius-control);
+	background: var(--surface-secondary);
+	font-size: var(--font-size-sm);
+	line-height: 1.55;
+	color: var(--content-secondary);
+}
+
+.ui-card:hover .ui-card__body {
+	background: var(--surface-primary);
+}
+
+// 正文块内文字超两行截断
+.ui-card__clamp {
+	display: -webkit-box;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.ui-card__foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: var(--font-size-xs);
+	color: var(--content-tertiary);
+}
+
+.ui-card__meta {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.ui-card__trailing {
+	flex: none;
+}
+
+// 行内操作默认隐藏，悬停或聚焦时才出现，卡片静态时保持干净
+.ui-card__hover-action {
+	flex: none;
+	opacity: 0;
+	transition: opacity 0.15s;
+}
+
+.ui-card:hover .ui-card__hover-action,
+.ui-card:focus-within .ui-card__hover-action {
+	opacity: 1;
+}
+
 // 设置行：左边说明，右边控件
 .ui-row {
 	display: flex;

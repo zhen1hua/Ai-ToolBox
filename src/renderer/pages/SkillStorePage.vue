@@ -1483,10 +1483,10 @@ onMounted(async () => {
             <div
               v-for="skill in visibleWbSkills"
               :key="skill.skill_id"
-              class="skill-card"
+              class="ui-card ui-card--interactive skill-card"
               :class="{ 'is-selected': selectedSkillIds.has(skill.skill_id) }"
             >
-              <div class="skill-card__header">
+              <div class="ui-card__head skill-card__header">
                 <NCheckbox
                   :checked="selectedSkillIds.has(skill.skill_id)"
                   @update:checked="(v: boolean) => toggleSkillSelect(skill.skill_id, v)"
@@ -1500,50 +1500,56 @@ onMounted(async () => {
                   @error="onIconError(skill.skill_id)"
                 />
                 <NIcon v-else :component="Puzzle" class="skill-card__icon skill-card__icon--fallback" />
-                <strong class="skill-card__name">
-                  {{ skill.display_name_zh || skill.name }}
-                </strong>
+                <div class="ui-card__titles">
+                  <span class="ui-card__title" :title="skill.display_name_zh || skill.name">
+                    {{ skill.display_name_zh || skill.name }}
+                  </span>
+                  <span v-if="skill.display_name_zh" class="ui-card__subtitle">{{ skill.name }}</span>
+                </div>
                 <NTag v-if="skill.version" size="tiny">{{ skill.version }}</NTag>
               </div>
-              <div v-if="skill.categories && skill.categories.length" class="skill-card__cats">
-                <NTag
-                  v-for="c in skill.categories.slice(0, 2)"
-                  :key="c"
-                  size="tiny"
-                  type="info"
-                >
-                  {{ wbCategoryLabel(c) }}
-                </NTag>
+              <div class="ui-card__body">
+                <div class="ui-card__clamp">
+                  {{ skill.description_zh || skill.description || '（无描述）' }}
+                </div>
+                <div v-if="skill.categories && skill.categories.length" class="skill-card__cats">
+                  <NTag
+                    v-for="c in skill.categories.slice(0, 2)"
+                    :key="c"
+                    size="tiny"
+                    type="info"
+                  >
+                    {{ wbCategoryLabel(c) }}
+                  </NTag>
+                </div>
               </div>
-              <p class="skill-card__description">
-                {{ skill.description_zh || skill.description || '（无描述）' }}
-              </p>
-              <div class="skill-card__stats">
-                <span class="skill-card__stat" title="使用人数">
-                  <NIcon :component="Eye" class="skill-card__stat-icon" />
-                  {{ formatUseCount(skill.use_stat?.use_count) }}
+              <div class="ui-card__foot">
+                <span class="ui-card__meta skill-card__stats">
+                  <span class="skill-card__stat" title="使用人数">
+                    <NIcon :component="Eye" class="skill-card__stat-icon" />
+                    {{ formatUseCount(skill.use_stat?.use_count) }}
+                  </span>
+                  <span class="skill-card__stat" title="安装量">
+                    <NIcon :component="Download" class="skill-card__stat-icon" />
+                    {{ formatUseCount(skill.use_stat?.install_count) }}
+                  </span>
                 </span>
-                <span class="skill-card__stat" title="安装量">
-                  <NIcon :component="Download" class="skill-card__stat-icon" />
-                  {{ formatUseCount(skill.use_stat?.install_count) }}
+                <span class="ui-card__trailing">
+                  <NButton
+                    v-if="!isInstalled(skill.skill_id)"
+                    size="small"
+                    type="primary"
+                    :loading="installingId === skill.skill_id"
+                    @click="handleInstall(skill)"
+                  >
+                    <template #icon><NIcon :component="Download" /></template>
+                    安装
+                  </NButton>
+                  <NTag v-else size="small" type="success">
+                    <template #icon><NIcon :component="Check" /></template>
+                    已安装
+                  </NTag>
                 </span>
-              </div>
-              <div class="skill-card__footer">
-                <span class="skill-card__author">{{ skill.name }}</span>
-                <NButton
-                  v-if="!isInstalled(skill.skill_id)"
-                  size="small"
-                  type="primary"
-                  :loading="installingId === skill.skill_id"
-                  @click="handleInstall(skill)"
-                >
-                  <template #icon><NIcon :component="Download" /></template>
-                  安装
-                </NButton>
-                <NTag v-else size="small" type="success">
-                  <template #icon><NIcon :component="Check" /></template>
-                  已安装
-                </NTag>
               </div>
             </div>
           </div>
@@ -1635,18 +1641,23 @@ onMounted(async () => {
 
         <NSpin v-else :show="localLoading">
           <div class="skillstore-page__grid">
-            <div v-for="s in localSkills" :key="s.dir" class="skill-card">
-              <div class="skill-card__header">
+            <div v-for="s in localSkills" :key="s.dir" class="ui-card ui-card--interactive skill-card">
+              <div class="ui-card__head skill-card__header">
                 <NIcon :component="Book" class="skill-card__icon" />
-                <strong class="skill-card__name">{{ s.name }}</strong>
+                <div class="ui-card__titles">
+                  <span class="ui-card__title">{{ s.name }}</span>
+                  <span class="ui-card__subtitle" :title="s.dir">{{ s.folder }}</span>
+                </div>
                 <NTag v-if="s.version" size="tiny">{{ s.version }}</NTag>
               </div>
-              <p class="skill-card__description">
-                {{ s.description || '（无描述）' }}
-              </p>
-              <div class="skill-card__footer">
-                <span class="skill-card__author" :title="s.dir">{{ s.folder }}</span>
-                <div style="display: flex; gap: 6px">
+              <div class="ui-card__body">
+                <div class="ui-card__clamp">
+                  {{ s.description || '（无描述）' }}
+                </div>
+              </div>
+              <div class="ui-card__foot">
+                <span class="ui-card__meta" />
+                <span class="ui-card__trailing skill-card__local-actions">
                   <NButton size="small" @click="openLocalDetail(s)">
                     <template #icon><NIcon :component="Eye" /></template>
                     详情
@@ -1665,7 +1676,7 @@ onMounted(async () => {
                     <template #icon><NIcon :component="Check" /></template>
                     已导入
                   </NTag>
-                </div>
+                </span>
               </div>
             </div>
           </div>
@@ -1944,8 +1955,8 @@ onMounted(async () => {
 
   &__grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: var(--spacing-md);
+    grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+    gap: var(--spacing-lg);
     overflow-y: auto;
     flex: 1;
     min-height: 0;
@@ -2097,38 +2108,15 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
+/* 外壳（圆角 / 边框 / 底色 / 阴影 / 悬停抬起 / 选中态）统一在全局 .ui-card，见 design-system.scss */
 .skill-card {
-  border: 1px solid var(--n-border-color);
-  border-radius: 14px;
-  padding: var(--spacing-sm);
-  display: flex;
-  flex-direction: column;
-  /* 每张卡片独立：圆角 + 柔和阴影 + 主题面板底，hover 轻微抬起 */
-  background: var(--surface-primary, var(--n-card-color));
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 4px 12px rgba(0, 0, 0, 0.06);
-  transition:
-    border-color 0.2s,
-    box-shadow 0.2s,
-    transform 0.2s;
-
-  &:hover {
-    border-color: var(--n-primary-color);
-    box-shadow:
-      0 2px 4px rgba(0, 0, 0, 0.06),
-      0 8px 20px rgba(0, 0, 0, 0.1);
-    transform: translateY(-2px);
-  }
-
   &__header {
-    display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 6px;
-    margin-bottom: var(--spacing-xs);
   }
 
   &__icon {
+    flex: none;
     width: 22px;
     height: 22px;
     border-radius: 4px;
@@ -2139,7 +2127,6 @@ onMounted(async () => {
       display: flex;
       align-items: center;
       justify-content: center;
-      flex: none;
       color: var(--content-tertiary);
       background: var(--surface-secondary, rgba(127, 127, 127, 0.12));
     }
@@ -2149,42 +2136,13 @@ onMounted(async () => {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    margin-bottom: 6px;
-  }
-
-  &.is-selected {
-    border-color: var(--n-primary-color);
-    box-shadow:
-      0 0 0 1px var(--n-primary-color),
-      0 6px 16px rgba(24, 160, 88, 0.12);
-  }
-
-  &__name {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__description {
-    font-size: 13px;
-    color: var(--n-text-color-3);
-    margin: 0 0 var(--spacing-sm);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    flex: 1;
-    min-height: 38px;
+    margin-top: 6px;
   }
 
   &__stats {
     display: flex;
     align-items: center;
     gap: 14px;
-    margin: 0 0 var(--spacing-sm);
-    font-size: 12px;
-    color: var(--n-text-color-3);
   }
 
   &__stat {
@@ -2199,19 +2157,10 @@ onMounted(async () => {
     opacity: 0.75;
   }
 
-  &__footer {
+  &__local-actions {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    gap: 8px;
-  }
-
-  &__author {
-    font-size: 12px;
-    color: var(--n-text-color-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    gap: 6px;
   }
 }
 

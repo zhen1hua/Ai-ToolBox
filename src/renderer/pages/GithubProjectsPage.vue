@@ -1099,35 +1099,28 @@ onMounted(async () => {
         <div
           v-for="project in visibleProjects"
           :key="project.id"
-          class="github-card"
+          class="ui-card ui-card--interactive github-card"
           :class="{ 'is-selected': project.id != null && selectedIds.has(project.id) }"
         >
-          <div class="github-card__header">
+          <div class="ui-card__head github-card__header">
             <NCheckbox
               :checked="project.id != null && selectedIds.has(project.id)"
               @update:checked="() => project.id != null && toggleSelect(project.id)"
             />
-            <a class="github-card__name" @click="openUrl(project.url)">
-              {{ project.titleZh || project.ownerRepo }}
-            </a>
-            <NTag v-if="project.hasSkill" size="small" type="success">Skill</NTag>
-            <NTag v-if="project.archived" size="small" type="warning">已归档</NTag>
-            <!-- 右上角操作区：分类设置 / 打开 / 删除 -->
-            <div class="github-card__top-actions">
-              <NSelect
-                size="tiny"
-                class="github-card__category-select"
-                :value="project.categoryId ?? 0"
-                :options="cardCategoryOptions"
-                placeholder="分类"
-                @update:value="(v: number) => handleCardCategory(project.id, v === 0 ? null : v)"
-              />
-              <NButton size="tiny" quaternary title="打开" @click="openUrl(project.url)">
+            <div class="ui-card__titles">
+              <a class="ui-card__title github-card__name" :title="project.titleZh || project.ownerRepo" @click="openUrl(project.url)">
+                {{ project.titleZh || project.ownerRepo }}
+              </a>
+              <span v-if="project.titleZh" class="ui-card__subtitle">{{ project.ownerRepo }}</span>
+            </div>
+            <!-- 右上角操作区：打开 / 删除；绝对定位，不挤占标题宽度 -->
+            <div class="ui-card__actions github-card__top-actions">
+              <NButton size="tiny" quaternary title="打开" class="ui-card__hover-action" @click="openUrl(project.url)">
                 <template #icon><NIcon :component="ExternalLink" /></template>
               </NButton>
               <NPopconfirm @positive-click="handleDeleteOne(project.id)">
                 <template #trigger>
-                  <NButton size="tiny" quaternary type="error" title="删除">
+                  <NButton size="tiny" quaternary type="error" title="删除" class="ui-card__hover-action">
                     <template #icon><NIcon :component="Trash" /></template>
                   </NButton>
                 </template>
@@ -1135,21 +1128,33 @@ onMounted(async () => {
               </NPopconfirm>
             </div>
           </div>
-          <p class="github-card__title-zh">{{ project.ownerRepo }}</p>
-          <p class="github-card__description">
-            {{ project.summary || project.description || '（无描述）' }}
-          </p>
-          <div class="github-card__meta">
-            <span v-if="project.language">{{ project.language }}</span>
-            <span>⭐ {{ formatStars(project.stars) }}</span>
-            <span>⑂ {{ formatStars(project.forks) }}</span>
-            <span v-if="project.categoryName">{{ project.categoryName }}</span>
-            <span v-if="project.pushedAt || project.updatedAt" :title="'最近推送 ' + (formatTime(project.pushedAt) || '未知') + (project.updatedAt ? ' · 入库 ' + formatTime(project.updatedAt) : '')">
-              {{ formatTime(project.pushedAt) || formatTime(project.updatedAt) }}
-            </span>
+          <div class="ui-card__body">
+            <div class="ui-card__clamp">
+              {{ project.summary || project.description || '（无描述）' }}
+            </div>
+            <div v-if="project.hasSkill || project.archived || (project.tags && project.tags.length)" class="github-card__tags">
+              <NTag v-if="project.hasSkill" size="tiny" type="success">Skill</NTag>
+              <NTag v-if="project.archived" size="tiny" type="warning">已归档</NTag>
+              <NTag v-for="tag in (project.tags || []).slice(0, 5)" :key="tag" size="tiny">{{ tag }}</NTag>
+            </div>
           </div>
-          <div v-if="project.tags && project.tags.length" class="github-card__tags">
-            <NTag v-for="tag in project.tags.slice(0, 5)" :key="tag" size="tiny">{{ tag }}</NTag>
+          <div class="ui-card__foot">
+            <span class="ui-card__meta">
+              <span v-if="project.language">{{ project.language }}</span>
+              <span>⭐ {{ formatStars(project.stars) }}</span>
+              <span>⑂ {{ formatStars(project.forks) }}</span>
+              <span v-if="project.pushedAt || project.updatedAt" :title="'最近推送 ' + (formatTime(project.pushedAt) || '未知') + (project.updatedAt ? ' · 入库 ' + formatTime(project.updatedAt) : '')">
+                {{ formatTime(project.pushedAt) || formatTime(project.updatedAt) }}
+              </span>
+            </span>
+            <NSelect
+              size="tiny"
+              class="github-card__category-select"
+              :value="project.categoryId ?? 0"
+              :options="cardCategoryOptions"
+              placeholder="分类"
+              @update:value="(v: number) => handleCardCategory(project.id, v === 0 ? null : v)"
+            />
           </div>
         </div>
       </div>
@@ -1424,8 +1429,8 @@ onMounted(async () => {
 
   &__grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: var(--spacing-md);
+    grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+    gap: var(--spacing-lg);
     overflow-y: auto;
     flex: 1;
     min-height: 0;
@@ -1504,103 +1509,64 @@ onMounted(async () => {
   }
 }
 
+/* 外壳（圆角 / 边框 / 底色 / 阴影 / 悬停抬起 / 选中态）统一在全局 .ui-card，见 design-system.scss */
 .github-card {
-  border: 1px solid var(--n-border-color);
-  border-radius: 14px;
-  padding: var(--spacing-sm);
-  display: flex;
-  flex-direction: column;
-  /* 每张卡片独立：圆角 + 柔和阴影 + 主题面板底，hover 时轻微抬起 */
-  background: var(--surface-primary, var(--n-card-color));
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 4px 12px rgba(0, 0, 0, 0.06);
-  transition:
-    border-color 0.2s,
-    box-shadow 0.2s,
-    transform 0.2s;
-
-  &:hover {
-    border-color: var(--n-primary-color);
-    box-shadow:
-      0 2px 4px rgba(0, 0, 0, 0.06),
-      0 8px 20px rgba(0, 0, 0, 0.1);
-    transform: translateY(-2px);
-  }
-
-  &.is-selected {
-    border-color: var(--n-primary-color);
-    background: rgba(24, 160, 88, 0.05);
-    box-shadow:
-      0 2px 4px rgba(24, 160, 88, 0.1),
-      0 6px 16px rgba(24, 160, 88, 0.12);
-  }
+  position: relative;
 
   &__header {
-    display: flex;
-    align-items: center;
     gap: var(--spacing-xs);
-    margin-bottom: 2px;
   }
 
+  /* 打开 / 删除浮在右上角，不占标题宽度 */
   &__top-actions {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    padding: 2px;
+    border-radius: var(--radius-control);
+    background: var(--surface-primary);
   }
 
   &__category-select {
-    width: 96px;
+    flex: none;
+    width: 88px;
   }
 
   &__name {
-    font-weight: 600;
-    cursor: pointer;
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: block;
+    color: var(--content-primary);
+    text-decoration: none;
 
     &:hover {
-      color: var(--n-primary-color);
+      color: var(--accent-primary);
     }
-  }
-
-  &__title-zh {
-    font-size: 12px;
-    color: var(--n-text-color-3);
-    margin: 0 0 4px;
-  }
-
-  &__description {
-    font-size: 13px;
-    color: var(--n-text-color-2);
-    margin: 0 0 var(--spacing-xs);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    min-height: 36px;
-  }
-
-  &__meta {
-    display: flex;
-    gap: var(--spacing-sm);
-    font-size: 12px;
-    color: var(--n-text-color-3);
-    flex-wrap: wrap;
   }
 
   &__tags {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    margin-top: var(--spacing-xs);
+    margin-top: 6px;
   }
+}
 
+.github-card:hover .github-card__top-actions {
+  background: var(--surface-secondary);
+}
+
+/* 悬停时右侧浮出操作按钮，标题让出这一段，避免文字被按钮盖住 */
+.github-card .ui-card__titles {
+  transition: padding-right 0.15s;
+}
+
+.github-card:hover .ui-card__titles {
+  padding-right: 54px;
+}
+
+/* 元信息比提示词卡片多（语言 / 星标 / 分支 / 时间），允许折行而不是被截断 */
+.github-card .ui-card__meta {
+  flex-wrap: wrap;
+  white-space: normal;
 }
 
 .modal-empty {
