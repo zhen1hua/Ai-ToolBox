@@ -1539,7 +1539,7 @@
     "readOnlyWhileSuggesting": "The body is read-only until you handle the AI suggestion",
     "regenerate": "Regenerate",
     "role": "Role",
-    "roleHint": "Used for test runs only; rewriting and title generation are unaffected",
+    "roleHint": "Applied to test runs, rewriting suggestions and title generation alike",
     "rolePlaceholder": "No role",
     "run": "Test run",
     "runRequest": "Test the filled prompt",

@@ -1539,7 +1539,7 @@
     "readOnlyWhileSuggesting": "AI の提案を処理するまで本文は読み取り専用です",
     "regenerate": "再生成",
     "role": "ロール",
-    "roleHint": "テスト実行時のみ使われます。書き換えとタイトル生成には影響しません",
+    "roleHint": "テスト実行・書き換え提案・タイトル生成のいずれにも適用されます",
     "rolePlaceholder": "ロールなし",
     "run": "テスト実行",
     "runRequest": "入力済みのプロンプトをテスト実行",

@@ -61,8 +61,8 @@ export function usePromptAISession(source: SessionSource) {
   const models = useAIModels()
 
   // ─── 角色注入 ────────────────────────────────────────────────────────────
-  // 角色只作用于「试运行」：用它的人设去执行这条提示词。
-  // 改写建议与生成标题仍走默认系统提示词，否则角色会污染「把这段提示词改好」的结果。
+  // 角色作用于本页所有 AI 请求：试运行、改写建议、生成标题。
+  // 一律作为 systemPrompt 下发，只影响这一次请求，不改用户保存的 AI 配置。
   const roleOptions = ref<PromptRoleOption[]>([])
   const roleId = ref<number | null>(null)
   const rolesLoading = ref(false)
@@ -80,7 +80,7 @@ export function usePromptAISession(source: SessionSource) {
     }
   }
 
-  /** 选角色时顺手把正文读进来，试运行时就不必现读一次 */
+  /** 选角色时顺手把正文读进来，首次请求就不必现读一次 */
   const setRole = (id: number | null) => {
     roleId.value = id ?? null
     const target = roleId.value
@@ -90,7 +90,7 @@ export function usePromptAISession(source: SessionSource) {
       .catch(() => roleContent.set(target, ''))
   }
 
-  /** 本次试运行要用的系统提示词；没选角色、或角色正文已不在时返回 undefined */
+  /** 本次请求要用的系统提示词；没选角色、或角色正文已不在时返回 undefined */
   const resolveRoleSystemPrompt = async (): Promise<string | undefined> => {
     const id = roleId.value
     if (id === null) return undefined
@@ -160,7 +160,7 @@ export function usePromptAISession(source: SessionSource) {
     const answerId = push({ role: 'assistant', kind: 'run', text: '', streaming: true })
     const started = Date.now()
     try {
-      // 角色正文作为这次试运行的系统提示词：只影响本次请求，不改用户保存的 AI 配置
+      // 角色正文作为本次请求的系统提示词：只影响本次请求，不改用户保存的 AI 配置
       const systemPrompt = await resolveRoleSystemPrompt()
       const result = await streamGeneration({
         config: selected.config,
@@ -231,10 +231,14 @@ export function usePromptAISession(source: SessionSource) {
     suggestionNoteId = null
     suggestion.value = { label, original, proposed: '', streaming: true }
     try {
+      // 角色同样作用于改写：让模型以角色身份执行「把这段提示词改好」。
+      // 输出格式的要求留在用户提示词里（buildRequestPrompt 末尾），不会被角色人设挤掉。
+      const systemPrompt = await resolveRoleSystemPrompt()
       const result = await streamGeneration({
         config: selected.config,
         model: selected.model,
         prompt: buildRequestPrompt(request, original),
+        ...(systemPrompt ? { systemPrompt } : {}),
         onPartial: proposed => { suggestion.value = { label, original, proposed, streaming: true } },
         shouldStop: () => stopRequested,
       })
@@ -297,11 +301,15 @@ export function usePromptAISession(source: SessionSource) {
     stopRequested = false
     if (options.echo) push({ role: 'user', kind: 'text', text: t('promptAI.summarize') })
     try {
+      // 角色作用于生成标题：JSON 结构的要求在 buildAISummaryPrompt 的用户提示词里，
+      // 角色人设不会把这段格式说明顶掉；真回不出 JSON 时按解析失败提示，不猜测标题。
+      const systemPrompt = await resolveRoleSystemPrompt()
       const result = await streamGeneration({
         config: selected.config,
         model: selected.model,
         prompt: buildAISummaryPrompt(content, categories),
         topic: content,
+        ...(systemPrompt ? { systemPrompt } : {}),
         shouldStop: () => stopRequested,
       })
       const summary = parseAISummaryResponse(result.generatedPrompt)
@@ -333,7 +341,7 @@ export function usePromptAISession(source: SessionSource) {
     suggestion,
     running,
     models,
-    // 角色注入（只作用于试运行）
+    // 角色注入（试运行 / 改写建议 / 生成标题）
     roleOptions,
     roleId,
     rolesLoading,

@@ -52,7 +52,7 @@
       </NScrollbar>
 
       <div class="ai-panel__composer">
-        <!-- 角色只影响试运行：让模型以该角色的人设执行这条提示词 -->
+        <!-- 角色影响本页所有 AI 请求：试运行、改写、生成标题都以该角色身份执行 -->
         <div v-if="roleSelectOptions.length" class="ai-panel__role">
           <span class="ai-panel__role-label" :title="t('promptAI.roleHint')">{{ t('promptAI.role') }}</span>
           <NSelect
@@ -385,7 +385,7 @@ watch(() => props.session.messages.value.map(item => item.text.length).join(',')
   gap: 6px;
 }
 
-/* 角色选择：只作用于试运行，放在胶囊按钮之上单独一行，避免和快捷优化挤在一起 */
+/* 角色选择：作用于本页所有 AI 请求，放在胶囊按钮之上单独一行，避免和快捷优化挤在一起 */
 .ai-panel__role {
   display: flex;
   align-items: center;

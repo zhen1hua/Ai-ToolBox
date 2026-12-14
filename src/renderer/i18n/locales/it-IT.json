@@ -1539,7 +1539,7 @@
     "readOnlyWhileSuggesting": "Il testo è in sola lettura finché non gestisci il suggerimento",
     "regenerate": "Rigenera",
     "role": "Ruolo",
-    "roleHint": "Usato solo per la prova; la riscrittura e la generazione del titolo non sono influenzate",
+    "roleHint": "Applicato a prove, suggerimenti di riscrittura e generazione del titolo",
     "rolePlaceholder": "Nessun ruolo",
     "run": "Prova",
     "runRequest": "Prova il prompt compilato",

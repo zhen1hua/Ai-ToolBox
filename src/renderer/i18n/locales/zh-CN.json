@@ -1539,7 +1539,7 @@
     "readOnlyWhileSuggesting": "处理完 AI 建议前，正文暂时只读",
     "regenerate": "重新生成",
     "role": "角色",
-    "roleHint": "试运行时以该角色身份执行；改写与生成标题不受影响",
+    "roleHint": "试运行时以该角色身份执行，改写建议与生成标题同样生效",
     "rolePlaceholder": "不使用角色",
     "run": "试运行",
     "runRequest": "试运行填好的提示词",

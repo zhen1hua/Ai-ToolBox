@@ -1,8 +1,8 @@
 import { ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// 角色注入：把角色库里的角色正文作为「试运行」的系统提示词随请求下发。
-// 只影响试运行，改写建议 / 生成标题仍走默认系统提示词。
+// 角色注入：把角色库里的角色正文作为系统提示词随请求下发。
+// 作用于本页所有 AI 请求——试运行、改写建议、生成标题。
 
 const mocks = vi.hoisted(() => ({
   streamGeneration: vi.fn(),
@@ -123,13 +123,48 @@ describe('角色注入 - 试运行', () => {
     expect(mocks.streamGeneration).toHaveBeenCalledTimes(1)
   })
 
-  it('does not inject the role into rewriting requests', async () => {
+  it('does not inject the role into rewriting requests when no role is selected', async () => {
+    const session = usePromptAISession(source)
+    await session.optimize({ id: 'x', name: '精简', prompt: '{{content}}' } as never)
+
+    expect('systemPrompt' in requestOf()).toBe(false)
+  })
+
+  it('injects the role into rewriting requests', async () => {
     const session = usePromptAISession(source)
     session.setRole(7)
     await session.optimize({ id: 'x', name: '精简', prompt: '{{content}}' } as never)
 
-    // 改写是把提示词本身改好，掺进角色人设会污染结果
+    // 改写也以角色身份执行；「只输出改好的提示词」这类要求仍留在用户提示词里
+    expect(requestOf().systemPrompt).toBe('你是一名人类学家，只做田野观察记录。');
+    expect(String(requestOf().prompt)).toContain('请帮我把这段周报整理成三条要点');
+  })
+
+  it('injects the role into title generation', async () => {
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"title":"周报整理","description":"把周报压成三条要点"}',
+    })
+    const session = usePromptAISession(source)
+    session.setRole(7)
+    const result = await session.summarize([], { echo: false })
+
+    expect(requestOf().systemPrompt).toBe('你是一名人类学家，只做田野观察记录。');
+    // JSON 结构的要求在用户提示词里，不能被角色人设顶掉
+    expect(String(requestOf().prompt)).toContain('"title"');
+    expect(result?.title).toBe('周报整理')
+  })
+
+  it('keeps title generation working when the role body is gone', async () => {
+    mocks.readPromptRoleContent.mockRejectedValue(new Error('记录不存在'))
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"title":"周报整理","description":"把周报压成三条要点"}',
+    })
+    const session = usePromptAISession(source)
+    session.setRole(7)
+    const result = await session.summarize([], { echo: false })
+
     expect('systemPrompt' in requestOf()).toBe(false)
+    expect(result?.title).toBe('周报整理')
   })
 
   it('reuses the cached role body across runs', async () => {
