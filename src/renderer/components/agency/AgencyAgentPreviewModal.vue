@@ -53,12 +53,81 @@
         <p class="preview-state__text">{{ error }}</p>
         <NButton size="small" @click="emit('retry')">重试</NButton>
       </div>
-      <pre v-else-if="draft" class="preview-content ui-mono">{{ draft.content }}</pre>
+      <template v-else-if="draft">
+        <!-- 英文源才提供译文视图；中文源不做无谓的二次翻译 -->
+        <div v-if="translatable" class="preview-switch" role="tablist" aria-label="原文与译文">
+          <button
+            type="button"
+            role="tab"
+            class="preview-switch__item"
+            :class="{ 'is-active': tab === 'source' }"
+            :aria-selected="tab === 'source'"
+            @click="tab = 'source'"
+          >
+            英文原文
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="preview-switch__item"
+            :class="{ 'is-active': tab === 'zh' }"
+            :aria-selected="tab === 'zh'"
+            @click="tab = 'zh'"
+          >
+            中文译文
+          </button>
+        </div>
+
+        <pre v-if="tab === 'source'" class="preview-content ui-mono">{{ draft.content }}</pre>
+        <div v-else class="preview-zh">
+          <p class="preview-zh__hint">
+            译文只用于阅读与修改。导入提示词库、喂给 AI 仍然使用英文原文，译文不会写回。
+          </p>
+
+          <div v-if="translating" class="preview-zh__progress">
+            <NSpin size="small" />
+            <span class="ui-help">{{ translateProgress || '正在生成译文' }} · 生成中…</span>
+          </div>
+
+          <NAlert v-if="translateError" class="preview-alert" type="error" :bordered="false">
+            {{ translateError }}
+          </NAlert>
+          <NAlert
+            v-if="translateFailedChunks.length"
+            class="preview-alert"
+            type="warning"
+            :bordered="false"
+          >
+            第 {{ failedChunkList }} 段没通过校验，已保留英文原文，请以原文为准。
+          </NAlert>
+
+          <NButton
+            v-if="!hasTranslation && !translating"
+            size="small"
+            type="primary"
+            @click="emit('translate')"
+          >
+            生成中文译文（AI）
+          </NButton>
+          <!-- 失败或部分段落没译好时给一次重试入口，不用关掉弹窗重来 -->
+          <NButton
+            v-else-if="!translating && (translateError || translateFailedChunks.length)"
+            size="small"
+            @click="emit('translate')"
+          >
+            重新生成译文
+          </NButton>
+
+          <pre v-if="contentZh" class="preview-content preview-content--zh">{{ contentZh }}</pre>
+        </div>
+      </template>
     </div>
 
     <template #footer>
       <div class="preview-foot">
-        <span class="ui-help">导入后只保存在本机提示词库，正文原样保留，不上传。</span>
+        <span class="ui-help">
+          导入后只保存在本机提示词库，正文原样保留，不上传。
+        </span>
         <div class="preview-foot__actions">
           <NButton size="small" :disabled="importing" @click="emit('update:show', false)">取消</NButton>
           <NButton
@@ -77,13 +146,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { NAlert, NButton, NModal, NSpin } from 'naive-ui';
 import type { AgencyAgentEntry } from '@shared/agency-agents-catalog';
 import type { AgencyPromptDraft } from '@shared/agency-agents-agent';
 import { divisionLabelZh, formatAgentSize } from '@shared/agency-agents-group';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   show: boolean;
   agent: AgencyAgentEntry | null;
   draft: AgencyPromptDraft | null;
@@ -92,12 +161,47 @@ const props = defineProps<{
   importing: boolean;
   importError: string;
   alreadyImported: boolean;
-}>();
+  /** 译文视图（只读派生，不参与导入） */
+  contentZh?: string;
+  translating?: boolean;
+  translateProgress?: string;
+  translateError?: string;
+  translateFailedChunks?: number[];
+  hasTranslation?: boolean;
+}>(), {
+  contentZh: '',
+  translating: false,
+  translateProgress: '',
+  translateError: '',
+  translateFailedChunks: () => [],
+  hasTranslation: false,
+});
 const emit = defineEmits<{
   'update:show': [value: boolean];
   confirm: [];
   retry: [];
+  translate: [];
 }>();
+
+/** 原文 / 译文切换；未生成译文前默认看原文 */
+const tab = ref<'source' | 'zh'>('source');
+
+// 换角色时回到原文视图，避免上一个角色的译文残留在新角色的弹窗里
+watch(
+  () => props.draft?.contentHash,
+  () => { tab.value = 'source'; }
+);
+// 中文源没有译文视图：强制停在原文
+watch(
+  () => props.draft?.sourceLanguage,
+  (lang) => { if (lang === 'zh') tab.value = 'source'; }
+);
+
+const translatable = computed(() => props.draft?.sourceLanguage === 'en');
+
+const failedChunkList = computed(() => (
+  props.translateFailedChunks.map((index) => index + 1).join('、')
+));
 
 // 草稿里的标题已是「中文名优先、未命中回落英文」，预览阶段先用它；
 // 正文还没到之前用清单里的文件名兜底，避免弹窗空白。
@@ -180,6 +284,68 @@ const languageLabel = computed(() => {
 
 .preview-body {
   min-height: 220px;
+}
+
+/* 原文 / 译文切换：分段控件，保持与弹窗内其它控件同一套令牌 */
+.preview-switch {
+  display: inline-flex;
+  gap: 2px;
+  margin-bottom: 10px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--surface-secondary);
+}
+
+.preview-switch__item {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--content-secondary);
+  cursor: pointer;
+}
+
+.preview-switch__item:hover {
+  color: var(--content-primary);
+}
+
+.preview-switch__item.is-active {
+  background: var(--surface-primary);
+  font-weight: var(--font-weight-medium);
+  color: var(--content-primary);
+}
+
+.preview-switch__item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.preview-zh {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.preview-zh__hint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+  color: var(--content-tertiary);
+}
+
+.preview-zh__progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 译文用正文字体：等宽字体只留给原文核对 */
+.preview-content--zh {
+  width: 100%;
+  font-family: inherit;
 }
 
 .preview-state {

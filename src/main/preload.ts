@@ -454,6 +454,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     checkUpdates: () => ipcRenderer.invoke('agency:checkUpdates'),
     refreshCatalog: () => ipcRenderer.invoke('agency:refreshCatalog'),
     clearCatalog: () => ipcRenderer.invoke('agency:clearCatalog'),
+    listZhNames: () => ipcRenderer.invoke('agency:listZhNames'),
     previewAgent: (payload: { agentId: string }) => ipcRenderer.invoke('agency:previewAgent', payload),
     downloadBatch: (payload: { agentIds: string[] }) => ipcRenderer.invoke('agency:downloadBatch', payload),
   },

@@ -199,6 +199,11 @@ export function divisionsRawUrl(): string {
   return `${AGENCY_AGENTS_RAW_BASE}/main/divisions.json`;
 }
 
-export function zhNamesRawUrl(): string {
-  return `${AGENCY_AGENTS_RAW_BASE}/main/scripts/i18n/agent-names-zh.json`;
+/**
+ * 中文名表地址。
+ * 传入 commitSha 时固定在同一个提交上：清单里的文件名来自该提交，
+ * 中文名表若取 main，上游一更新就可能对不上新文件名。
+ */
+export function zhNamesRawUrl(ref = 'main'): string {
+  return `${AGENCY_AGENTS_RAW_BASE}/${ref}/scripts/i18n/agent-names-zh.json`;
 }

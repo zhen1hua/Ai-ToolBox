@@ -3,7 +3,9 @@ import { onMounted } from 'vue'
 import { NAlert, NButton, NEmpty, NIcon, NInput, NSpin, NTag } from 'naive-ui'
 import { CloudDownload, Refresh, Search } from '@vicons/tabler'
 import { AGENCY_ALL_DIVISIONS, useAgencyAgents } from '~/composables/useAgencyAgents'
+import { useAgencyTranslation } from '~/composables/useAgencyTranslation'
 import { formatAgentSize } from '@shared/agency-agents-group'
+import type { AgencyAgentView } from '@shared/agency-agents-names'
 import AgencyAgentPreviewModal from '~/components/agency/AgencyAgentPreviewModal.vue'
 
 const {
@@ -11,6 +13,9 @@ const {
   visibleGroups,
   totalCount,
   filteredCount,
+  zhNameCount,
+  zhNamesFailed,
+  zhNamesLoading,
   hasCatalog,
   isFiltering,
   isLoading,
@@ -23,6 +28,7 @@ const {
   setActiveDivision,
   clearFilters,
   loadCatalog,
+  loadZhNames,
   refreshCatalog,
   checkUpdates,
   isPreviewOpen,
@@ -46,9 +52,38 @@ onMounted(() => {
   void loadImported()
 })
 
-/** 弹窗关闭（取消 / Esc / 遮罩）统一走 closePreview，顺带作废在途下载 */
+/** 卡片主标题：上游有中文名就用中文，否则保留英文名 */
+function agentDisplayName(agent: AgencyAgentView): string {
+  return agent.nameZh || agent.nameFromPath
+}
+
+// 译文只读派生：与入库流程完全分开，切换角色或关闭弹窗都要作废在途结果
+const {
+  contentZh,
+  isTranslating,
+  progressLabel,
+  translateError,
+  failedChunks,
+  hasTranslation,
+  translate,
+  reset: resetTranslation,
+} = useAgencyTranslation()
+
+function handleOpenPreview(agent: AgencyAgentView): void {
+  resetTranslation()
+  void openPreview(agent)
+}
+
+function handleTranslate(): void {
+  void translate(previewDraft.value)
+}
+
+/** 弹窗关闭（取消 / Esc / 遮罩）统一走 closePreview，顺带作废在途下载与翻译 */
 function handlePreviewShow(value: boolean): void {
-  if (!value) closePreview()
+  if (!value) {
+    resetTranslation()
+    closePreview()
+  }
 }
 
 function retryPreview(): void {
@@ -117,8 +152,8 @@ function retryPreview(): void {
           <NInput
             v-model:value="searchText"
             clearable
-            placeholder="搜索角色名或路径"
-            style="width: 240px"
+            placeholder="搜索角色名（中英均可）或路径"
+            style="width: 260px"
           >
             <template #prefix><NIcon :component="Search" /></template>
           </NInput>
@@ -127,6 +162,18 @@ function retryPreview(): void {
             <template v-else>共 {{ totalCount }} 个角色</template>
           </span>
           <NButton v-if="isFiltering" size="tiny" quaternary @click="clearFilters">清除筛选</NButton>
+          <span v-else-if="hasCatalog" class="agency-page__zh-hint">
+            <template v-if="zhNamesLoading">中文名加载中…</template>
+            <NButton
+              v-else-if="zhNamesFailed"
+              size="tiny"
+              quaternary
+              @click="loadZhNames"
+            >
+              中文名表未获取，点此重试
+            </NButton>
+            <template v-else>上游中文名 {{ zhNameCount }}/{{ totalCount }}，其余显示英文名</template>
+          </span>
         </div>
 
         <NSpin :show="isLoading">
@@ -155,15 +202,20 @@ function retryPreview(): void {
                   class="ui-card ui-card--interactive agent-card"
                   role="button"
                   tabindex="0"
-                  :aria-label="`预览 ${agent.nameFromPath}`"
-                  @click="openPreview(agent)"
-                  @keydown.enter.prevent="openPreview(agent)"
+                  :aria-label="`预览 ${agentDisplayName(agent)}`"
+                  @click="handleOpenPreview(agent)"
+                  @keydown.enter.prevent="handleOpenPreview(agent)"
                 >
                   <div class="ui-card__head">
                     <div class="ui-card__titles">
-                      <span class="ui-card__title" :title="agent.nameFromPath">{{ agent.nameFromPath }}</span>
-                      <span class="ui-card__subtitle" :title="agent.path">{{ agent.path }}</span>
+                      <span class="ui-card__title" :title="agentDisplayName(agent)">{{ agentDisplayName(agent) }}</span>
+                      <span class="ui-card__subtitle" :title="agent.path">
+                        {{ agent.nameZh ? agent.nameFromPath : agent.path }}
+                      </span>
                     </div>
+                  </div>
+                  <div v-if="agent.descriptionZh" class="ui-card__body">
+                    <div class="ui-card__clamp">{{ agent.descriptionZh }}</div>
                   </div>
                   <div class="ui-card__foot">
                     <span class="ui-card__meta">Markdown 提示词</span>
@@ -189,9 +241,16 @@ function retryPreview(): void {
       :importing="isImporting"
       :import-error="importError"
       :already-imported="isPreviewImported"
+      :content-zh="contentZh"
+      :translating="isTranslating"
+      :translate-progress="progressLabel"
+      :translate-error="translateError"
+      :translate-failed-chunks="failedChunks"
+      :has-translation="hasTranslation"
       @update:show="handlePreviewShow"
       @confirm="confirmImport"
       @retry="retryPreview"
+      @translate="handleTranslate"
     />
   </div>
 </template>
@@ -268,6 +327,13 @@ function retryPreview(): void {
 .agency-page__stats {
   flex: 1;
   font-size: 12px;
+  color: var(--content-tertiary);
+}
+
+/* 中文名覆盖情况：如实说明上游收录了多少，避免用户以为其余卡片是漏翻 */
+.agency-page__zh-hint {
+  flex: none;
+  font-size: 11px;
   color: var(--content-tertiary);
 }
 

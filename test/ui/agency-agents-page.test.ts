@@ -58,6 +58,11 @@ let mounted: MountedRail | undefined;
 
 interface AgencyApiStubs {
   previewAgent?: (payload: { agentId: string }) => Promise<unknown>;
+  listZhNames?: () => Promise<{
+    ok: boolean;
+    names: Record<string, { name: string; description: string }>;
+    error?: string;
+  }>;
 }
 
 async function mountPage(
@@ -139,6 +144,68 @@ describe('角色库页面 - 部门分组列表', () => {
     expect(root.textContent).toContain('本地还没有角色清单');
     expect(root.textContent).toContain('本地还没有清单，请刷新后浏览');
     expect(root.querySelectorAll('.agent-card')).toHaveLength(0);
+  });
+
+  it('shows upstream Chinese names when available and falls back to English otherwise', async () => {
+    const listZhNames = vi.fn(async () => ({
+      ok: true,
+      names: {
+        'engineering frontend': { name: '前端开发工程师', description: '专注 Web 界面实现' },
+      },
+    }));
+    const root = await mountPage(async () => CATALOG, { listZhNames });
+
+    const cards = Array.from(root.querySelectorAll<HTMLElement>('.agent-card'));
+    const frontend = cards.find((card) => card.textContent?.includes('前端开发工程师'));
+    expect(frontend).toBeTruthy();
+    expect(frontend!.textContent).toContain('前端开发工程师');
+    // 副标题保留英文原名，供对照原文与检索
+    expect(frontend!.textContent).toContain('engineering frontend');
+    expect(frontend!.textContent).toContain('专注 Web 界面实现');
+
+    // 上游没收录的角色如实显示英文名，不硬凑中文
+    const backend = cards.find((card) => card.textContent?.includes('engineering-backend'));
+    expect(backend!.textContent).toContain('engineering backend');
+
+    // 覆盖情况写在工具栏里，避免让人以为其余卡片是漏翻
+    expect(root.textContent).toContain('上游中文名 1/4');
+  });
+
+  it('offers a retry when the Chinese name table failed to load', async () => {
+    const listZhNames = vi.fn(async () => ({ ok: false, names: {}, error: '中文名表拉取失败' }));
+    const root = await mountPage(async () => CATALOG, { listZhNames });
+
+    // 拉取失败不能伪装成「上游没收录」，要给可点的重试入口
+    expect(root.textContent).toContain('中文名表未获取，点此重试');
+    expect(root.textContent).not.toContain('上游中文名');
+
+    const retry = Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.includes('中文名表未获取'));
+    expect(retry).toBeTruthy();
+    listZhNames.mockImplementation(async () => ({
+      ok: true,
+      names: { 'engineering frontend': { name: '前端开发工程师', description: '' } },
+    }));
+    retry!.click();
+    await flush();
+
+    expect(listZhNames).toHaveBeenCalledTimes(2);
+    expect(root.textContent).toContain('上游中文名 1/4');
+  });
+
+  it('says the name table is loading instead of showing a fake zero coverage', async () => {
+    type ZhResponse = { ok: boolean; names: Record<string, { name: string; description: string }> };
+    let resolveNames: (value: ZhResponse) => void = () => undefined;
+    const listZhNames = vi.fn(() => new Promise<ZhResponse>((resolve) => { resolveNames = resolve; }));
+    const root = await mountPage(async () => CATALOG, { listZhNames });
+
+    // 拉取未完成时显示「0/4」会让人以为上游没收录
+    expect(root.textContent).toContain('中文名加载中');
+    expect(root.textContent).not.toContain('上游中文名 0/4');
+
+    resolveNames({ ok: true, names: {} });
+    await flush();
+    expect(root.textContent).toContain('上游中文名 0/4');
   });
 
   it('previews a single agent and only imports it after confirmation', async () => {

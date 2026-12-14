@@ -8,14 +8,19 @@
  */
 import { computed, ref } from 'vue';
 import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
-import type { AgencyPromptDraft } from '@shared/agency-agents-agent';
+import type { AgencyPromptDraft, AgentZhNames } from '@shared/agency-agents-agent';
 import { agencyRoleKey, roleKeyOfDraft } from '@shared/agency-agents-import';
 import {
-  filterAgents,
   groupAgentsByDivision,
   totalAgentCount,
   type AgencyDivisionGroup,
 } from '@shared/agency-agents-group';
+import {
+  filterAgentViews,
+  mergeAgentZhNames,
+  zhNameCoverage,
+  type AgencyAgentView,
+} from '@shared/agency-agents-names';
 import { importAgencyDraft, listImportedRoleKeys } from '~/lib/services/agency-import.service';
 
 /** 侧栏「全部」用固定值，避免和真实部门 id 冲突 */
@@ -28,24 +33,45 @@ export function useAgencyAgents() {
   const isChecking = ref(false);
   const error = ref('');
   const notice = ref('');
+
+  // ─── 中文名（列表双语） ─────────────────────────────────────────────────────
+  // 上游中文名表并不完整（当前约 37% 覆盖），命中就显示中文、未命中保留英文；
+  // 合并结果只活在内存里，清单缓存与云同步中的数据保持原样。
+  const zhNames = ref<AgentZhNames>({});
+
+  /** 清单条目 + 中文显示字段 */
+  const agentViews = computed<AgencyAgentView[]>(() => (
+    mergeAgentZhNames(catalog.value?.agents ?? [], zhNames.value)
+  ));
+
+  /** 上游收录了多少条中文名，用于界面如实说明覆盖情况 */
+  const zhNameCount = computed(() => zhNameCoverage(agentViews.value));
+  /** 中文名表是否拉取失败：区分「上游没收录」与「这次没拉到」 */
+  const zhNamesFailed = ref(false);
+  /** 拉取中：此时既不能显示 0/N（像没收录），也不能显示失败 */
+  const zhNamesLoading = ref(false);
+
   const searchText = ref('');
   const activeDivision = ref<string>(AGENCY_ALL_DIVISIONS);
 
   /** 先按搜索词过滤，再按部门分组；计数随之更新，保证侧栏数字与卡片数一致 */
-  const groups = computed<AgencyDivisionGroup[]>(() => {
-    const all = groupAgentsByDivision(catalog.value);
+  const groups = computed<AgencyDivisionGroup<AgencyAgentView>[]>(() => {
+    const cat = catalog.value;
+    if (!cat) return [];
+    // 分组用补过中文名的视图条目，侧栏与卡片共用同一份数据
+    const all = groupAgentsByDivision({ divisions: cat.divisions, agents: agentViews.value });
     const keyword = searchText.value.trim();
     if (!keyword) return all;
     return all
       .map((group) => {
-        const agents = filterAgents(group.agents, keyword);
+        const agents = filterAgentViews(group.agents, keyword);
         return { ...group, agents, count: agents.length };
       })
       .filter((group) => group.count > 0);
   });
 
   /** 当前选中的部门；选「全部」时等于全部分组，否则只留该部门，不做隐式回落 */
-  const visibleGroups = computed<AgencyDivisionGroup[]>(() => {
+  const visibleGroups = computed<AgencyDivisionGroup<AgencyAgentView>[]>(() => {
     if (activeDivision.value === AGENCY_ALL_DIVISIONS) return groups.value;
     return groups.value.filter((group) => group.id === activeDivision.value);
   });
@@ -170,6 +196,27 @@ export function useAgencyAgents() {
     }
   }
 
+  /**
+   * 拉取上游中文名表（主进程按清单 commitSha 缓存，失败会重试一次）。
+   * 拉不到时只是列表显示英文名，不阻断浏览；但要把「没拉到」单独标记出来，
+   * 界面上才能给用户一个重试入口，而不是让人以为上游没有中文名。
+   */
+  async function loadZhNames(): Promise<void> {
+    const api = window.electronAPI?.agency;
+    if (!api?.listZhNames) return;
+    zhNamesLoading.value = true;
+    try {
+      const res = await api.listZhNames();
+      zhNames.value = res?.names ?? {};
+      zhNamesFailed.value = !res?.ok;
+    } catch {
+      zhNames.value = {};
+      zhNamesFailed.value = true;
+    } finally {
+      zhNamesLoading.value = false;
+    }
+  }
+
   /** 读本地清单；未刷新过时返回 null，由界面引导刷新 */
   async function loadCatalog(): Promise<void> {
     const api = window.electronAPI?.agency;
@@ -182,6 +229,8 @@ export function useAgencyAgents() {
     try {
       catalog.value = await api.listCatalog();
       if (!catalog.value) notice.value = '本地还没有清单，请刷新后浏览';
+      // 不 await：中文名晚到就让卡片先显示英文名，到了自动换成中文
+      void loadZhNames();
     } catch (e) {
       error.value = e instanceof Error ? e.message : '读取本地清单失败';
     } finally {
@@ -197,7 +246,10 @@ export function useAgencyAgents() {
     error.value = '';
     notice.value = '';
     try {
+      // 新清单对应新的 commitSha，旧中文名表可能对不上新文件名，先清空再重拉
+      zhNames.value = {};
       catalog.value = await api.refreshCatalog();
+      void loadZhNames();
       notice.value = `清单已更新，共 ${catalog.value.agents.length} 个角色`;
       if (
         activeDivision.value !== AGENCY_ALL_DIVISIONS
@@ -233,6 +285,10 @@ export function useAgencyAgents() {
 
   return {
     catalog,
+    agentViews,
+    zhNameCount,
+    zhNamesFailed,
+    zhNamesLoading,
     groups,
     visibleGroups,
     totalCount,
@@ -249,6 +305,7 @@ export function useAgencyAgents() {
     setActiveDivision,
     clearFilters,
     loadCatalog,
+    loadZhNames,
     refreshCatalog,
     checkUpdates,
     // 单篇预览与入库

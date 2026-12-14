@@ -104,7 +104,8 @@ export async function loadZhNames(
 ): Promise<AgentZhNames> {
   if (zhCache && zhCache.sha === commitSha) return zhCache.names;
   try {
-    const raw = await fetchFn(zhNamesRawUrl(), { maxBytes: 4 * 1024 * 1024 });
+    // 锁 commitSha：清单的文件名来自该提交，取 main 可能对不上新文件名
+    const raw = await fetchFn(zhNamesRawUrl(commitSha), { maxBytes: 4 * 1024 * 1024 });
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const names: AgentZhNames = {};

@@ -43,6 +43,13 @@ interface MountOptions {
   importing?: boolean;
   importError?: string;
   alreadyImported?: boolean;
+  contentZh?: string;
+  translating?: boolean;
+  translateProgress?: string;
+  translateError?: string;
+  translateFailedChunks?: number[];
+  hasTranslation?: boolean;
+  onTranslate?: () => void;
 }
 
 let unmount: (() => void) | undefined;
@@ -57,6 +64,13 @@ async function mountModal(options: MountOptions = {}): Promise<void> {
     importing: options.importing ?? false,
     importError: options.importError ?? '',
     alreadyImported: options.alreadyImported ?? false,
+    contentZh: options.contentZh ?? '',
+    translating: options.translating ?? false,
+    translateProgress: options.translateProgress ?? '',
+    translateError: options.translateError ?? '',
+    translateFailedChunks: options.translateFailedChunks ?? [],
+    hasTranslation: options.hasTranslation ?? false,
+    onTranslate: options.onTranslate ?? (() => undefined),
   };
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -165,5 +179,76 @@ describe('角色预览弹窗', () => {
     expect(bodyText()).toContain('写入提示词库失败：磁盘已满');
     // 失败时正文仍在，用户可以重试而不是重新下载
     expect(document.querySelector('.preview-content')).not.toBeNull();
+  });
+
+  it('switches to a read-only Chinese translation view on demand', async () => {
+    const onTranslate = vi.fn();
+    await mountModal({ onTranslate });
+
+    // 默认看原文：这是核对上游内容的主视图
+    expect(document.querySelector('.preview-content--zh')).toBeNull();
+    const zhTab = buttonByText('中文译文');
+    expect(zhTab).toBeTruthy();
+    zhTab!.click();
+    await nextTick();
+
+    // 译文视图先说明边界，再给生成入口
+    expect(bodyText()).toContain('译文只用于阅读与修改');
+    expect(bodyText()).toContain('喂给 AI 仍然使用英文原文');
+    const generate = buttonByText('生成中文译文（AI）');
+    expect(generate).toBeTruthy();
+    generate!.click();
+    expect(onTranslate).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders the translation without touching the original content', async () => {
+    const original = draft({ content: '# Role\n\nYou are a reviewer.\n' });
+    await mountModal({
+      draft: original,
+      contentZh: '# 角色\n\n你是一名审查员。\n',
+      hasTranslation: true,
+    });
+
+    buttonByText('中文译文')!.click();
+    await nextTick();
+
+    const zh = document.querySelector('.preview-content--zh');
+    expect(zh).not.toBeNull();
+    expect(zh!.textContent).toBe('# 角色\n\n你是一名审查员。\n');
+    // 原文仍在草稿里，译文只是另一个视图
+    expect(original.content).toBe('# Role\n\nYou are a reviewer.\n');
+    expect(buttonByText('生成中文译文（AI）')).toBeUndefined();
+  });
+
+  it('does not offer translation for Chinese sources', async () => {
+    await mountModal({ draft: draft({ sourceLanguage: 'zh' }) });
+
+    expect(buttonByText('中文译文')).toBeUndefined();
+    expect(document.querySelector('.preview-switch')).toBeNull();
+    expect(bodyText()).toContain('中文原文（不翻译）');
+  });
+
+  it('marks chunks that failed validation instead of pretending they translated', async () => {
+    await mountModal({
+      contentZh: '第一段译文\n\nSecond paragraph kept in English\n',
+      hasTranslation: true,
+      translateFailedChunks: [1],
+    });
+
+    buttonByText('中文译文')!.click();
+    await nextTick();
+
+    expect(bodyText()).toContain('第 2 段没通过校验，已保留英文原文');
+    expect(bodyText()).toContain('Second paragraph kept in English');
+  });
+
+  it('shows the AI configuration error in place of a translation', async () => {
+    await mountModal({ translateError: '未配置 AI 模型：请先在「设置 → AI 模型」启用一个模型' });
+
+    buttonByText('中文译文')!.click();
+    await nextTick();
+
+    expect(bodyText()).toContain('未配置 AI 模型');
+    expect(document.querySelector('.preview-content--zh')).toBeNull();
   });
 });

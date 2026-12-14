@@ -5,6 +5,7 @@
  * - agency:checkUpdates    只比对 commit SHA，判断上游是否有更新；不下载正文
  * - agency:refreshCatalog  拉取 divisions.json + git tree，重建缓存；返回新清单
  * - agency:clearCatalog    清空清单缓存
+ * - agency:listZhNames     拉取上游中文名表（按清单 commitSha 缓存于内存），失败返回空表
  * - agency:previewAgent    按 blob 下载单篇并返回草稿，**不入库**（单篇预览后由用户确认）
  * - agency:downloadBatch   批量下载并返回草稿，**不入库**（批量导入跳过预览）
  *
@@ -19,6 +20,7 @@ import {
   treeApiUrl,
 } from '@shared/agency-agents-catalog';
 import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
+import type { AgentZhNames } from '@shared/agency-agents-agent';
 import { AGENCY_AGENTS_REPO } from '@shared/agency-agents-source';
 import { fetchRemoteContent } from './remote-fetch';
 import { clearCatalog, readCatalog, writeCatalog } from './agency-catalog-cache';
@@ -70,6 +72,23 @@ export function registerAgencyIpcHandlers(): void {
   });
 
   ipcMain.handle('agency:clearCatalog', async () => clearCatalog());
+
+  // 列表双语用：只要中文名表，不下载任何正文。
+  // 这是 20KB 级的小请求但网络抖动常见，失败重试一次；仍失败则 ok=false，
+  // 由界面给出重试入口——否则用户只会看到「中文名 0/268」而不知道是没拉到。
+  ipcMain.handle(
+    'agency:listZhNames',
+    async (): Promise<{ ok: boolean; names: AgentZhNames; error?: string }> => {
+      const catalog = await readCatalog();
+      if (!catalog) return { ok: false, names: {}, error: '请先刷新清单' };
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const names = await loadZhNames(catalog.commitSha, fetchRemoteContent);
+        if (Object.keys(names).length > 0) return { ok: true, names };
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+      return { ok: false, names: {}, error: '中文名表拉取失败' };
+    }
+  );
 
   // 单篇：下载 + 解析，返回草稿但不入库；由渲染层预览后确认再 createPrompt
   ipcMain.handle(

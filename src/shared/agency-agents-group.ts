@@ -33,7 +33,7 @@ export const DIVISION_LABELS_ZH: Readonly<Record<string, string>> = {
 };
 
 /** 一个部门及其下属角色；count 与 agents.length 恒等，便于列表直接渲染 */
-export interface AgencyDivisionGroup {
+export interface AgencyDivisionGroup<T extends AgencyAgentEntry = AgencyAgentEntry> {
   id: string;
   /** 上游英文 label，保留用于对照原文 */
   label: string;
@@ -44,7 +44,7 @@ export interface AgencyDivisionGroup {
   /** 上游 Lucide 图标名，本项目不引入 Lucide，仅透传备用 */
   icon: string;
   count: number;
-  agents: AgencyAgentEntry[];
+  agents: T[];
 }
 
 /** 部门中文名；未收录的部门回落上游英文 label */
@@ -55,16 +55,21 @@ export function divisionLabelZh(id: string, fallback?: string): string {
 /**
  * 按部门分组：顺序沿用清单里 divisions 的既有顺序（已按 id 排序），
  * 跳过没有任何角色的部门，避免侧栏出现空分组。
+ *
+ * 泛型是为了让调用方传入「补过中文名的视图条目」时仍保持原类型，
+ * 分组本身不关心条目上的展示字段。
  */
-export function groupAgentsByDivision(catalog: AgencyCatalog | null): AgencyDivisionGroup[] {
+export function groupAgentsByDivision<T extends AgencyAgentEntry = AgencyAgentEntry>(
+  catalog: { divisions: AgencyCatalog['divisions']; agents: T[] } | null
+): AgencyDivisionGroup<T>[] {
   if (!catalog) return [];
-  const buckets = new Map<string, AgencyAgentEntry[]>();
+  const buckets = new Map<string, T[]>();
   for (const agent of catalog.agents) {
     const list = buckets.get(agent.division);
     if (list) list.push(agent);
     else buckets.set(agent.division, [agent]);
   }
-  const groups: AgencyDivisionGroup[] = [];
+  const groups: AgencyDivisionGroup<T>[] = [];
   for (const division of catalog.divisions) {
     const agents = buckets.get(division.id);
     if (!agents || agents.length === 0) continue;

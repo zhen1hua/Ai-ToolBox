@@ -534,6 +534,12 @@ export default interface ElectronApi {
     refreshCatalog: () => Promise<AgencyCatalog>
     /** 清空清单缓存 */
     clearCatalog: () => Promise<void>
+    /** 上游中文名表（按清单 commitSha 内存缓存）；ok=false 时由界面给重试入口 */
+    listZhNames: () => Promise<{
+      ok: boolean
+      names: import('../agency-agents-agent').AgentZhNames
+      error?: string
+    }>
     /** 单篇下载：返回入库草稿但不入库，供预览后由用户确认 */
     previewAgent: (payload: { agentId: string }) => Promise<{
       agentId: string
