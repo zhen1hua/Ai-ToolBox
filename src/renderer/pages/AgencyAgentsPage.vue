@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { NAlert, NButton, NEmpty, NIcon, NInput, NSpin, NTag } from 'naive-ui'
-import { CloudDownload, Refresh, Search } from '@vicons/tabler'
+import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NSpin, NTag } from 'naive-ui'
+import { Check, CloudDownload, Refresh, Search } from '@vicons/tabler'
 import { AGENCY_ALL_DIVISIONS, useAgencyAgents } from '~/composables/useAgencyAgents'
 import { useAgencyTranslation } from '~/composables/useAgencyTranslation'
 import { formatAgentSize } from '@shared/agency-agents-group'
@@ -44,6 +44,19 @@ const {
   openPreview,
   closePreview,
   confirmImport,
+  isSelectMode,
+  selectedCount,
+  isBatchImporting,
+  batchProgressLabel,
+  batchFailures,
+  batchSkipped,
+  isSelected,
+  toggleSelect,
+  toggleSelectMode,
+  selectAllVisible,
+  clearSelection,
+  clearBatchReport,
+  runBatchImport,
 } = useAgencyAgents()
 
 onMounted(() => {
@@ -89,6 +102,18 @@ function handlePreviewShow(value: boolean): void {
 function retryPreview(): void {
   if (previewEntry.value) void openPreview(previewEntry.value)
 }
+
+/**
+ * 卡片主操作随模式切换：浏览时点开预览，批量模式下点选/取消。
+ * 两种模式共用一个点击入口，避免在同一张卡片上叠两个热区。
+ */
+function handleCardActivate(agent: AgencyAgentView): void {
+  if (isSelectMode.value) toggleSelect(agent.id)
+  else handleOpenPreview(agent)
+}
+
+/** 失败明细最多直接列出 5 条，其余只报个数，避免提示条把列表挤没 */
+const MAX_VISIBLE_FAILURES = 5
 </script>
 
 <template>
@@ -117,6 +142,29 @@ function retryPreview(): void {
     </NAlert>
     <NAlert v-else-if="notice" class="agency-page__alert" type="info" :bordered="false" closable>
       {{ notice }}
+    </NAlert>
+
+    <!-- 批量导入的失败明细：逐条给出角色与原因，不只报一个数字 -->
+    <NAlert
+      v-if="batchFailures.length"
+      class="agency-page__alert"
+      type="warning"
+      :bordered="false"
+      closable
+      @close="clearBatchReport"
+    >
+      <div class="batch-report">
+        <div class="batch-report__title">{{ batchFailures.length }} 个角色没能导入</div>
+        <ul class="batch-report__list">
+          <li v-for="(item, index) in batchFailures.slice(0, MAX_VISIBLE_FAILURES)" :key="index">
+            <span class="batch-report__name">{{ item.title }}</span>
+            <span class="batch-report__reason">{{ item.reason }}</span>
+          </li>
+        </ul>
+        <div v-if="batchFailures.length > MAX_VISIBLE_FAILURES" class="batch-report__more">
+          等 {{ batchFailures.length }} 个
+        </div>
+      </div>
     </NAlert>
 
     <div class="agency-page__body">
@@ -157,11 +205,49 @@ function retryPreview(): void {
           >
             <template #prefix><NIcon :component="Search" /></template>
           </NInput>
+          <NCheckbox
+            :checked="isSelectMode"
+            :disabled="isBatchImporting"
+            @update:checked="toggleSelectMode"
+          >
+            批量选择
+          </NCheckbox>
           <span class="agency-page__stats">
-            <template v-if="isFiltering">匹配 {{ filteredCount }} / 共 {{ totalCount }} 个角色</template>
+            <template v-if="batchProgressLabel">{{ batchProgressLabel }}</template>
+            <template v-else-if="isFiltering">匹配 {{ filteredCount }} / 共 {{ totalCount }} 个角色</template>
             <template v-else>共 {{ totalCount }} 个角色</template>
           </span>
-          <NButton v-if="isFiltering" size="tiny" quaternary @click="clearFilters">清除筛选</NButton>
+          <template v-if="isSelectMode">
+            <NButton v-if="isFiltering" size="tiny" quaternary :disabled="isBatchImporting" @click="clearFilters">
+              清除筛选
+            </NButton>
+            <NButton
+              size="tiny"
+              quaternary
+              :disabled="isBatchImporting || filteredCount === 0"
+              @click="selectAllVisible"
+            >
+              全选当前（{{ filteredCount }}）
+            </NButton>
+            <NButton
+              size="tiny"
+              quaternary
+              :disabled="isBatchImporting || selectedCount === 0"
+              @click="clearSelection"
+            >
+              清空
+            </NButton>
+            <NButton
+              size="tiny"
+              type="primary"
+              :loading="isBatchImporting"
+              :disabled="selectedCount === 0"
+              @click="runBatchImport"
+            >
+              导入选中（{{ selectedCount }}）
+            </NButton>
+          </template>
+          <NButton v-else-if="isFiltering" size="tiny" quaternary @click="clearFilters">清除筛选</NButton>
           <span v-else-if="hasCatalog" class="agency-page__zh-hint">
             <template v-if="zhNamesLoading">中文名加载中…</template>
             <NButton
@@ -200,12 +286,26 @@ function retryPreview(): void {
                   v-for="agent in group.agents"
                   :key="agent.id"
                   class="ui-card ui-card--interactive agent-card"
-                  role="button"
+                  :class="{
+                    'is-selected': isSelectMode && isSelected(agent.id),
+                    'is-selecting': isSelectMode,
+                  }"
+                  :role="isSelectMode ? 'checkbox' : 'button'"
+                  :aria-checked="isSelectMode ? isSelected(agent.id) : undefined"
+                  :aria-label="isSelectMode ? `选择 ${agentDisplayName(agent)}` : `预览 ${agentDisplayName(agent)}`"
                   tabindex="0"
-                  :aria-label="`预览 ${agentDisplayName(agent)}`"
-                  @click="handleOpenPreview(agent)"
-                  @keydown.enter.prevent="handleOpenPreview(agent)"
+                  @click="handleCardActivate(agent)"
+                  @keydown.enter.prevent="handleCardActivate(agent)"
                 >
+                  <!-- 批量模式的勾选圈：固定右上角，不参与标题宽度计算 -->
+                  <span
+                    v-if="isSelectMode"
+                    class="agent-card__check"
+                    :class="{ 'is-checked': isSelected(agent.id) }"
+                    aria-hidden="true"
+                  >
+                    <NIcon v-if="isSelected(agent.id)" :size="12"><Check /></NIcon>
+                  </span>
                   <div class="ui-card__head">
                     <div class="ui-card__titles">
                       <span class="ui-card__title" :title="agentDisplayName(agent)">{{ agentDisplayName(agent) }}</span>
@@ -478,6 +578,66 @@ function retryPreview(): void {
 .agent-card:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+/* 勾选圈要浮在卡片右上角，外壳本身没有定位上下文 */
+.agent-card {
+  position: relative;
+}
+
+/* 批量模式下标题给勾选圈让位，否则长标题会钻到圈底下 */
+.agent-card.is-selecting .ui-card__titles {
+  padding-right: 24px;
+}
+
+.agent-card__check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface-primary);
+  color: var(--content-inverse);
+}
+
+.agent-card__check.is-checked {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+}
+
+/* 批量导入的失败明细：名字与原因分两段，原因允许折行 */
+.batch-report__title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.batch-report__list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.batch-report__name {
+  margin-right: 6px;
+  color: var(--content-primary);
+}
+
+.batch-report__reason {
+  color: var(--content-secondary);
+  overflow-wrap: anywhere;
+}
+
+.batch-report__more {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--content-tertiary);
 }
 
 /* 「已导入」标签与体积同处卡片右下角，标签不参与省略 */

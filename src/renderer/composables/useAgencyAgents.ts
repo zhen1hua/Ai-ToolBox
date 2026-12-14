@@ -11,6 +11,12 @@ import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-cata
 import type { AgencyPromptDraft, AgentZhNames } from '@shared/agency-agents-agent';
 import { agencyRoleKey, roleKeyOfDraft } from '@shared/agency-agents-import';
 import {
+  describeBatchResult,
+  planAgencyBatch,
+  type AgencyBatchFailure,
+  type AgencyBatchSkip,
+} from '@shared/agency-agents-batch';
+import {
   groupAgentsByDivision,
   totalAgentCount,
   type AgencyDivisionGroup,
@@ -21,7 +27,11 @@ import {
   zhNameCoverage,
   type AgencyAgentView,
 } from '@shared/agency-agents-names';
-import { importAgencyDraft, listImportedRoleKeys } from '~/lib/services/agency-import.service';
+import {
+  importAgencyDraft,
+  importAgencyDrafts,
+  listImportedRoleKeys,
+} from '~/lib/services/agency-import.service';
 
 /** 侧栏「全部」用固定值，避免和真实部门 id 冲突 */
 export const AGENCY_ALL_DIVISIONS = 'all';
@@ -196,6 +206,146 @@ export function useAgencyAgents() {
     }
   }
 
+  // ─── 批量导入 ───────────────────────────────────────────────────────────
+  // 批量走「跳过预览直接入库」：多选 → 一次下载 → 逐条写入。
+  // 选中的是 agent.id（稳定、便于全选当前筛选），判定重复仍用 tags 里的幂等键，
+  // 两者不要混用：id 会随上游文件重命名变，幂等键跟着 tags 一起写入才有意义。
+  const isSelectMode = ref(false);
+  const selectedIds = ref<Set<string>>(new Set());
+  const isBatchImporting = ref(false);
+  /** 只有两个阶段：下载（按选择的 id 计）与写入（按可入库的草稿计） */
+  const batchPhase = ref<'idle' | 'downloading' | 'importing'>('idle');
+  const batchDone = ref(0);
+  const batchTotal = ref(0);
+  const batchFailures = ref<AgencyBatchFailure[]>([]);
+  const batchSkipped = ref<AgencyBatchSkip[]>([]);
+
+  const selectedCount = computed(() => selectedIds.value.size);
+
+  /** 批量进度文案；页面直接展示，避免界面自己算阶段 */
+  const batchProgressLabel = computed(() => {
+    if (batchPhase.value === 'downloading') {
+      return `正在下载正文 ${batchDone.value}/${batchTotal.value}`;
+    }
+    if (batchPhase.value === 'importing') {
+      return `正在写入提示词库 ${batchDone.value}/${batchTotal.value}`;
+    }
+    return '';
+  });
+
+  function isSelected(agentId: string): boolean {
+    return selectedIds.value.has(agentId);
+  }
+
+  function toggleSelect(agentId: string): void {
+    const next = new Set(selectedIds.value);
+    if (next.has(agentId)) next.delete(agentId);
+    else next.add(agentId);
+    // 换新 Set 触发响应式更新，卡片勾选态立即生效
+    selectedIds.value = next;
+  }
+
+  /** 退出批量模式时清空选择：留着选中态下次进来会误导入 */
+  function toggleSelectMode(): void {
+    isSelectMode.value = !isSelectMode.value;
+    if (!isSelectMode.value) selectedIds.value = new Set();
+  }
+
+  function selectAllVisible(): void {
+    const next = new Set(selectedIds.value);
+    for (const group of visibleGroups.value) {
+      for (const agent of group.agents) next.add(agent.id);
+    }
+    selectedIds.value = next;
+  }
+
+  function clearSelection(): void {
+    selectedIds.value = new Set();
+  }
+
+  function clearBatchReport(): void {
+    batchFailures.value = [];
+    batchSkipped.value = [];
+  }
+
+  function resetBatchProgress(): void {
+    batchPhase.value = 'idle';
+    batchDone.value = 0;
+    batchTotal.value = 0;
+  }
+
+  /**
+   * 导入选中的角色。
+   * 顺序：主进程批量下载（并发由主进程控制）→ 纯函数判定跳过/失败 → 渲染层串行写库。
+   * 提前 return 的分支统一走 finally 收尾，不要在多处重复复位进度状态。
+   */
+  async function runBatchImport(): Promise<void> {
+    const api = window.electronAPI?.agency;
+    const ids = [...selectedIds.value];
+    if (!api?.downloadBatch || isBatchImporting.value) return;
+    if (ids.length === 0) {
+      notice.value = '请先选择要导入的角色';
+      return;
+    }
+    isBatchImporting.value = true;
+    error.value = '';
+    notice.value = '';
+    clearBatchReport();
+    batchPhase.value = 'downloading';
+    batchDone.value = 0;
+    batchTotal.value = ids.length;
+    try {
+      const res = await api.downloadBatch({ agentIds: ids });
+      if (res.error) {
+        error.value = res.error;
+        return;
+      }
+      const plan = planAgencyBatch(res.items, importedKeys.value);
+      batchSkipped.value = plan.skipped;
+      batchFailures.value = [...plan.failures];
+
+      let importedCount = 0;
+      if (plan.drafts.length > 0) {
+        batchPhase.value = 'importing';
+        batchDone.value = 0;
+        batchTotal.value = plan.drafts.length;
+        const write = await importAgencyDrafts(plan.drafts, (done, total) => {
+          batchDone.value = done;
+          batchTotal.value = total;
+        });
+        importedCount = write.imported.length;
+        if (write.failures.length > 0) {
+          batchFailures.value = [...batchFailures.value, ...write.failures];
+        }
+        if (write.imported.length > 0) {
+          // 增量更新已导入集合，成功的卡片立刻出现「已导入」
+          const next = new Set(importedKeys.value);
+          for (const draft of write.imported) {
+            const key = roleKeyOfDraft(draft);
+            if (key) next.add(key);
+          }
+          importedKeys.value = next;
+        }
+      }
+
+      notice.value = describeBatchResult(
+        importedCount,
+        plan.skipped.length,
+        batchFailures.value.length
+      );
+      // 全部成功就退出批量模式，否则保留选择让用户重试失败的那几条
+      if (batchFailures.value.length === 0) {
+        isSelectMode.value = false;
+        selectedIds.value = new Set();
+      }
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '批量导入失败';
+    } finally {
+      isBatchImporting.value = false;
+      resetBatchProgress();
+    }
+  }
+
   /**
    * 拉取上游中文名表（主进程按清单 commitSha 缓存，失败会重试一次）。
    * 拉不到时只是列表显示英文名，不阻断浏览；但要把「没拉到」单独标记出来，
@@ -322,5 +472,19 @@ export function useAgencyAgents() {
     openPreview,
     closePreview,
     confirmImport,
+    // 批量导入
+    isSelectMode,
+    selectedCount,
+    isBatchImporting,
+    batchProgressLabel,
+    batchFailures,
+    batchSkipped,
+    isSelected,
+    toggleSelect,
+    toggleSelectMode,
+    selectAllVisible,
+    clearSelection,
+    clearBatchReport,
+    runBatchImport,
   };
 }

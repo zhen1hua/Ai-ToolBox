@@ -10,8 +10,13 @@ import type { AgencyAgentEntry, AgencyCatalog, AgencyDivision } from '../../src/
 vi.mock('~/lib/services/agency-import.service', () => ({
   listImportedRoleKeys: vi.fn(),
   importAgencyDraft: vi.fn(),
+  importAgencyDrafts: vi.fn(),
 }));
-import { importAgencyDraft, listImportedRoleKeys } from '~/lib/services/agency-import.service';
+import {
+  importAgencyDraft,
+  importAgencyDrafts,
+  listImportedRoleKeys,
+} from '~/lib/services/agency-import.service';
 
 const SHA = 'a'.repeat(40);
 
@@ -58,6 +63,7 @@ let mounted: MountedRail | undefined;
 
 interface AgencyApiStubs {
   previewAgent?: (payload: { agentId: string }) => Promise<unknown>;
+  downloadBatch?: (payload: { agentIds: string[] }) => Promise<unknown>;
   listZhNames?: () => Promise<{
     ok: boolean;
     names: Record<string, { name: string; description: string }>;
@@ -96,6 +102,11 @@ beforeEach(() => {
   // mockReset 会清掉工厂里的实现，每个用例都要重新给出返回值
   vi.mocked(listImportedRoleKeys).mockResolvedValue(new Set<string>());
   vi.mocked(importAgencyDraft).mockResolvedValue(1);
+  // 默认把收到的草稿全部当成写入成功；需要失败的分支在用例里单独覆盖
+  vi.mocked(importAgencyDrafts).mockImplementation(async (drafts) => ({
+    imported: [...drafts],
+    failures: [],
+  }));
 });
 
 afterEach(() => {
@@ -285,5 +296,181 @@ describe('角色库页面 - 部门分组列表', () => {
     // 失败不当作已导入，卡片不应出现标记
     expect(root.textContent).not.toContain('已导入「');
     expect(root.querySelectorAll('.agent-card').length).toBe(4);
+  });
+});
+
+/** 批量模式的开关是 naive-ui 的 NCheckbox（div + role，没有原生 input），点容器即可 */
+async function enableBatchMode(root: HTMLElement): Promise<void> {
+  const checkbox = root.querySelector<HTMLElement>('.n-checkbox');
+  expect(checkbox).toBeTruthy();
+  checkbox!.click();
+  await flush();
+}
+
+function findCard(root: HTMLElement, keyword: string): HTMLElement | undefined {
+  return Array.from(root.querySelectorAll<HTMLElement>('.agent-card'))
+    .find((card) => card.textContent?.includes(keyword));
+}
+
+function batchDraft(division: string, role: string, title: string) {
+  return {
+    title,
+    content: `# ${title}\n`,
+    description: '',
+    tags: ['agency-agents', `division:${division}`, `role:${role}`],
+    sourceUrl: `https://example.invalid/${role}.md`,
+    sourceCommit: SHA,
+    sourceLanguage: 'en' as const,
+    contentZh: '',
+    contentHash: SHA,
+  };
+}
+
+function findButton(root: HTMLElement | Document, text: string): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
+    .find((button) => button.textContent?.includes(text));
+}
+
+describe('角色库页面 - 批量导入', () => {
+  it('switches card clicks from preview to selection in batch mode', async () => {
+    const previewAgent = vi.fn(async ({ agentId }: { agentId: string }) => ({
+      agentId,
+      ok: false,
+      error: '批量模式下不应触发预览',
+    }));
+    const root = await mountPage(async () => CATALOG, { previewAgent });
+    await enableBatchMode(root);
+
+    findCard(root, 'engineering-frontend')!.click();
+    await flush();
+
+    // 批量模式下点卡片是选中，不能顺手弹预览
+    expect(previewAgent).not.toHaveBeenCalled();
+    const card = findCard(root, 'engineering-frontend')!;
+    expect(card.getAttribute('aria-checked')).toBe('true');
+    expect(card.classList.contains('is-selected')).toBe(true);
+    expect(root.textContent).toContain('导入选中（1）');
+
+    card.click();
+    await flush();
+    expect(findCard(root, 'engineering-frontend')!.getAttribute('aria-checked')).toBe('false');
+    expect(root.textContent).toContain('导入选中（0）');
+  });
+
+  it('selects everything currently visible with one click', async () => {
+    const root = await mountPage(async () => CATALOG);
+    await enableBatchMode(root);
+
+    findButton(root, '全选当前')!.click();
+    await flush();
+
+    expect(root.textContent).toContain('导入选中（4）');
+    // 选中是稳定 id 而不是可见名字，切换部门不会丢
+    expect(root.querySelectorAll('.agent-card.is-selected')).toHaveLength(4);
+  });
+
+  it('imports the batch without preview and reports skipped and failed items', async () => {
+    vi.mocked(listImportedRoleKeys).mockResolvedValue(new Set(['engineering|engineering-backend']));
+    const downloadBatch = vi.fn(async (_payload: { agentIds: string[] }) => ({
+      items: [
+        {
+          agentId: 'engineering/engineering-frontend',
+          ok: true,
+          draft: batchDraft('engineering', 'engineering-frontend', '前端工程师'),
+        },
+        {
+          agentId: 'engineering/engineering-backend',
+          ok: true,
+          draft: batchDraft('engineering', 'engineering-backend', '后端工程师'),
+        },
+        { agentId: 'design/design-ui', ok: false, error: '正文超过上限，拒绝下载' },
+      ],
+    }));
+    const root = await mountPage(async () => CATALOG, { downloadBatch });
+    await enableBatchMode(root);
+
+    for (const keyword of ['engineering-frontend', 'engineering-backend', 'design-ui']) {
+      findCard(root, keyword)!.click();
+    }
+    await flush();
+    findButton(root, '导入选中')!.click();
+    await flush();
+    await flush();
+
+    // 一次请求把选中的三个 id 交给主进程，不再逐个预览
+    expect(downloadBatch).toHaveBeenCalledTimes(1);
+    expect(downloadBatch.mock.calls[0][0].agentIds).toHaveLength(3);
+    // 只写没导入过的那一个：已存在的跳过，不覆盖用户改过的提示词
+    expect(importAgencyDrafts).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(importAgencyDrafts).mock.calls[0][0].map((draft) => draft.title))
+      .toEqual(['前端工程师']);
+
+    expect(root.textContent).toContain('批量导入完成：已导入 1 个，跳过 1 个已存在的，1 个失败');
+    // 失败明细要能对上是哪个角色、为什么
+    expect(root.textContent).toContain('1 个角色没能导入');
+    expect(root.textContent).toContain('design / design-ui');
+    expect(root.textContent).toContain('正文超过上限，拒绝下载');
+    // 成功的卡片立刻带「已导入」标记
+    expect(findCard(root, 'engineering-frontend')!.textContent).toContain('已导入');
+
+    // 有失败就留在批量模式，让用户重试那一条
+    expect(findButton(root, '导入选中')).toBeTruthy();
+  });
+
+  it('counts write failures per item and keeps the batch selection', async () => {
+    vi.mocked(importAgencyDrafts).mockResolvedValue({
+      imported: [],
+      failures: [
+        { agentId: '', title: '前端工程师', reason: '写入提示词库失败：磁盘已满' },
+      ],
+    });
+    const downloadBatch = vi.fn(async (_payload: { agentIds: string[] }) => ({
+      items: [
+        {
+          agentId: 'engineering/engineering-frontend',
+          ok: true,
+          draft: batchDraft('engineering', 'engineering-frontend', '前端工程师'),
+        },
+      ],
+    }));
+    const root = await mountPage(async () => CATALOG, { downloadBatch });
+    await enableBatchMode(root);
+
+    findCard(root, 'engineering-frontend')!.click();
+    await flush();
+    findButton(root, '导入选中')!.click();
+    await flush();
+    await flush();
+
+    expect(root.textContent).toContain('批量导入完成：1 个失败');
+    expect(root.textContent).toContain('写入提示词库失败：磁盘已满');
+    // 写入失败不能标成已导入
+    expect(findCard(root, 'engineering-frontend')!.textContent).not.toContain('已导入');
+    expect(findButton(root, '导入选中')).toBeTruthy();
+  });
+
+  it('leaves batch mode and clears the selection when everything succeeds', async () => {
+    const downloadBatch = vi.fn(async (_payload: { agentIds: string[] }) => ({
+      items: [
+        {
+          agentId: 'engineering/engineering-frontend',
+          ok: true,
+          draft: batchDraft('engineering', 'engineering-frontend', '前端工程师'),
+        },
+      ],
+    }));
+    const root = await mountPage(async () => CATALOG, { downloadBatch });
+    await enableBatchMode(root);
+
+    findCard(root, 'engineering-frontend')!.click();
+    await flush();
+    findButton(root, '导入选中')!.click();
+    await flush();
+    await flush();
+
+    expect(root.textContent).toContain('批量导入完成：已导入 1 个');
+    // 全成功就不必再留着选择
+    expect(findButton(root, '导入选中')).toBeUndefined();
+    expect(root.querySelectorAll('.agent-card.is-selected')).toHaveLength(0);
   });
 });
