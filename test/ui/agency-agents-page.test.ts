@@ -1,9 +1,17 @@
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { NConfigProvider } from 'naive-ui';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AgencyAgentsPage from '../../src/renderer/pages/AgencyAgentsPage.vue';
 import { getThemeOverrides } from '../../src/renderer/theme';
 import type { AgencyAgentEntry, AgencyCatalog, AgencyDivision } from '../../src/shared/agency-agents-catalog';
+
+// 入库要写 IndexedDB，测试环境里没有可用的实现：这里只验证「确认后才调用入库」，
+// 真正的写入字段由 shared/agency-agents-import 的单测覆盖。
+vi.mock('~/lib/services/agency-import.service', () => ({
+  listImportedRoleKeys: vi.fn(),
+  importAgencyDraft: vi.fn(),
+}));
+import { importAgencyDraft, listImportedRoleKeys } from '~/lib/services/agency-import.service';
 
 const SHA = 'a'.repeat(40);
 
@@ -48,8 +56,15 @@ interface MountedRail {
 
 let mounted: MountedRail | undefined;
 
-async function mountPage(listCatalog: () => Promise<AgencyCatalog | null>): Promise<HTMLDivElement> {
-  window.electronAPI = { agency: { listCatalog } } as unknown as typeof window.electronAPI;
+interface AgencyApiStubs {
+  previewAgent?: (payload: { agentId: string }) => Promise<unknown>;
+}
+
+async function mountPage(
+  listCatalog: () => Promise<AgencyCatalog | null>,
+  stubs: AgencyApiStubs = {}
+): Promise<HTMLDivElement> {
+  window.electronAPI = { agency: { listCatalog, ...stubs } } as unknown as typeof window.electronAPI;
 
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -62,16 +77,27 @@ async function mountPage(listCatalog: () => Promise<AgencyCatalog | null>): Prom
   mounted = { container, unmount: () => app.unmount() };
 
   // onMounted 里的清单读取是异步的：等微任务与一次渲染帧落地
+  await flush();
+  return container;
+}
+
+async function flush(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
   await nextTick();
   await nextTick();
-  return container;
 }
+
+beforeEach(() => {
+  // mockReset 会清掉工厂里的实现，每个用例都要重新给出返回值
+  vi.mocked(listImportedRoleKeys).mockResolvedValue(new Set<string>());
+  vi.mocked(importAgencyDraft).mockResolvedValue(1);
+});
 
 afterEach(() => {
   mounted?.unmount();
   mounted?.container.remove();
   mounted = undefined;
+  document.body.innerHTML = '';
   delete (window as unknown as { electronAPI?: unknown }).electronAPI;
 });
 
@@ -113,5 +139,84 @@ describe('角色库页面 - 部门分组列表', () => {
     expect(root.textContent).toContain('本地还没有角色清单');
     expect(root.textContent).toContain('本地还没有清单，请刷新后浏览');
     expect(root.querySelectorAll('.agent-card')).toHaveLength(0);
+  });
+
+  it('previews a single agent and only imports it after confirmation', async () => {
+    const previewAgent = vi.fn(async ({ agentId }: { agentId: string }) => ({
+      agentId,
+      ok: true,
+      draft: {
+        title: '前端工程师',
+        content: '# Role\n\n你是前端工程师。\n',
+        description: '负责界面实现',
+        tags: ['agency-agents', 'division:engineering', 'role:engineering-frontend'],
+        sourceUrl: 'https://example.invalid/engineering-frontend.md',
+        sourceCommit: SHA,
+        sourceLanguage: 'zh' as const,
+        contentZh: '# Role\n\n你是前端工程师。\n',
+        contentHash: SHA,
+      },
+    }));
+    const root = await mountPage(async () => CATALOG, { previewAgent });
+
+    const frontend = Array.from(root.querySelectorAll<HTMLElement>('.agent-card'))
+      .find((card) => card.textContent?.includes('engineering-frontend'));
+    expect(frontend).toBeTruthy();
+    frontend!.click();
+    await flush();
+
+    // 下载走主进程，渲染层只按 id 请求
+    expect(previewAgent).toHaveBeenCalledWith({ agentId: 'engineering/engineering-frontend' });
+    expect(document.body.textContent).toContain('你是前端工程师。');
+    // 只是预览，用户没确认之前不许写库
+    expect(importAgencyDraft).not.toHaveBeenCalled();
+
+    const importButton = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === '导入到提示词库');
+    expect(importButton).toBeTruthy();
+    importButton!.click();
+    await flush();
+
+    expect(importAgencyDraft).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(importAgencyDraft).mock.calls[0][0].content)
+      .toBe('# Role\n\n你是前端工程师。\n');
+    // 入库成功后：卡片出现「已导入」，顶栏提示同步更新
+    expect(root.textContent).toContain('已导入');
+    expect(root.textContent).toContain('已导入「前端工程师」到提示词库');
+  });
+
+  it('keeps the preview open when the import fails', async () => {
+    vi.mocked(importAgencyDraft).mockRejectedValue(new Error('磁盘已满'));
+    const previewAgent = vi.fn(async ({ agentId }: { agentId: string }) => ({
+      agentId,
+      ok: true,
+      draft: {
+        title: '前端工程师',
+        content: '# Role\n',
+        description: '',
+        tags: ['agency-agents', 'division:engineering', 'role:engineering-frontend'],
+        sourceUrl: 'https://example.invalid/engineering-frontend.md',
+        sourceCommit: SHA,
+        sourceLanguage: 'en' as const,
+        contentZh: '',
+        contentHash: SHA,
+      },
+    }));
+    const root = await mountPage(async () => CATALOG, { previewAgent });
+
+    const frontend = Array.from(root.querySelectorAll<HTMLElement>('.agent-card'))
+      .find((card) => card.textContent?.includes('engineering-frontend'));
+    frontend!.click();
+    await flush();
+
+    const importButton = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === '导入到提示词库');
+    importButton!.click();
+    await flush();
+
+    expect(document.body.textContent).toContain('写入提示词库失败：磁盘已满');
+    // 失败不当作已导入，卡片不应出现标记
+    expect(root.textContent).not.toContain('已导入「');
+    expect(root.querySelectorAll('.agent-card').length).toBe(4);
   });
 });

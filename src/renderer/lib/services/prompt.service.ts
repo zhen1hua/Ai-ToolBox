@@ -252,6 +252,17 @@ export class PromptService extends BaseDatabaseService {
   }
 
   /**
+   * 只取标签字段的轻量索引
+   * 用于判断某个外部来源（如角色库）是否已经导入过，避免为此组装分类与变量。
+   * 注意：IndexedDB 按记录整体读取，正文仍会被读出，只是不参与后续组装。
+   * @returns Promise<{ id?: number; tags: string[] | string }[]>
+   */
+  async getPromptTagIndex(): Promise<{ id?: number; tags: string[] | string }[]> {
+    const prompts = await this.getAll<Prompt>('prompts');
+    return prompts.map(prompt => ({ id: prompt.id, tags: prompt.tags }));
+  }
+
+  /**
    * 根据ID获取提示词
    * 通过提示词ID查询特定提示词的详细信息，包含关联数据
    * @param id number 提示词的唯一标识符

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { NAlert, NButton, NEmpty, NIcon, NInput, NSpin } from 'naive-ui'
+import { NAlert, NButton, NEmpty, NIcon, NInput, NSpin, NTag } from 'naive-ui'
 import { CloudDownload, Refresh, Search } from '@vicons/tabler'
 import { AGENCY_ALL_DIVISIONS, useAgencyAgents } from '~/composables/useAgencyAgents'
 import { formatAgentSize } from '@shared/agency-agents-group'
+import AgencyAgentPreviewModal from '~/components/agency/AgencyAgentPreviewModal.vue'
 
 const {
   groups,
@@ -24,11 +25,35 @@ const {
   loadCatalog,
   refreshCatalog,
   checkUpdates,
+  isPreviewOpen,
+  previewEntry,
+  previewDraft,
+  isPreviewLoading,
+  isImporting,
+  previewError,
+  importError,
+  isPreviewImported,
+  isAgentImported,
+  loadImported,
+  openPreview,
+  closePreview,
+  confirmImport,
 } = useAgencyAgents()
 
 onMounted(() => {
   void loadCatalog()
+  // 已导入标记读不到时只是没有标记，不影响浏览
+  void loadImported()
 })
+
+/** 弹窗关闭（取消 / Esc / 遮罩）统一走 closePreview，顺带作废在途下载 */
+function handlePreviewShow(value: boolean): void {
+  if (!value) closePreview()
+}
+
+function retryPreview(): void {
+  if (previewEntry.value) void openPreview(previewEntry.value)
+}
 </script>
 
 <template>
@@ -124,7 +149,16 @@ onMounted(() => {
                 <span class="division-block__count">{{ group.count }}</span>
               </div>
               <div class="agent-grid">
-                <article v-for="agent in group.agents" :key="agent.id" class="ui-card ui-card--interactive agent-card">
+                <article
+                  v-for="agent in group.agents"
+                  :key="agent.id"
+                  class="ui-card ui-card--interactive agent-card"
+                  role="button"
+                  tabindex="0"
+                  :aria-label="`预览 ${agent.nameFromPath}`"
+                  @click="openPreview(agent)"
+                  @keydown.enter.prevent="openPreview(agent)"
+                >
                   <div class="ui-card__head">
                     <div class="ui-card__titles">
                       <span class="ui-card__title" :title="agent.nameFromPath">{{ agent.nameFromPath }}</span>
@@ -133,7 +167,10 @@ onMounted(() => {
                   </div>
                   <div class="ui-card__foot">
                     <span class="ui-card__meta">Markdown 提示词</span>
-                    <span class="ui-card__trailing">{{ formatAgentSize(agent.size) }}</span>
+                    <span class="ui-card__trailing agent-card__trailing">
+                      <NTag v-if="isAgentImported(agent)" size="tiny" type="success">已导入</NTag>
+                      <span>{{ formatAgentSize(agent.size) }}</span>
+                    </span>
                   </div>
                 </article>
               </div>
@@ -142,6 +179,20 @@ onMounted(() => {
         </NSpin>
       </section>
     </div>
+
+    <AgencyAgentPreviewModal
+      :show="isPreviewOpen"
+      :agent="previewEntry"
+      :draft="previewDraft"
+      :loading="isPreviewLoading"
+      :error="previewError"
+      :importing="isImporting"
+      :import-error="importError"
+      :already-imported="isPreviewImported"
+      @update:show="handlePreviewShow"
+      @confirm="confirmImport"
+      @retry="retryPreview"
+    />
   </div>
 </template>
 
@@ -356,5 +407,17 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--spacing-lg);
+}
+
+.agent-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 「已导入」标签与体积同处卡片右下角，标签不参与省略 */
+.agent-card__trailing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 </style>

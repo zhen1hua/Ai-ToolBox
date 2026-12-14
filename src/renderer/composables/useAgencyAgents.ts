@@ -1,17 +1,22 @@
 /**
  * agency-agents 角色库的界面状态（渲染层）
  *
- * 数据只来自主进程的清单缓存（`agency:listCatalog`），这里不联网、不落盘：
+ * 清单数据只来自主进程的清单缓存（`agency:listCatalog`），这里不联网：
  * 缓存位置、更新检测与字节上限都在主进程，渲染层只负责分组与筛选。
+ * 正文按需下载也走主进程（`agency:previewAgent` 只返回草稿）；入库写提示词库
+ * 是渲染层唯一的持久化动作，且必须先经过用户预览确认。
  */
 import { computed, ref } from 'vue';
-import type { AgencyCatalog } from '@shared/agency-agents-catalog';
+import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
+import type { AgencyPromptDraft } from '@shared/agency-agents-agent';
+import { agencyRoleKey, roleKeyOfDraft } from '@shared/agency-agents-import';
 import {
   filterAgents,
   groupAgentsByDivision,
   totalAgentCount,
   type AgencyDivisionGroup,
 } from '@shared/agency-agents-group';
+import { importAgencyDraft, listImportedRoleKeys } from '~/lib/services/agency-import.service';
 
 /** 侧栏「全部」用固定值，避免和真实部门 id 冲突 */
 export const AGENCY_ALL_DIVISIONS = 'all';
@@ -65,6 +70,104 @@ export function useAgencyAgents() {
   function clearFilters(): void {
     searchText.value = '';
     activeDivision.value = AGENCY_ALL_DIVISIONS;
+  }
+
+  // ─── 单篇预览与入库 ──────────────────────────────────────────────────────
+  // 已导入集合只用于界面标记与重复提示，判定键与入库写入的标签共用 shared 模块，
+  // 两侧算法一旦分叉就会出现「明明导入过却仍显示可导入」。
+  const importedKeys = ref<Set<string>>(new Set());
+  const isPreviewOpen = ref(false);
+  const previewEntry = ref<AgencyAgentEntry | null>(null);
+  const previewDraft = ref<AgencyPromptDraft | null>(null);
+  const isPreviewLoading = ref(false);
+  const isImporting = ref(false);
+  const previewError = ref('');
+  const importError = ref('');
+  /** 在途预览的令牌：关闭弹窗或改点别的角色后，旧请求的结果直接丢弃 */
+  let previewToken = 0;
+
+  const previewRoleKey = computed(() => (
+    previewEntry.value
+      ? agencyRoleKey(previewEntry.value.division, previewEntry.value.role)
+      : ''
+  ));
+  const isPreviewImported = computed(
+    () => previewRoleKey.value !== '' && importedKeys.value.has(previewRoleKey.value)
+  );
+
+  function isAgentImported(agent: AgencyAgentEntry): boolean {
+    return importedKeys.value.has(agencyRoleKey(agent.division, agent.role));
+  }
+
+  /** 读已导入集合；失败只意味着没有「已导入」标记，不阻断浏览与导入 */
+  async function loadImported(): Promise<void> {
+    try {
+      importedKeys.value = await listImportedRoleKeys();
+    } catch {
+      importedKeys.value = new Set();
+    }
+  }
+
+  /** 点卡片：先开弹窗再下载，正文没到之前弹窗里显示加载态 */
+  async function openPreview(agent: AgencyAgentEntry): Promise<void> {
+    const api = window.electronAPI?.agency;
+    if (!api) return;
+    const token = ++previewToken;
+    previewEntry.value = agent;
+    previewDraft.value = null;
+    previewError.value = '';
+    importError.value = '';
+    isPreviewOpen.value = true;
+    isPreviewLoading.value = true;
+    try {
+      const result = await api.previewAgent({ agentId: agent.id });
+      if (token !== previewToken) return;
+      if (result.ok && result.draft) {
+        previewDraft.value = result.draft;
+      } else {
+        previewError.value = result.error || '下载正文失败';
+      }
+    } catch (e) {
+      if (token !== previewToken) return;
+      previewError.value = e instanceof Error ? e.message : '下载正文失败';
+    } finally {
+      if (token === previewToken) isPreviewLoading.value = false;
+    }
+  }
+
+  function closePreview(): void {
+    // 令牌自增让在途下载的结果作废，避免关闭后又被回填
+    previewToken += 1;
+    isPreviewOpen.value = false;
+    isPreviewLoading.value = false;
+    previewEntry.value = null;
+    previewDraft.value = null;
+    previewError.value = '';
+    importError.value = '';
+  }
+
+  /** 用户确认后才入库；写入的就是权威正文，译文不进入提示词库 */
+  async function confirmImport(): Promise<boolean> {
+    const draft = previewDraft.value;
+    if (!draft || isImporting.value) return false;
+    isImporting.value = true;
+    importError.value = '';
+    try {
+      await importAgencyDraft(draft);
+      const key = roleKeyOfDraft(draft);
+      if (key) {
+        // 换新 Set 触发响应式更新，卡片上的「已导入」立即生效
+        importedKeys.value = new Set(importedKeys.value).add(key);
+      }
+      notice.value = `已导入「${draft.title}」到提示词库`;
+      closePreview();
+      return true;
+    } catch (e) {
+      importError.value = e instanceof Error ? e.message : '写入提示词库失败';
+      return false;
+    } finally {
+      isImporting.value = false;
+    }
   }
 
   /** 读本地清单；未刷新过时返回 null，由界面引导刷新 */
@@ -148,5 +251,19 @@ export function useAgencyAgents() {
     loadCatalog,
     refreshCatalog,
     checkUpdates,
+    // 单篇预览与入库
+    isPreviewOpen,
+    previewEntry,
+    previewDraft,
+    isPreviewLoading,
+    isImporting,
+    previewError,
+    importError,
+    isPreviewImported,
+    isAgentImported,
+    loadImported,
+    openPreview,
+    closePreview,
+    confirmImport,
   };
 }
