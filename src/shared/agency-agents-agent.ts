@@ -1,0 +1,182 @@
+/**
+ * agency-agents 单篇正文解析（主进程 / 渲染进程共用纯逻辑，无副作用）
+ *
+ * 上游项目：msitarzewski/agency-agents —— https://github.com/msitarzewski/agency-agents
+ * License：MIT。仅解析其公开的 agent 正文结构，不复制代码、不回译正文。
+ *
+ * 三条硬规则（来自产品决策 A 案）：
+ * 1. 权威正文 content 原样保留、原样喂 AI；译文只是派生展示字段，绝不回写 content。
+ * 2. 上游本身是中文的提示词保持中文（sourceLanguage='zh'），不调翻译。
+ * 3. 英文源默认不在此处翻译（contentZh 留空），翻译属于后续阶段的可选派生视图。
+ */
+import { AGENCY_AGENT_MAX_BYTES } from './agency-agents-source';
+import type { AgencyAgentEntry, AgencyCatalog } from './agency-agents-catalog';
+
+/** frontmatter 里用到的字段；未出现的字段为空串 */
+export interface AgentFrontmatter {
+  name: string;
+  description: string;
+  color: string;
+  emoji: string;
+  vibe: string;
+}
+
+/** 中文名映射条目：上游 scripts/i18n/agent-names-zh.json 的 value 结构 */
+export interface AgentZhName {
+  name: string;
+  description: string;
+}
+
+/** 中文名映射表：key 是 frontmatter 的英文 name（如 "Code Reviewer"） */
+export type AgentZhNames = Record<string, AgentZhName>;
+
+/** 解析后的单篇 agent */
+export interface ParsedAgent {
+  frontmatter: AgentFrontmatter;
+  /** 权威正文：frontmatter 之后的原文，逐字保留，喂 AI 用这一段，绝不回译 */
+  content: string;
+  /** 源语言判定：中文源保持中文、不翻译；英文源才需要派生译文 */
+  sourceLanguage: 'en' | 'zh';
+  /** 中文显示名（查表得到，未命中为空串；属于展示层，不改 content） */
+  nameZh: string;
+  /** 中文描述（查表得到，未命中为空串） */
+  descriptionZh: string;
+  /** 内容哈希：直接用上游 git blob SHA（内容寻址），用于检测上游改动 */
+  contentHash: string;
+}
+
+export interface AgentParseResult {
+  ok: boolean;
+  error?: string;
+  agent?: ParsedAgent;
+}
+
+/** 入库用的提示词草稿字段；uuid / 时间戳 / 计数等由 service 层补齐 */
+export interface AgencyPromptDraft {
+  title: string;
+  content: string;
+  description: string;
+  tags: string[];
+  sourceUrl: string;
+  sourceCommit: string;
+  sourceLanguage: 'en' | 'zh';
+  contentZh: string;
+  contentHash: string;
+}
+
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n)?/;
+const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
+const LATIN_RE = /[A-Za-z]/g;
+/** CJK 占「CJK + 拉丁字母」的比例达到此值即判为中文源 */
+const ZH_RATIO_THRESHOLD = 0.3;
+
+/** 按 UTF-8 字节数计算体积（与 git tree 的 size 口径一致） */
+export function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/**
+ * 源语言判定：只看正文，不把 frontmatter 的英文键名算进去。
+ * 纯确定性规则，无外部依赖，便于单测覆盖中英混合边界。
+ */
+export function detectSourceLanguage(content: string): 'en' | 'zh' {
+  const cjk = (content.match(CJK_RE) || []).length;
+  const latin = (content.match(LATIN_RE) || []).length;
+  if (cjk === 0) return 'en';
+  if (latin === 0) return 'zh';
+  return cjk / (cjk + latin) >= ZH_RATIO_THRESHOLD ? 'zh' : 'en';
+}
+
+/** 逐行解析简单 YAML frontmatter（沿用项目 skill-md-parser 的解析范式） */
+export function parseAgentFrontmatter(raw: string): AgentFrontmatter {
+  const out: AgentFrontmatter = {
+    name: '',
+    description: '',
+    color: '',
+    emoji: '',
+    vibe: '',
+  };
+  for (const line of raw.split(/\r?\n/)) {
+    const kv = line.match(/^([\w-]+)\s*:\s*(.*)$/);
+    if (!kv) continue;
+    const key = kv[1].toLowerCase();
+    const value = kv[2].trim().replace(/^["']|["']$/g, '');
+    if (key in out) {
+      (out as unknown as Record<string, string>)[key] = value;
+    }
+  }
+  return out;
+}
+
+/** 拆出 frontmatter 与权威正文；无 frontmatter 时整篇都是正文 */
+export function splitAgentDocument(raw: string): { frontmatter: string; content: string } {
+  const text = raw.replace(/^\uFEFF/, '');
+  const match = text.match(FRONTMATTER_RE);
+  if (!match) return { frontmatter: '', content: text };
+  return { frontmatter: match[1], content: text.slice(match[0].length) };
+}
+
+/**
+ * 解析单篇正文。任何超限时直接拒绝（不截断、不入库）。
+ * entry 用于：缺 name 时兜底显示名、取 blobSha 作内容哈希、追溯来源。
+ */
+export function parseAgentDocument(
+  raw: string,
+  entry: AgencyAgentEntry,
+  zhNames: AgentZhNames = {}
+): AgentParseResult {
+  if (utf8ByteLength(raw) > AGENCY_AGENT_MAX_BYTES) {
+    return { ok: false, error: `正文超过 ${AGENCY_AGENT_MAX_BYTES} 字节上限，拒绝导入` };
+  }
+  if (!raw.trim()) {
+    return { ok: false, error: '正文为空，拒绝导入' };
+  }
+
+  const { frontmatter: fmRaw, content } = splitAgentDocument(raw);
+  const frontmatter = parseAgentFrontmatter(fmRaw);
+  if (!frontmatter.name) {
+    frontmatter.name = entry.nameFromPath;
+  }
+  if (!content.trim()) {
+    return { ok: false, error: 'frontmatter 之后没有正文，拒绝导入' };
+  }
+
+  const sourceLanguage = detectSourceLanguage(content);
+  const zh = zhNames[frontmatter.name];
+  return {
+    ok: true,
+    agent: {
+      frontmatter,
+      // 权威正文逐字保留：不 trim、不改写、不回译，喂 AI 用这一段
+      content,
+      sourceLanguage,
+      nameZh: zh?.name ?? '',
+      descriptionZh: zh?.description ?? '',
+      contentHash: entry.blobSha,
+    },
+  };
+}
+
+/**
+ * 由解析结果构造入库草稿。
+ * - 标题/描述取中文展示字段（未命中回落英文），只影响展示；
+ * - content 永远是权威正文；
+ * - 中文源 contentZh = content（零翻译），英文源留空待派生。
+ */
+export function buildPromptDraft(
+  agent: ParsedAgent,
+  entry: AgencyAgentEntry,
+  catalog: AgencyCatalog
+): AgencyPromptDraft {
+  return {
+    title: agent.nameZh || agent.frontmatter.name,
+    content: agent.content,
+    description: agent.descriptionZh || agent.frontmatter.description,
+    tags: ['agency-agents', `division:${entry.division}`, `role:${entry.role}`],
+    sourceUrl: entry.sourceUrl,
+    sourceCommit: catalog.commitSha,
+    sourceLanguage: agent.sourceLanguage,
+    contentZh: agent.sourceLanguage === 'zh' ? agent.content : '',
+    contentHash: agent.contentHash,
+  };
+}
