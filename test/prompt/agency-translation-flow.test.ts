@@ -236,8 +236,51 @@ describe('useAgencyPreTranslate - 后台预翻译', () => {
     expect(pre.stoppedReason.value).toBe('');
     expect(pre.stopCode.value).toBe('');
     expect(mocks.streamGeneration.mock.calls.length).toBe(5);
-    expect(mocks.saveTranslation).not.toHaveBeenCalled();
+    // 不合格也必须落一笔「跳过标记」：不落的话它永远不满足「已翻译」，
+    // 每次打开角色库都会重新请求一遍（实测同一条被翻了 8 次）。
+    expect(mocks.saveTranslation).toHaveBeenCalledTimes(5);
+    const firstRecord = (mocks.saveTranslation.mock.calls[0][0] as {
+      record?: { skippedAt?: string; titleZh?: string };
+    }).record;
+    expect(firstRecord?.skippedAt).toBeTruthy();
+    expect(firstRecord?.titleZh ?? '').toBe('');
     expect(pre.isRunning.value).toBe(false);
+  });
+
+  it('已有跳过标记的条目不再排队，避免每次打开都重翻', async () => {
+    const skippedAt = new Date().toISOString();
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => Array.from({ length: 5 }, (_, i) =>
+        view({ id: `a${i}`, blobSha: `${i}`.repeat(40).slice(0, 40), nameFromPath: `AI Agent ${i}` })
+      ),
+      getIndex: () => ({
+        [`${'0'.repeat(40)}`]: { titleZh: '', descriptionZh: '', skippedAt },
+        [`${'1'.repeat(40)}`]: { titleZh: '', descriptionZh: '', skippedAt },
+      }),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(30);
+
+    // 5 条里 2 条在跳过有效期内，只该请求剩下 3 条
+    expect(mocks.streamGeneration.mock.calls.length).toBe(3);
+  });
+
+  it('跳过标记过期后会重新尝试', async () => {
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view({ blobSha: 'c'.repeat(40), nameFromPath: 'AI Agent Old' })],
+      getIndex: () => ({ ['c'.repeat(40)]: { titleZh: '', descriptionZh: '', skippedAt: old } }),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(30);
+
+    expect(mocks.streamGeneration.mock.calls.length).toBe(1);
   });
 
   it('没配模型时直接停下并说明原因', async () => {

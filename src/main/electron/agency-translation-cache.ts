@@ -56,6 +56,7 @@ export async function readTranslation(
       failedChunks: Array.isArray(data.failedChunks) ? data.failedChunks.filter(Number.isInteger) : [],
       model: typeof data.model === 'string' ? data.model : '',
       translatedAt: typeof data.translatedAt === 'string' ? data.translatedAt : '',
+      skippedAt: typeof data.skippedAt === 'string' ? data.skippedAt : '',
     };
   } catch {
     return null;
@@ -127,8 +128,14 @@ export async function readTranslationIndex(dir?: string): Promise<AgencyTranslat
     if (!isTranslationHash(hash)) continue;
     const record = await readTranslation(hash, dir);
     if (!record) continue;
-    if (!record.titleZh && !record.descriptionZh) continue;
-    index[hash] = { titleZh: record.titleZh, descriptionZh: record.descriptionZh };
+    // 只有「跳过标记」的记录也必须进索引：前端靠它判断这条已经试过、别再排队。
+    // 漏掉的话，被判无需翻译的条目每次打开角色库都会重发一次请求。
+    if (!record.titleZh && !record.descriptionZh && !record.skippedAt) continue;
+    index[hash] = {
+      titleZh: record.titleZh,
+      descriptionZh: record.descriptionZh,
+      skippedAt: record.skippedAt,
+    };
   }
   return index;
 }

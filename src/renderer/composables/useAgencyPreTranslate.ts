@@ -18,6 +18,7 @@ import { computed, getCurrentInstance, onMounted, onUnmounted, ref } from 'vue';
 import type { AgencyAgentView } from '@shared/agency-agents-names';
 import {
   buildAgentMetaTranslatePrompt,
+  isTranslationSkippedFresh,
   parseAgentMetaTranslation,
   type AgencyTranslationIndex,
 } from '@shared/agency-agents-translation';
@@ -63,8 +64,14 @@ interface PreTranslateOptions {
   getCandidates: () => readonly AgencyAgentView[];
   /** 已落盘的标题/简介索引，用来跳过已经翻过的 */
   getIndex: () => AgencyTranslationIndex;
-  /** 翻好一条就回调：调用方更新索引，列表立刻变中文 */
-  onTranslated: (contentHash: string, patch: { titleZh: string; descriptionZh: string }) => void;
+  /**
+   * 翻好一条就回调：调用方更新索引，列表立刻变中文。
+   * 判为「无需翻译」时带 skippedAt 回调，让内存索引也记住，本轮之后不再排队。
+   */
+  onTranslated: (
+    contentHash: string,
+    patch: { titleZh: string; descriptionZh: string; skippedAt?: string }
+  ) => void;
   /** 每条之间的间隔；默认按线上节奏，测试传 0 */
   gapMs?: number;
   /** 单轮预算；默认 PRE_TRANSLATE_BUDGET，测试可调小 */
@@ -152,13 +159,20 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
     budgetRest.value = 0;
   }
 
-  /** 当前还需要翻的条目：官方无中文名、也没有落盘译文、标题不是中文、本轮没处理过 */
+  /**
+   * 当前还需要翻的条目：官方无中文名、没有落盘译文、没被标记「无需翻译」、
+   * 标题本身不是中文、本轮没处理过。
+   */
   function pendingCandidates(): AgencyAgentView[] {
     const index = options.getIndex();
     return options.getCandidates().filter((agent) => {
       if (handled.has(agent.blobSha)) return false;
       if (agent.nameZh) return false;
-      if (index[agent.blobSha]?.titleZh) return false;
+      const cached = index[agent.blobSha];
+      if (cached?.titleZh) return false;
+      // 判定过「无需翻译」（模型坚持原样回吐英文）的条目在有效期内不再排队，
+      // 否则每次打开角色库都会为它再发一次请求，用户看到的就是「每次都要翻译」。
+      if (isTranslationSkippedFresh(cached?.skippedAt ?? '')) return false;
       if (alreadyChinese(agent.nameFromPath)) return false;
       return true;
     });
@@ -240,10 +254,11 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
           });
           done.value += 1;
         } else {
-          // 生成成功但译文不合格：多数是模型把 AI / API Agent 这类缩写或术语
-          // 原样吐回（cjkRatio=0）。这属于「无需翻译」，不是接口故障，不能计入
-          // 连续失败而停掉整个队列——否则几十条术语类型就会误报成「翻译失败」。
+          // 生成成功但译文不合格：多数是模型把 AI / Manager 这类缩写或术语
+          // 原样吐回（标题里没有汉字）。这属于「无需翻译」，不是接口故障，
+          // 不能计入连续失败而停掉整个队列——否则几十条术语类型就会误报成「翻译失败」。
           failures = 0;
+          const skippedAt = new Date().toISOString();
           // 必须带原文与原因留痕：否则界面只有「连续失败」、日志全是「生成成功」，
           // 报障时无法定性是哪一类判定。
           console.warn(
@@ -255,7 +270,28 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
               raw: rawText.slice(0, 200),
             })
           );
-          // 保留英文原名，本轮继续；不重试同一条，下次进页面仍会再试
+          // 关键：把「这条试过了、模型坚持不翻」落盘。
+          // 不落盘的话它永远不满足「已翻译」，每次打开角色库都会重新请求一遍
+          // （实测同一条被翻了 8 次），用户看到的就是「每次打开都要翻译」。
+          try {
+            await window.electronAPI?.agency?.saveTranslation?.({
+              record: {
+                contentHash: agent.blobSha,
+                skippedAt,
+                model: ai.model,
+                translatedAt: skippedAt,
+              },
+            });
+          } catch (e) {
+            console.warn(
+              '[预翻译] 跳过标记落盘失败',
+              agent.nameFromPath,
+              e instanceof Error ? e.message : e
+            );
+          }
+          // 内存索引同步记上，本轮之后的「继续翻译」也不会再排它
+          options.onTranslated(agent.blobSha, { titleZh: '', descriptionZh: '', skippedAt });
+          // 保留英文原名，本轮继续
           done.value += 1;
         }
       } catch (e) {

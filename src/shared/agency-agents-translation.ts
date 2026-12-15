@@ -7,7 +7,12 @@
  * 缓存键是上游正文的 blob SHA：正文没改就永远命中；上游一改 SHA 就变，
  * 旧译文自然失效，不需要用户手动清缓存。
  */
-import { cjkRatio, stripOuterFence } from './agency-agents-translate';
+import { stripOuterFence } from './agency-agents-translate';
+
+/** 是否含汉字；只判「有没有」不判占比，见 parseAgentMetaTranslation 的说明 */
+function containsCjk(text: string): boolean {
+  return /[\u3400-\u4dbf\u4e00-\u9fff]/.test(text);
+}
 
 /** 单篇译文缓存（一个 contentHash 一个文件） */
 export interface AgencyTranslationRecord {
@@ -24,10 +29,37 @@ export interface AgencyTranslationRecord {
   /** 产出译文的模型，换模型后用户能看出译文来源 */
   model: string;
   translatedAt: string;
+  /**
+   * 标题被判「无需翻译」的时间（模型把 AI / Manager 这类词原样回吐）。
+   * 空串表示没有跳过记录。
+   *
+   * 为什么要落这一笔：不记的话，这条永远不满足「已翻译」，每次打开角色库
+   * 都会重新发一次请求（实测同一条被翻了 8 次），既烧额度又让用户觉得
+   * 「每次打开都在翻译」。记下来后按 TRANSLATION_SKIP_RETRY_MS 过期，可自愈。
+   */
+  skippedAt: string;
 }
 
-/** 列表只需要标题/简介，避免一次读回几百篇正文 */
-export type AgencyTranslationIndex = Record<string, Pick<AgencyTranslationRecord, 'titleZh' | 'descriptionZh'>>;
+/** 列表只需要标题/简介与跳过标记，避免一次读回几百篇正文 */
+export type AgencyTranslationIndex = Record<
+  string,
+  Partial<Pick<AgencyTranslationRecord, 'titleZh' | 'descriptionZh' | 'skippedAt'>>
+>;
+
+/**
+ * 「无需翻译」的条目多久后允许重试。
+ * 太短等于每次打开都重烧额度；太长则换模型/改提示词后永远不自愈。
+ */
+export const TRANSLATION_SKIP_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** 这条跳过记录是否仍在有效期内（有效期内不再排队重翻） */
+export function isTranslationSkippedFresh(skippedAt: string, now = Date.now()): boolean {
+  const text = String(skippedAt ?? '');
+  if (!text) return false;
+  const at = Date.parse(text);
+  if (!Number.isFinite(at)) return false;
+  return now - at < TRANSLATION_SKIP_RETRY_MS;
+}
 
 /** 译文缓存占用；孤儿 = 当前清单里已找不到对应正文 blob 的译文 */
 export interface AgencyTranslationCacheStats {
@@ -60,6 +92,7 @@ export function emptyTranslationRecord(contentHash: string): AgencyTranslationRe
     failedChunks: [],
     model: '',
     translatedAt: '',
+    skippedAt: '',
   };
 }
 
@@ -93,6 +126,8 @@ export function mergeTranslationRecord(
       : (patch.failedChunks ?? base.failedChunks),
     model: pick(patch.model, base.model),
     translatedAt: patch.translatedAt || base.translatedAt,
+    // 真的译出了标题就把跳过标记清掉；只有仍然没译出时才沿用跳过时间
+    skippedAt: patch.titleZh?.trim() ? '' : (patch.skippedAt ?? base.skippedAt),
   };
 }
 
@@ -151,13 +186,15 @@ export function parseAgentMetaTranslation(raw: string): AgentMetaTranslation {
   const descriptionZh = String(parsed.description ?? '').trim();
 
   if (!titleZh) return { ok: false, titleZh: '', descriptionZh, reason: '标题为空' };
-  // 标题必须真的有中文，否则等于没翻
-  if (cjkRatio(titleZh) < 0.2) {
-    return { ok: false, titleZh: '', descriptionZh, reason: '标题不像中文译文' };
+  // 判据是「标题里有没有中文」，而不是中文占比。
+  // 占比判据会把 `WordPress 性能`、`SQL 优化师` 这类「英文品牌/术语 + 中文」的正确译文
+  // 判成「不像中文」（2 个汉字 / 11 个字符 ≈ 0.18 < 0.2），既误杀又因不落盘导致每次重翻。
+  if (!containsCjk(titleZh)) {
+    return { ok: false, titleZh: '', descriptionZh, reason: '标题不含中文（疑似原样回吐）' };
   }
-  // 简介允许为空（上游本来就没写），写了就必须是中文且不夹带解释
-  if (descriptionZh && cjkRatio(descriptionZh) < 0.2) {
-    return { ok: true, titleZh, descriptionZh: '', reason: '简介不像中文译文，已忽略' };
+  // 简介允许为空（上游本来就没写），写了就必须含中文且不夹带解释
+  if (descriptionZh && !containsCjk(descriptionZh)) {
+    return { ok: true, titleZh, descriptionZh: '', reason: '简介不含中文，已忽略' };
   }
 
   return { ok: true, titleZh, descriptionZh };

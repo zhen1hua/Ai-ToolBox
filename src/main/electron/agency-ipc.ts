@@ -295,6 +295,9 @@ export function registerAgencyIpcHandlers(): void {
       const contentHash = typeof record?.contentHash === 'string' ? record.contentHash : '';
       if (!record || !contentHash) return null;
       try {
+        // 译文按来源分目录存：必须先落到当前来源目录，
+        // 否则切源后写进旧目录，读取时永远命中不了，表现为「每次打开都重翻」。
+        await ensureActiveSourceApplied();
         return await saveTranslation({ ...record, contentHash });
       } catch {
         // 落盘失败不该打断阅读：调用方继续用内存里的译文，下次再尝试写
@@ -303,7 +306,12 @@ export function registerAgencyIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('agency:listTranslationIndex', async () => readTranslationIndex());
+  ipcMain.handle('agency:listTranslationIndex', async () => {
+    // 同样要等目录就位：首屏早于启动时的来源恢复完成就会读错目录，
+    // 索引读成空 → 界面把所有条目当没翻过，每次打开都重新排一遍。
+    await ensureActiveSourceApplied();
+    return readTranslationIndex();
+  });
 
   // 译文缓存回收：清单刷新后旧 blob 的译文再也不会被命中，只会白占磁盘
   ipcMain.handle('agency:translationStats', async () => {

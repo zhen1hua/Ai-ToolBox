@@ -13,8 +13,10 @@ import {
   extractFirstJsonObject,
   hasTranslationContent,
   isTranslationHash,
+  isTranslationSkippedFresh,
   mergeTranslationRecord,
   parseAgentMetaTranslation,
+  TRANSLATION_SKIP_RETRY_MS,
   type AgencyTranslationRecord,
 } from '@shared/agency-agents-translation';
 
@@ -87,6 +89,18 @@ describe('标题/简介译文解析', () => {
     expect(parseAgentMetaTranslation(raw)).toMatchObject({ ok: true, titleZh: '代码审查员' });
   });
 
+  it('「英文品牌 + 中文」的标题算合格译文（曾因占比不足 0.2 被误杀）', () => {
+    // WordPress 性能 = 2 个汉字 / 11 个字符 ≈ 0.18，旧判据判「不像中文」→
+    // 不落盘 → 每次打开角色库都重翻。判据改为「含汉字即合格」。
+    const result = parseAgentMetaTranslation('{"title":"WordPress 性能","description":""}');
+    expect(result.ok).toBe(true);
+    expect(result.titleZh).toBe('WordPress 性能');
+
+    const sql = parseAgentMetaTranslation('{"title":"SQL 优化师","description":""}');
+    expect(sql.ok).toBe(true);
+    expect(sql.titleZh).toBe('SQL 优化师');
+  });
+
   it('标题是英文原文时判失败，不假装译过', () => {
     const result = parseAgentMetaTranslation('{"title":"Academic Anthropologist","description":"田野观察。"}');
     expect(result.ok).toBe(false);
@@ -147,5 +161,42 @@ describe('是否有可展示译文', () => {
     expect(hasTranslationContent(record())).toBe(false);
     expect(hasTranslationContent(record({ titleZh: '学术人类学家' }))).toBe(true);
     expect(hasTranslationContent(record({ contentZh: '正文' }))).toBe(true);
+  });
+});
+
+describe('「无需翻译」的跳过标记', () => {
+  const now = Date.parse('2026-12-15T12:00:00.000Z');
+
+  it('有效期内不再重复排队', () => {
+    expect(isTranslationSkippedFresh('2026-12-15T11:00:00.000Z', now)).toBe(true);
+    // 差 1 秒到期仍算有效
+    expect(
+      isTranslationSkippedFresh(new Date(now - TRANSLATION_SKIP_RETRY_MS + 1000).toISOString(), now)
+    ).toBe(true);
+  });
+
+  it('超过有效期后允许重试，换模型/改提示词能自愈', () => {
+    expect(
+      isTranslationSkippedFresh(new Date(now - TRANSLATION_SKIP_RETRY_MS - 1000).toISOString(), now)
+    ).toBe(false);
+  });
+
+  it('空值或非法时间当作没有标记', () => {
+    expect(isTranslationSkippedFresh('', now)).toBe(false);
+    expect(isTranslationSkippedFresh('not-a-date', now)).toBe(false);
+  });
+
+  it('译出标题后跳过标记被清掉', () => {
+    const merged = mergeTranslationRecord(record({ skippedAt: '2026-12-15T10:00:00.000Z' }), {
+      contentHash: HASH,
+      titleZh: '代码审查员',
+    });
+    expect(merged.titleZh).toBe('代码审查员');
+    expect(merged.skippedAt).toBe('');
+  });
+
+  it('没译出标题时保留跳过时间', () => {
+    const at = '2026-12-15T10:00:00.000Z';
+    expect(mergeTranslationRecord(null, { contentHash: HASH, skippedAt: at }).skippedAt).toBe(at);
   });
 });

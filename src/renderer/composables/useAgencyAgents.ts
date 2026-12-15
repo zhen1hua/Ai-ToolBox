@@ -542,10 +542,13 @@ export function useAgencyAgents() {
     }
   }
 
-  /** 后台预翻译翻好一条：换新对象触发列表重算 */
+  /**
+   * 后台预翻译翻好一条：换新对象触发列表重算。
+   * skippedAt 用于「模型坚持不翻」的条目，记下来本轮之后不再排队。
+   */
   function applyTranslation(
     contentHash: string,
-    patch: { titleZh: string; descriptionZh: string }
+    patch: { titleZh: string; descriptionZh: string; skippedAt?: string }
   ): void {
     const hash = contentHash.toLowerCase();
     const previous = translationIndex.value[hash];
@@ -554,6 +557,7 @@ export function useAgencyAgents() {
       [hash]: {
         titleZh: patch.titleZh || previous?.titleZh || '',
         descriptionZh: patch.descriptionZh || previous?.descriptionZh || '',
+        skippedAt: patch.skippedAt ?? previous?.skippedAt ?? '',
       },
     };
   }

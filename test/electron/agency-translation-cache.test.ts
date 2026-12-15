@@ -141,7 +141,24 @@ describe('译文索引', () => {
 
     const index = await readTranslationIndex(dir);
     expect(Object.keys(index)).toEqual([HASH_A]);
-    expect(index[HASH_A]).toEqual({ titleZh: '学术人类学家', descriptionZh: '田野观察' });
+    expect(index[HASH_A]).toEqual({
+      titleZh: '学术人类学家',
+      descriptionZh: '田野观察',
+      skippedAt: '',
+    });
+  });
+
+  it('「无需翻译」的跳过标记也进索引，前端才能不再重复排队', async () => {
+    const dir = await tmpDir();
+    await saveTranslation(
+      { contentHash: HASH_B, skippedAt: '2026-12-15T10:00:00.000Z' },
+      dir
+    );
+
+    const index = await readTranslationIndex(dir);
+    // 没有标题也必须出现：漏掉它这条每次打开都会重翻
+    expect(index[HASH_B]?.skippedAt).toBe('2026-12-15T10:00:00.000Z');
+    expect(index[HASH_B]?.titleZh).toBe('');
   });
 
   it('目录不存在时返回空索引', async () => {
