@@ -43,6 +43,12 @@ export interface AgencyAgentEntry {
 export interface AgencyCatalog {
   /** 生成清单时的上游 commit SHA */
   commitSha: string;
+  /**
+   * 上游 /commits 接口的 ETag：下次检查更新带 If-None-Match，
+   * 上游没变时返回 304——304 不消耗 GitHub 匿名配额（每 IP 每小时 60 次），
+   * 走共享代理出口时经常被限流成 403，这个字段就是为省配额存在的。
+   */
+  commitEtag?: string;
   divisions: AgencyDivision[];
   agents: AgencyAgentEntry[];
   fetchedAt: string;

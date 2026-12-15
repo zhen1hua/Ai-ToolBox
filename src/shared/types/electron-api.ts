@@ -524,11 +524,12 @@ export default interface ElectronApi {
   agency: {
     /** 读本地清单缓存，不联网 */
     listCatalog: () => Promise<AgencyCatalog | null>
-    /** 只比对 commit SHA，不下载正文 */
+    /** 只比对 commit SHA，不下载正文；error 不为空 = 检查失败，界面直接展示该文案 */
     checkUpdates: () => Promise<{
       hasUpdate: boolean
       localSha: string | null
       remoteSha: string
+      error?: string
     }>
     /** 拉取上游清单并重建缓存 */
     refreshCatalog: () => Promise<AgencyCatalog>

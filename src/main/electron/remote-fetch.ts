@@ -41,6 +41,25 @@ export interface RemoteFetchOptions {
    * 把整篇读进内存；不传则不限制（技能商店等既有调用保持原行为）。
    */
   maxBytes?: number;
+  /** 上次响应的 ETag：带上后上游没变会返回 304，GitHub 对 304 不计配额 */
+  ifNoneMatch?: string;
+}
+
+export interface RemoteFetchResult {
+  /** 200 = 有内容；304 = 与上次一致（text 为 null，etag 沿用请求里的值） */
+  status: number;
+  /** 响应 ETag；上游不给时为空串 */
+  etag: string;
+  text: string | null;
+}
+
+/** 把抓取错误翻成给用户看的一句话；403/429 是匿名接口限流，不是配置坏了 */
+export function describeRemoteFetchError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/\bHTTP (403|429)\b/.test(msg)) {
+    return 'GitHub 匿名接口限流（每 IP 每小时 60 次，共享代理出口时易被用尽），请稍后再试';
+  }
+  return msg;
 }
 
 /**
@@ -68,29 +87,41 @@ async function resolveFetch(): Promise<typeof fetch> {
   return fetch;
 }
 
-/** 远端文本抓取：20 秒超时，白名单域名，统一 UA；可选字节上限 */
+/** 远端文本抓取：20 秒超时，白名单域名，统一 UA；需要 ETag/304 时用 fetchRemoteContentWithMeta */
 export async function fetchRemoteContent(
   raw: string,
   options: RemoteFetchOptions = {}
 ): Promise<string> {
+  const result = await fetchRemoteContentWithMeta(raw, options);
+  return result.text ?? '';
+}
+
+/** 同 fetchRemoteContent，但透出状态码与 ETag，支持 If-None-Match 条件请求 */
+export async function fetchRemoteContentWithMeta(
+  raw: string,
+  options: RemoteFetchOptions = {}
+): Promise<RemoteFetchResult> {
   const url = assertAllowedUrl(raw);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
     const doFetch = await resolveFetch();
-    const resp = await doFetch(url.toString(), {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': appUserAgent(),
-        Accept: 'text/plain, application/json, */*',
-      },
-    });
+    const headers: Record<string, string> = {
+      'User-Agent': appUserAgent(),
+      Accept: 'text/plain, application/json, */*',
+    };
+    if (options.ifNoneMatch) headers['If-None-Match'] = options.ifNoneMatch;
+    const resp = await doFetch(url.toString(), { signal: controller.signal, headers });
+    const etag = resp.headers.get('etag') ?? '';
+    if (resp.status === 304) {
+      return { status: 304, etag: options.ifNoneMatch || etag, text: null };
+    }
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}：${url.pathname}`);
     }
 
     const max = options.maxBytes;
-    if (!max) return await resp.text();
+    if (!max) return { status: resp.status, etag, text: await resp.text() };
 
     const body = resp.body;
     if (!body) {
@@ -98,7 +129,7 @@ export async function fetchRemoteContent(
       if (new TextEncoder().encode(text).byteLength > max) {
         throw new Error(`内容超过 ${max} 字节上限`);
       }
-      return text;
+      return { status: resp.status, etag, text };
     }
 
     // 流式读取并按累计字节数中止，避免超限内容整体进内存
@@ -116,7 +147,7 @@ export async function fetchRemoteContent(
       }
       text += decoder.decode(value, { stream: true });
     }
-    return text + decoder.decode();
+    return { status: resp.status, etag, text: text + decoder.decode() };
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
       throw new Error('请求超时（20 秒）');

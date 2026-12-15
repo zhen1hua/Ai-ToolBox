@@ -602,6 +602,11 @@ export function useAgencyAgents() {
     notice.value = '';
     try {
       const result = await api.checkUpdates();
+      if (result.error) {
+        // 主进程已把网络错误翻成可读文案（限流/超时），这里只负责展示
+        error.value = result.error;
+        return;
+      }
       notice.value = result.hasUpdate
         ? t('agency.notice.hasUpdate')
         : t('agency.notice.upToDate');

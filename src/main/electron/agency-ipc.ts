@@ -29,7 +29,11 @@ import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-cata
 import type { AgentZhNames } from '@shared/agency-agents-agent';
 import type { AgencyTranslationRecord } from '@shared/agency-agents-translation';
 import { AGENCY_AGENTS_REPO } from '@shared/agency-agents-source';
-import { fetchRemoteContent } from './remote-fetch';
+import {
+  describeRemoteFetchError,
+  fetchRemoteContent,
+  fetchRemoteContentWithMeta,
+} from './remote-fetch';
 import { clearCatalog, readCatalog, writeCatalog } from './agency-catalog-cache';
 import {
   clearTranslationsReport,
@@ -52,37 +56,71 @@ interface CheckUpdatesResult {
   hasUpdate: boolean;
   localSha: string | null;
   remoteSha: string;
+  /** 不为空 = 本次检查失败，界面直接展示这句（不抛 IPC 异常，避免 Electron 包一层原始前缀） */
+  error?: string;
 }
 
-/** 取上游最新 commit SHA（只发一个极小的请求，不下载目录或正文） */
-async function fetchLatestCommitSha(): Promise<string> {
-  const raw = await fetchRemoteContent(
-    `https://api.github.com/repos/${AGENCY_AGENTS_REPO}/commits?per_page=1`
+interface LatestCommit {
+  sha: string;
+  notModified: boolean;
+  etag: string;
+}
+
+/** 取上游最新 commit SHA（只发一个极小的请求，不下载目录或正文；带 ETag 则 304 不耗配额） */
+async function fetchLatestCommitSha(etag?: string): Promise<LatestCommit> {
+  const result = await fetchRemoteContentWithMeta(
+    `https://api.github.com/repos/${AGENCY_AGENTS_REPO}/commits?per_page=1`,
+    { ifNoneMatch: etag }
   );
-  const commits = JSON.parse(raw) as { sha?: unknown }[];
+  if (result.status === 304) {
+    return { sha: '', notModified: true, etag: result.etag };
+  }
+  const commits = JSON.parse(result.text ?? '') as { sha?: unknown }[];
   if (!Array.isArray(commits) || typeof commits[0]?.sha !== 'string') {
     throw new Error('上游返回的最新提交格式异常');
   }
-  return commits[0].sha;
+  return { sha: commits[0].sha, notModified: false, etag: result.etag };
 }
 
 export function registerAgencyIpcHandlers(): void {
   ipcMain.handle('agency:listCatalog', async () => readCatalog());
 
   ipcMain.handle('agency:checkUpdates', async (): Promise<CheckUpdatesResult> => {
-    const remoteSha = await fetchLatestCommitSha();
     const local = await readCatalog();
-    const localSha = local?.commitSha ?? null;
-    return { hasUpdate: isCatalogStale(localSha ?? undefined, remoteSha), localSha, remoteSha };
+    try {
+      const latest = await fetchLatestCommitSha(local?.commitEtag);
+      if (!latest.notModified) {
+        const remoteSha = latest.sha;
+        // 把新 ETag 记下来：下次检查上游没变就走 304，不再消耗匿名配额
+        if (local && latest.etag && latest.etag !== local.commitEtag) {
+          await writeCatalog({ ...local, commitEtag: latest.etag });
+        }
+        const localSha = local?.commitSha ?? null;
+        return { hasUpdate: isCatalogStale(localSha ?? undefined, remoteSha), localSha, remoteSha };
+      }
+      // 304 = 上游没变，直接按「与本地一致」处理
+      const localSha = local?.commitSha ?? null;
+      return { hasUpdate: false, localSha, remoteSha: localSha ?? '' };
+    } catch (e) {
+      return {
+        hasUpdate: false,
+        localSha: local?.commitSha ?? null,
+        remoteSha: '',
+        error: describeRemoteFetchError(e),
+      };
+    }
   });
 
   ipcMain.handle('agency:refreshCatalog', async () => {
-    const [treeRaw, divisionsRaw] = await Promise.all([
+    const [treeRaw, divisionsRaw, latest] = await Promise.all([
       fetchRemoteContent(treeApiUrl()),
       fetchRemoteContent(divisionsRawUrl()),
+      fetchLatestCommitSha(),
     ]);
-    const commitSha = await fetchLatestCommitSha();
-    const catalog = buildCatalog(treeRaw, divisionsRaw, commitSha);
+    const catalog: AgencyCatalog = {
+      ...buildCatalog(treeRaw, divisionsRaw, latest.sha),
+      commitEtag: latest.etag || undefined,
+    };
     await writeCatalog(catalog);
     return catalog;
   });
