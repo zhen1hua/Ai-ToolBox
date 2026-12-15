@@ -8,10 +8,13 @@ describe('AI configuration workspace regressions', () => {
     const page = readRendererFile('pages/ModelsPage.vue')
     const library = readRendererFile('components/models/ModelLibraryList.vue')
     const workspace = readRendererFile('composables/ai/useAIConfigWorkspace.ts')
-    const main = readRendererFile('pages/MainPage.vue')
+    const settings = readRendererFile('pages/SettingsPage.vue')
 
-    expect(main).toContain("import ModelsPage from './ModelsPage.vue'")
-    expect(page).toContain('<ModelLibraryList')
+    // 模型工作台已并入设置页（模型设置），不再由 MainPage 直接挂载
+    expect(settings).toContain('import ModelsPage from "@/pages/ModelsPage.vue"')
+    expect(settings).toContain('<ModelsPage v-if="activeSettingKey === \'models\'"')
+    // 模型列表已并入左侧导航树（ModelsPage 内联），不再挂 ModelLibraryList 组件；
+    // ModelLibraryList.vue 的样式断言仍保留，防止旧组件被重新引入时带回竖条选中态
     expect(page).toContain('<ModelDetail')
     expect(page).toContain('<ModelConfigWizard ref="wizardRef"')
     expect(page).toContain('defineExpose({ openAddConfigModal })')

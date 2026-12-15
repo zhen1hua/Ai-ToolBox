@@ -262,13 +262,16 @@ describe('prompt shell wiring', () => {
     const empty = readRendererFile('components/prompts/PromptEmptyState.vue');
     const page = readRendererFile('pages/PromptsPage.vue');
     const main = readRendererFile('pages/MainPage.vue');
+    const settings = readRendererFile('pages/SettingsPage.vue');
     const promptPage = readRendererFile('components/prompts/PromptPage.vue');
     // 描述放在组件外，切页面回来还在
     expect(empty).toMatch(/<script lang="ts">[\s\S]*const onboardingDraft = ref\(''\)[\s\S]*<\/script>/);
     expect(empty).toContain('const description = onboardingDraft');
     expect(page).toContain('@create-manual="description => handleCreatePrompt(description, false)"');
     expect(page).toContain("emit('navigate-to-ai-config', { returnToPrompts: true })");
-    expect(main).toContain('@config-saved="handleModelConfigSaved"');
+    // 模型向导在设置页里，保存事件经 SettingsPage 转发给 MainPage（#424 的返回链路）
+    expect(settings).toContain('@config-saved="config => emit(\'model-config-saved\', config)"');
+    expect(main).toContain('@model-config-saved="handleModelConfigSaved"');
     // 带过来的描述算草稿的初始状态（#458）：只有它时「放弃」不用确认
     expect(promptPage).toMatch(/else if \(!form\.value\.description\.trim\(\)\) \{\s*form\.value\.description = description\s*[\s\S]*?editor\.markClean\(\)/);
   });
