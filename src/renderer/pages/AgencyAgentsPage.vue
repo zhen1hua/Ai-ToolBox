@@ -93,6 +93,30 @@ function agentDisplayName(agent: AgencyAgentView): string {
   return displayAgentTitle(agent)
 }
 
+/**
+ * 分组圆点颜色。
+ * agency-agents 的部门带上游品牌色；Fabric / awesome-prompts 的分类没有颜色，
+ * 回落成灰点会让它们的列表看起来和「最初的源」不是一个东西。这里按分类 id
+ * 稳定取一个主题色（同一分类在侧栏和分组标题里颜色一致），配色走主题令牌，
+ * 深浅色都跟着变。
+ */
+const DIVISION_FALLBACK_COLORS = [
+  'var(--category-blue)',
+  'var(--category-orange)',
+  'var(--category-violet)',
+  'var(--category-teal)',
+  'var(--category-pink)',
+  'var(--category-green)',
+  'var(--category-amber)',
+]
+
+function divisionColor(color: string, id: string): string {
+  if (color) return color
+  let hash = 0
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) % 9973
+  return DIVISION_FALLBACK_COLORS[hash % DIVISION_FALLBACK_COLORS.length]
+}
+
 // 译文只读派生：与入库流程完全分开，切换角色或关闭弹窗都要作废在途结果
 const {
   contentZh,
@@ -409,7 +433,7 @@ const MAX_VISIBLE_FAILURES = 5
           :title="group.label"
           @click="setActiveDivision(group.id)"
         >
-          <span class="division-nav__dot" :style="{ background: group.color || 'var(--content-tertiary)' }" />
+          <span class="division-nav__dot" :style="{ background: divisionColor(group.color, group.id) }" />
           <span class="division-nav__name">{{ group.labelZh }}</span>
           <span class="division-nav__badge">{{ group.count }}</span>
         </button>
@@ -503,7 +527,7 @@ const MAX_VISIBLE_FAILURES = 5
           <div v-else class="agency-page__groups">
             <section v-for="group in visibleGroups" :key="group.id" class="division-block">
               <div class="division-block__head">
-                <span class="division-block__dot" :style="{ background: group.color || 'var(--content-tertiary)' }" />
+                <span class="division-block__dot" :style="{ background: divisionColor(group.color, group.id) }" />
                 <span class="division-block__name">{{ group.labelZh }}</span>
                 <span class="division-block__raw">{{ group.label }}</span>
                 <span class="division-block__count">{{ group.count }}</span>
@@ -540,13 +564,19 @@ const MAX_VISIBLE_FAILURES = 5
                   <div class="ui-card__head">
                     <div class="ui-card__titles">
                       <span class="ui-card__title" :title="agentDisplayName(agent)">{{ agentDisplayName(agent) }}</span>
+                      <!-- 副标题放第二身份信息：有英文原名就显示原名，没有就显示文件名（slug）。
+                           各来源的路径深度不一样（engineering/x.md 对 data/patterns/x/system.md），
+                           直接显示 path 会让新来源的卡片被截成一串省略号 -->
                       <span class="ui-card__subtitle" :title="agent.path">
-                        {{ agentDisplayName(agent) !== agent.nameFromPath ? agent.nameFromPath : agent.path }}
+                        {{ agentDisplayName(agent) !== agent.nameFromPath ? agent.nameFromPath : agent.role }}
                       </span>
                     </div>
                   </div>
-                  <div v-if="displayAgentDescription(agent)" class="ui-card__body">
-                    <div class="ui-card__clamp">{{ displayAgentDescription(agent) }}</div>
+                  <!-- 卡片是「标题行 / 正文块 / 脚注行」三段式：新来源没有简介，正文块也要占位，
+                       否则卡片比 agency-agents 矮一截、整行高度参差 -->
+                  <div class="ui-card__body">
+                    <div v-if="displayAgentDescription(agent)" class="ui-card__clamp">{{ displayAgentDescription(agent) }}</div>
+                    <div v-else class="ui-card__clamp agent-card__no-desc">{{ t('agency.card.noDescription') }}</div>
                   </div>
                   <div class="ui-card__foot">
                     <span class="ui-card__meta">{{ t('agency.card.meta') }}</span>
@@ -966,6 +996,11 @@ const MAX_VISIBLE_FAILURES = 5
   margin-top: 4px;
   font-size: 11px;
   color: var(--content-tertiary);
+}
+
+/* 新来源没有简介：正文块照样占位，用最浅的一级文字说明，卡片高度与其它来源齐平 */
+.agent-card__no-desc {
+  color: var(--content-muted);
 }
 
 /* 「已导入」标签与体积同处卡片右下角，标签不参与省略 */

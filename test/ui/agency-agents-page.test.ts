@@ -703,3 +703,47 @@ describe('角色库页面 - 上游更新提示', () => {
     expect(card!.textContent).not.toContain('上游已更新');
   });
 });
+
+describe('角色库页面 - 新来源与「最初的源」卡片风格一致', () => {
+  // Fabric 这一类的清单：分类没有上游品牌色、正文路径比 agency-agents 深两层、
+  // 也没有官方中文简介——这三点都会让卡片看起来和 agency-agents 不是一套东西
+  const FABRIC_CATALOG: AgencyCatalog = {
+    commitSha: SHA,
+    divisions: [{ id: 'writing', label: 'Writing', icon: '', color: '' }],
+    agents: [{
+      id: 'writing/analyze-paper',
+      division: 'writing',
+      role: 'analyze-paper',
+      path: 'data/patterns/analyze-paper/system.md',
+      blobSha: SHA,
+      size: 2048,
+      nameFromPath: 'Analyze Paper',
+      sourceUrl: `https://raw.githubusercontent.com/x/y/${SHA}/data/patterns/analyze-paper/system.md`,
+    }],
+    fetchedAt: '2026-12-14T00:00:00.000Z',
+  };
+
+  it('没有简介也保留正文块，卡片仍是三段式', async () => {
+    const root = await mountPage(async () => FABRIC_CATALOG);
+    const card = root.querySelector<HTMLElement>('.agent-card')!;
+    const body = card.querySelector<HTMLElement>('.ui-card__body');
+    expect(body).toBeTruthy();
+    expect(body!.textContent).toContain('暂无简介');
+  });
+
+  it('副标题放文件名而不是整条长路径，完整路径留在 tooltip 里', async () => {
+    const root = await mountPage(async () => FABRIC_CATALOG);
+    const subtitle = root.querySelector<HTMLElement>('.agent-card .ui-card__subtitle')!;
+    expect(subtitle.textContent!.trim()).toBe('analyze-paper');
+    expect(subtitle.getAttribute('title')).toBe('data/patterns/analyze-paper/system.md');
+  });
+
+  it('分类没有上游品牌色时按分类 id 稳定取色，不回落成灰点', async () => {
+    const root = await mountPage(async () => FABRIC_CATALOG);
+    const blockDot = root.querySelector<HTMLElement>('.division-block__dot')!;
+    const navDot = root.querySelector<HTMLElement>('.division-nav__dot:not(.is-all)')!;
+    expect(blockDot.getAttribute('style')).toContain('background: var(--category-');
+    // 侧栏与分组标题必须是同一个颜色，否则同一个分类看起来是两个东西
+    expect(navDot.getAttribute('style')).toBe(blockDot.getAttribute('style'));
+  });
+});

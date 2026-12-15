@@ -2372,7 +2372,8 @@
       "imported": "Importato",
       "previewAria": "Anteprima {name}",
       "selectAria": "Seleziona {name}",
-      "upstreamUpdate": "Upstream aggiornato"
+      "upstreamUpdate": "Upstream aggiornato",
+      "noDescription": "Nessuna sintesi: apri l’anteprima per leggerlo"
     },
     "cache": {
       "title": "Cache traduzioni",

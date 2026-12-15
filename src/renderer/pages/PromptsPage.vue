@@ -155,8 +155,12 @@ const { filters } = usePromptLibraryFilters()
 const shortcutLabels = ref<Record<string, string>>({})
 const movingId = ref<number | null>(null)
 
-const storedMode = localStorage.getItem('prompt_display_mode') as PromptDisplayMode | null
-const displayMode = ref<PromptDisplayMode>(storedMode && DISPLAY_MODES.includes(storedMode) ? storedMode : 'workspace')
+// 默认进卡片模式。键名换了一版：老版本默认是工作台并已写进 localStorage，
+// 沿用旧键会让「改默认值」对已有用户完全不生效；换新键等于只重置一次，
+// 用户之后自己选的模式仍然记在新的键里。
+const DISPLAY_MODE_KEY = 'prompt_display_mode_v2'
+const storedMode = localStorage.getItem(DISPLAY_MODE_KEY) as PromptDisplayMode | null
+const displayMode = ref<PromptDisplayMode>(storedMode && DISPLAY_MODES.includes(storedMode) ? storedMode : 'grid')
 
 const showWorkspaceModal = ref(false)
 const modalCreating = ref(false)
@@ -354,7 +358,7 @@ const setDisplayMode = async (mode: PromptDisplayMode) => {
   if (!(await confirmDiscardChanges())) return
   creating.value = false
   displayMode.value = mode
-  localStorage.setItem('prompt_display_mode', mode)
+  localStorage.setItem(DISPLAY_MODE_KEY, mode)
 }
 
 // ---------- 卡片 / 表格 / 文件夹里打开 ----------

@@ -2372,7 +2372,8 @@
       "imported": "Imported",
       "previewAria": "Preview {name}",
       "selectAria": "Select {name}",
-      "upstreamUpdate": "Upstream updated"
+      "upstreamUpdate": "Upstream updated",
+      "noDescription": "No summary yet — open the preview to read it"
     },
     "cache": {
       "title": "Translation cache",

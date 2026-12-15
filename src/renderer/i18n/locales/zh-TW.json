@@ -2372,7 +2372,8 @@
       "imported": "已匯入",
       "previewAria": "預覽 {name}",
       "selectAria": "選擇 {name}",
-      "upstreamUpdate": "上游已更新"
+      "upstreamUpdate": "上游已更新",
+      "noDescription": "暫無簡介，開啟預覽可看全文"
     },
     "cache": {
       "title": "譯文快取",

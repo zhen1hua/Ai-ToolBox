@@ -93,6 +93,11 @@
     </div>
 
     <div class="prompt-header__actions">
+      <!-- 只读态也留一个看得见的编辑入口：工作台模式下不用再去底栏找「填写 / 编辑」 -->
+      <NButton v-if="!editing && prompt?.id" size="small" secondary class="prompt-header__edit-button" @click="emit('edit')">
+        <template #icon><NIcon :size="16"><Edit /></NIcon></template>
+        {{ t('promptBrowse.edit') }}
+      </NButton>
       <NTooltip v-if="showSideToggle" :show-arrow="false">
         <template #trigger>
           <NButton quaternary size="small" class="prompt-header__icon-button"
@@ -125,7 +130,7 @@ import { computed, h, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NDropdown, NIcon, NTooltip, useMessage, type DropdownOption } from 'naive-ui'
 import {
-  Adjustments, ChevronDown, Copy, Dots, History, Keyboard, LayoutSidebar, LayoutSidebarRight, Photo, Plus, Stars, Star, Trash, X,
+  Adjustments, ChevronDown, Copy, Dots, Edit, History, Keyboard, LayoutSidebar, LayoutSidebarRight, Photo, Plus, Stars, Star, Trash, X,
 } from '@vicons/tabler'
 import type { Category, PromptWithRelations } from '@shared/types/database'
 import UiCategoryDot from '@/components/ui/UiCategoryDot.vue'
@@ -170,6 +175,7 @@ const emit = defineEmits<{
   summarize: []
   'set-shortcut': []
   'copy-raw': []
+  edit: []
   delete: []
 }>()
 

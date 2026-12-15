@@ -18,6 +18,16 @@
             <span v-if="prompt.description" class="ui-card__subtitle">{{ prompt.description }}</span>
           </div>
           <NIcon v-if="prompt.isFavorite" :size="14" class="prompt-card__star" :aria-label="t('promptLibrary.favorited')"><Star /></NIcon>
+          <!-- 编辑不藏在「更多」里：卡片模式也要有看得见的编辑入口 -->
+          <NTooltip :show-arrow="false">
+            <template #trigger>
+              <NButton quaternary size="tiny" class="prompt-card__edit"
+                :aria-label="t('promptBrowse.edit')" @click.stop="emit('action', 'edit', prompt)">
+                <template #icon><NIcon :size="14"><Edit /></NIcon></template>
+              </NButton>
+            </template>
+            {{ t('promptBrowse.edit') }}
+          </NTooltip>
           <NDropdown trigger="click" placement="bottom-end" :options="menu(prompt, Boolean(shortcuts[prompt.uuid]))"
             @select="key => emit('action', key as PromptMenuAction, prompt)">
             <NButton quaternary size="tiny" class="ui-card__hover-action prompt-card__more" :aria-label="t('promptBrowse.actionsFor', { title: prompt.title })"
@@ -47,8 +57,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDropdown, NIcon } from 'naive-ui'
-import { Dots, Search, Star } from '@vicons/tabler'
+import { NButton, NDropdown, NIcon, NTooltip } from 'naive-ui'
+import { Dots, Edit, Search, Star } from '@vicons/tabler'
 import type { Category, PromptWithRelations } from '@shared/types/database'
 import UiCategoryDot from '@/components/ui/UiCategoryDot.vue'
 import UiEmptyState from '@/components/ui/UiEmptyState.vue'
@@ -141,6 +151,19 @@ watch(() => JSON.stringify([filters.query, filters.scope, filters.categoryId, fi
   width: 22px;
   margin: -2px -6px 0 0;
   padding: 0;
+}
+
+/* 编辑按钮常显（不跟随悬停），颜色压到次要层级，鼠标移上去才提亮 */
+.prompt-card__edit {
+  flex: none;
+  width: 22px;
+  margin: -2px -2px 0 0;
+  padding: 0;
+  color: var(--content-tertiary);
+}
+
+.prompt-card__edit:hover {
+  color: var(--accent-soft-text);
 }
 
 .prompt-card__snippet {

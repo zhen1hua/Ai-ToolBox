@@ -2372,7 +2372,8 @@
       "imported": "インポート済み",
       "previewAria": "{name} をプレビュー",
       "selectAria": "{name} を選択",
-      "upstreamUpdate": "上流が更新されました"
+      "upstreamUpdate": "上流が更新されました",
+      "noDescription": "概要はまだありません。プレビューで全文を確認できます"
     },
     "cache": {
       "title": "翻訳キャッシュ",

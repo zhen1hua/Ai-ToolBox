@@ -42,7 +42,8 @@
             @toggle-side-panel="openSideOverlay" @toggle-library="emit('toggle-library')" @switch-template="requestTemplateSwitch"
             @manage-categories="emit('manage-categories')"
             @add-images="files => files.forEach(file => editor.addImage(file))" @summarize="summarize"
-            @set-shortcut="emit('set-shortcut')" @copy-raw="copyText(form.content, 'promptManagement.copyOriginalContentSuccess')" @delete="emit('delete')" />
+            @set-shortcut="emit('set-shortcut')" @copy-raw="copyText(form.content, 'promptManagement.copyOriginalContentSuccess')"
+            @edit="enterEdit" @delete="emit('delete')" />
 
           <!-- AI 生成的标题和描述先在这里预览，采纳后才写进表单 -->
           <div v-if="summaryPreview" class="prompt-summary-preview" role="group" :aria-label="t('promptAI.summaryPreviewTitle')">
@@ -434,6 +435,16 @@ const jinjaViewOptions = computed(() => [
 const setMode = (next: PromptBodyMode) => {
   mode.value = next
   if (next === 'edit') sideTab.value = sideTab.value === 'ai' ? 'ai' : 'variables'
+}
+
+/** 页头上的「编辑」：普通模板切到编辑模式，Jinja 模板切到可编辑的源码视图 */
+const enterEdit = () => {
+  if (form.value.isJinjaTemplate) {
+    jinjaView.value = 'edit'
+    sideTab.value = sideTab.value === 'ai' ? 'ai' : 'variables'
+    return
+  }
+  setMode('edit')
 }
 
 // ---------- 变量与填写值 ----------

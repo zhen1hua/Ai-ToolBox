@@ -187,7 +187,7 @@ export const SETTINGS_SYNC_REGISTRY: readonly SettingsSyncEntry[] = Object.freez
   entry('theme-legacy', '遗留主题键', 'sync', 'localStorage', 'localStorage:theme', {
     source: ['src/renderer/composables/useTheme.ts', 'src/renderer/main.ts']
   }),
-  entry('prompt-display-mode', '提示词显示模式', 'sync', 'localStorage', 'localStorage:prompt_display_mode', {
+  entry('prompt-display-mode', '提示词显示模式', 'sync', 'localStorage', 'localStorage:prompt_display_mode_v2', {
     source: ['src/renderer/pages/PromptsPage.vue']
   }),
   entry('prompt-workspace-last-id', '上次工作区', 'sync', 'localStorage', 'localStorage:prompt_workspace_last_id', {
