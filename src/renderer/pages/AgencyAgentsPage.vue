@@ -9,6 +9,7 @@ import { useAgencyPreTranslate } from '~/composables/useAgencyPreTranslate'
 import { formatAgentSize } from '@shared/agency-agents-group'
 import { displayAgentDescription, displayAgentTitle, type AgencyAgentView } from '@shared/agency-agents-names'
 import AgencyAgentPreviewModal from '~/components/agency/AgencyAgentPreviewModal.vue'
+import { useConfirmDialog } from '~/composables/useConfirmDialog'
 
 const { t } = useI18n()
 
@@ -51,6 +52,13 @@ const {
   openPreview,
   closePreview,
   confirmImport,
+  previewImported,
+  previewUpdateStatus,
+  hasUpstreamUpdate,
+  isUpdating,
+  updateError,
+  overwriteWithUpstream,
+  markCurrentAsBaseline,
   isSelectMode,
   selectedCount,
   isBatchImporting,
@@ -247,6 +255,30 @@ function handlePreviewShow(value: boolean): void {
 
 function retryPreview(): void {
   if (previewEntry.value) void openPreview(previewEntry.value)
+}
+
+const confirmDialog = useConfirmDialog()
+
+/**
+ * 用上游最新正文覆盖本机那条提示词。
+ * 「本机也改过」这一档必须再确认一次：覆盖会直接丢掉用户对正文的修改，
+ * 一个按钮就动手不叫效率，叫数据丢失。
+ */
+async function handleOverwrite(): Promise<void> {
+  if (previewUpdateStatus.value === 'both-changed') {
+    const ok = await confirmDialog({
+      title: t('agency.update.confirmTitle'),
+      content: t('agency.update.confirmBoth'),
+      positiveText: t('agency.update.overwrite'),
+    })
+    if (!ok) return
+  }
+  await overwriteWithUpstream()
+}
+
+/** 早期导入没有版本锚点：以「当前本机正文 + 上游当前版本」为基准补记一次 */
+async function handleBaseline(): Promise<void> {
+  await markCurrentAsBaseline()
 }
 
 /**
@@ -509,6 +541,7 @@ const MAX_VISIBLE_FAILURES = 5
                     <span class="ui-card__meta">{{ t('agency.card.meta') }}</span>
                     <span class="ui-card__trailing agent-card__trailing">
                       <NTag v-if="isAgentImported(agent)" size="tiny" type="success">{{ t('agency.card.imported') }}</NTag>
+                      <NTag v-if="hasUpstreamUpdate(agent)" size="tiny" type="warning">{{ t('agency.card.upstreamUpdate') }}</NTag>
                       <span>{{ formatAgentSize(agent.size) }}</span>
                     </span>
                   </div>
@@ -529,6 +562,9 @@ const MAX_VISIBLE_FAILURES = 5
       :importing="isImporting"
       :import-error="importError"
       :already-imported="isPreviewImported"
+      :update-status="previewUpdateStatus"
+      :updating="isUpdating"
+      :update-error="updateError"
       :content-zh="contentZh"
       :title-zh="titleZh"
       :description-zh="descriptionZh"
@@ -540,6 +576,8 @@ const MAX_VISIBLE_FAILURES = 5
       :has-translation="hasTranslation"
       @update:show="handlePreviewShow"
       @confirm="confirmImport"
+      @overwrite="handleOverwrite"
+      @baseline="handleBaseline"
       @retry="retryPreview"
       @translate="handleRetranslate"
     />

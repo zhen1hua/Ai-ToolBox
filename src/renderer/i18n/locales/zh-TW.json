@@ -2368,7 +2368,8 @@
       "meta": "Markdown 提示詞",
       "imported": "已匯入",
       "previewAria": "預覽 {name}",
-      "selectAria": "選擇 {name}"
+      "selectAria": "選擇 {name}",
+      "upstreamUpdate": "上游已更新"
     },
     "cache": {
       "title": "譯文快取",
@@ -2425,7 +2426,22 @@
       "refreshFailed": "刷新清單失敗",
       "hasUpdate": "上游有更新，可點「刷新清單」取得最新角色",
       "upToDate": "已是最新清單",
-      "checkFailed": "檢查更新失敗"
+      "checkFailed": "檢查更新失敗",
+      "overwritten": "已用上游最新版本覆蓋「{title}」",
+      "overwriteFailed": "覆蓋失敗",
+      "baselineRecorded": "已記錄「{title}」的目前版本，之後依它判斷上游有沒有更新"
+    },
+    "update": {
+      "upstreamChanged": "上游正文已更新，資料庫裡還是匯入時的版本。",
+      "localEdited": "上游沒有變化，但這則提示詞在本機被改過。",
+      "bothChanged": "上游更新了，本機這則也被改過。",
+      "upToDate": "與上游目前版本一致。",
+      "unknown": "這則是早期匯入的，沒有記錄上游版本，無法判斷有沒有更新。",
+      "overwrite": "用上游覆蓋",
+      "baseline": "以目前版本為基準",
+      "confirmTitle": "覆蓋本機已修改的提示詞",
+      "confirmBoth": "上游與本機都變了。\n覆蓋後正文會變回上游最新版，你對正文的修改會遺失。\n標題和你自己加的標籤會保留。",
+      "failed": "操作失敗：{error}"
     }
   }
 }

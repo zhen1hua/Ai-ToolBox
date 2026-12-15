@@ -29,11 +29,20 @@ import {
   type AgencyAgentView,
 } from '@shared/agency-agents-names';
 import type { AgencyTranslationIndex } from '@shared/agency-agents-translation';
+import {
+  evaluateAgencyUpdate,
+  isUpstreamNewer,
+  readProvenance,
+  type AgencyUpdateStatus,
+} from '@shared/agency-agents-update';
 
 import {
   importAgencyDraft,
   importAgencyDrafts,
-  listImportedRoleKeys,
+  listImportedRoles,
+  overwriteAgencyPrompt,
+  recordAgencyBaseline,
+  type ImportedAgencyRole,
 } from '~/lib/services/agency-import.service';
 
 /**
@@ -124,9 +133,11 @@ export function useAgencyAgents() {
   }
 
   // ─── 单篇预览与入库 ──────────────────────────────────────────────────────
-  // 已导入集合只用于界面标记与重复提示，判定键与入库写入的标签共用 shared 模块，
-  // 两侧算法一旦分叉就会出现「明明导入过却仍显示可导入」。
-  const importedKeys = ref<Set<string>>(new Set());
+  // 已导入角色的唯一数据源：键 → 本机状态（含上游版本锚点与正文指纹）。
+  // 「是否已导入」由它派生，不再单独维护一个 Set——两份状态一旦漂移，
+  // 就会出现「标着已导入、却判断不了版本」的卡片。
+  const importedRoles = ref<Map<string, ImportedAgencyRole>>(new Map());
+  const importedKeys = computed(() => new Set(importedRoles.value.keys()));
   const isPreviewOpen = ref(false);
   const previewEntry = ref<AgencyAgentEntry | null>(null);
   const previewDraft = ref<AgencyPromptDraft | null>(null);
@@ -134,6 +145,10 @@ export function useAgencyAgents() {
   const isImporting = ref(false);
   const previewError = ref('');
   const importError = ref('');
+  /** 覆盖上游 / 记录基准共用的进行中标志：两者都会写同一条提示词，不能并发 */
+  const isUpdating = ref(false);
+  /** 覆盖或记录基准失败的原文，直接摆在弹窗里，不吞掉 */
+  const updateError = ref('');
   /** 在途预览的令牌：关闭弹窗或改点别的角色后，旧请求的结果直接丢弃 */
   let previewToken = 0;
 
@@ -146,17 +161,70 @@ export function useAgencyAgents() {
     () => previewRoleKey.value !== '' && importedKeys.value.has(previewRoleKey.value)
   );
 
+  /** 当前预览角色在本机的记录；未导入为 null */
+  const previewImported = computed<ImportedAgencyRole | null>(() => (
+    previewRoleKey.value ? importedRoles.value.get(previewRoleKey.value) ?? null : null
+  ));
+
+  /**
+   * 版本判定：锚点、正文指纹、上游 blob 三者都来自本机实际存储与清单，缺项即 unknown。
+   * 未导入的角色不参与提示，返回 unknown 让界面自行跳过。
+   */
+  function statusOf(
+    agent: AgencyAgentEntry | null,
+    imported: ImportedAgencyRole | null
+  ): AgencyUpdateStatus {
+    if (!agent || !imported) return 'unknown';
+    return evaluateAgencyUpdate({
+      importedUpstreamSha: imported.upstreamSha,
+      importedContentSha: imported.contentSha,
+      currentContentSha: imported.currentContentSha,
+      upstreamSha: agent.blobSha,
+    });
+  }
+
+  /** 某条角色的更新状态（卡片角标用） */
+  function updateStatusOf(agent: AgencyAgentEntry): AgencyUpdateStatus {
+    return statusOf(agent, importedRoles.value.get(agencyRoleKey(agent.division, agent.role)) ?? null);
+  }
+
+  /** 是否要提示「上游已更新」（卡片角标只在导入过且上游确实变了时出现） */
+  function hasUpstreamUpdate(agent: AgencyAgentEntry): boolean {
+    return isAgentImported(agent) && isUpstreamNewer(updateStatusOf(agent));
+  }
+
+  const previewUpdateStatus = computed<AgencyUpdateStatus>(() => (
+    statusOf(previewEntry.value, previewImported.value)
+  ));
+
   function isAgentImported(agent: AgencyAgentEntry): boolean {
     return importedKeys.value.has(agencyRoleKey(agent.division, agent.role));
   }
 
-  /** 读已导入集合；失败只意味着没有「已导入」标记，不阻断浏览与导入 */
+  /** 读已导入角色索引；失败只意味着没有「已导入」标记，不阻断浏览与导入 */
   async function loadImported(): Promise<void> {
     try {
-      importedKeys.value = await listImportedRoleKeys();
+      importedRoles.value = await listImportedRoles();
     } catch {
-      importedKeys.value = new Set();
+      importedRoles.value = new Map();
     }
+  }
+
+  /**
+   * 入库成功后立刻写进本机状态：卡片的「已导入」与版本提示都不用等重新读库。
+   * 刚写进去的正文就是草稿正文，所以当前指纹直接复用入库指纹。
+   */
+  function rememberImported(key: string, draft: AgencyPromptDraft, promptId?: number): void {
+    const provenance = readProvenance(draft.tags);
+    const next = new Map(importedRoles.value);
+    next.set(key, {
+      promptId,
+      title: draft.title,
+      upstreamSha: provenance.upstreamSha,
+      contentSha: provenance.contentSha,
+      currentContentSha: provenance.contentSha,
+    });
+    importedRoles.value = next;
   }
 
   /** 点卡片：先开弹窗再下载，正文没到之前弹窗里显示加载态 */
@@ -195,6 +263,7 @@ export function useAgencyAgents() {
     previewDraft.value = null;
     previewError.value = '';
     importError.value = '';
+    updateError.value = '';
   }
 
   /** 用户确认后才入库；写入的就是权威正文，译文不进入提示词库 */
@@ -204,11 +273,11 @@ export function useAgencyAgents() {
     isImporting.value = true;
     importError.value = '';
     try {
-      await importAgencyDraft(draft);
+      const promptId = await importAgencyDraft(draft);
       const key = roleKeyOfDraft(draft);
       if (key) {
-        // 换新 Set 触发响应式更新，卡片上的「已导入」立即生效
-        importedKeys.value = new Set(importedKeys.value).add(key);
+        // 换新 Map 触发响应式更新，卡片上的「已导入」立即生效
+        rememberImported(key, draft, promptId);
       }
       notice.value = t('agency.notice.imported', { title: draft.title });
       closePreview();
@@ -218,6 +287,74 @@ export function useAgencyAgents() {
       return false;
     } finally {
       isImporting.value = false;
+    }
+  }
+
+  /**
+   * 用上游最新正文覆盖本机这条提示词。
+   * 覆盖成功后锚点就地更新，角标与提示条立刻回到「一致」，不必刷新整页。
+   */
+  async function overwriteWithUpstream(): Promise<boolean> {
+    const draft = previewDraft.value;
+    const imported = previewImported.value;
+    if (!draft || !imported?.promptId || isUpdating.value) return false;
+    isUpdating.value = true;
+    updateError.value = '';
+    try {
+      await overwriteAgencyPrompt(imported.promptId, draft);
+      const key = roleKeyOfDraft(draft);
+      if (key) {
+        const provenance = readProvenance(draft.tags);
+        const next = new Map(importedRoles.value);
+        next.set(key, {
+          promptId: imported.promptId,
+          title: imported.title,
+          upstreamSha: provenance.upstreamSha,
+          contentSha: provenance.contentSha,
+          currentContentSha: provenance.contentSha,
+        });
+        importedRoles.value = next;
+      }
+      notice.value = t('agency.notice.overwritten', { title: draft.title });
+      return true;
+    } catch (e) {
+      updateError.value = e instanceof Error ? e.message : t('agency.notice.overwriteFailed');
+      return false;
+    } finally {
+      isUpdating.value = false;
+    }
+  }
+
+  /**
+   * 早期导入的提示词没有版本锚点，无法判断上游是否变过。
+   * 这里以「当前本机正文 + 上游当前 blob」为基准补记一次，之后才能正常比对。
+   */
+  async function markCurrentAsBaseline(): Promise<boolean> {
+    const entry = previewEntry.value;
+    const imported = previewImported.value;
+    if (!entry || !imported?.promptId || isUpdating.value) return false;
+    isUpdating.value = true;
+    updateError.value = '';
+    try {
+      const next = await recordAgencyBaseline(imported.promptId, entry.blobSha);
+      const key = previewRoleKey.value;
+      if (key) {
+        const roles = new Map(importedRoles.value);
+        roles.set(key, {
+          ...imported,
+          upstreamSha: next.upstreamSha,
+          contentSha: next.contentSha,
+          currentContentSha: next.contentSha,
+        });
+        importedRoles.value = roles;
+      }
+      notice.value = t('agency.notice.baselineRecorded', { title: imported.title });
+      return true;
+    } catch (e) {
+      updateError.value = e instanceof Error ? e.message : t('agency.notice.overwriteFailed');
+      return false;
+    } finally {
+      isUpdating.value = false;
     }
   }
 
@@ -333,13 +470,11 @@ export function useAgencyAgents() {
           batchFailures.value = [...batchFailures.value, ...write.failures];
         }
         if (write.imported.length > 0) {
-          // 增量更新已导入集合，成功的卡片立刻出现「已导入」
-          const next = new Set(importedKeys.value);
-          for (const draft of write.imported) {
-            const key = roleKeyOfDraft(draft);
-            if (key) next.add(key);
+          // 增量更新已导入索引，成功的卡片立刻出现「已导入」并带上版本锚点
+          for (const item of write.imported) {
+            const key = roleKeyOfDraft(item.draft);
+            if (key) rememberImported(key, item.draft, item.promptId);
           }
-          importedKeys.value = next;
         }
       }
 
@@ -519,6 +654,16 @@ export function useAgencyAgents() {
     openPreview,
     closePreview,
     confirmImport,
+    // 上游更新提示与覆盖
+    importedRoles,
+    previewImported,
+    previewUpdateStatus,
+    updateStatusOf,
+    hasUpstreamUpdate,
+    isUpdating,
+    updateError,
+    overwriteWithUpstream,
+    markCurrentAsBaseline,
     // 批量导入
     isSelectMode,
     selectedCount,

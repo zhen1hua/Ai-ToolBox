@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createApp, defineComponent, h, nextTick } from 'vue';
-import { NConfigProvider } from 'naive-ui';
+import { NConfigProvider, NDialogProvider } from 'naive-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AgencyAgentsPage from '../../src/renderer/pages/AgencyAgentsPage.vue';
 import i18n from '../../src/renderer/i18n';
@@ -11,14 +11,19 @@ import type { AgencyAgentEntry, AgencyCatalog, AgencyDivision } from '../../src/
 // 入库要写 IndexedDB，测试环境里没有可用的实现：这里只验证「确认后才调用入库」，
 // 真正的写入字段由 shared/agency-agents-import 的单测覆盖。
 vi.mock('~/lib/services/agency-import.service', () => ({
-  listImportedRoleKeys: vi.fn(),
+  listImportedRoles: vi.fn(),
   importAgencyDraft: vi.fn(),
   importAgencyDrafts: vi.fn(),
+  overwriteAgencyPrompt: vi.fn(),
+  recordAgencyBaseline: vi.fn(),
 }));
 import {
   importAgencyDraft,
   importAgencyDrafts,
-  listImportedRoleKeys,
+  listImportedRoles,
+  overwriteAgencyPrompt,
+  recordAgencyBaseline,
+  type ImportedAgencyRole,
 } from '~/lib/services/agency-import.service';
 
 const SHA = 'a'.repeat(40);
@@ -92,7 +97,8 @@ async function mountPage(
   document.body.appendChild(container);
   const app = createApp(defineComponent({
     setup: () => () => h(NConfigProvider, { themeOverrides: getThemeOverrides('light') }, {
-      default: () => h(AgencyAgentsPage),
+      // 页面用 useConfirmDialog：naive 的 dialog 必须有 provider，真实应用外壳里同样有这一层
+      default: () => h(NDialogProvider, null, { default: () => h(AgencyAgentsPage) }),
     }),
   }));
   // 页面文案走 i18n：断言按 zh-CN 的文案写，必须把语言固定住
@@ -114,11 +120,11 @@ async function flush(): Promise<void> {
 
 beforeEach(() => {
   // mockReset 会清掉工厂里的实现，每个用例都要重新给出返回值
-  vi.mocked(listImportedRoleKeys).mockResolvedValue(new Set<string>());
+  vi.mocked(listImportedRoles).mockResolvedValue(new Map<string, ImportedAgencyRole>());
   vi.mocked(importAgencyDraft).mockResolvedValue(1);
   // 默认把收到的草稿全部当成写入成功；需要失败的分支在用例里单独覆盖
   vi.mocked(importAgencyDrafts).mockImplementation(async (drafts) => ({
-    imported: [...drafts],
+    imported: drafts.map((draft, index) => ({ draft, promptId: index + 1 })),
     failures: [],
   }));
   // 后台翻译开关存在 localStorage 里，用例之间要清掉，免得互相影响
@@ -347,6 +353,21 @@ function batchDraft(division: string, role: string, title: string) {
   };
 }
 
+/**
+ * 本机已导入的一条记录。
+ * 默认锚点与清单里的 blob 一致（= 上游没变），要模拟「上游更新了」就传别的 blob 前缀。
+ */
+function importedRole(role: string, overrides: Partial<ImportedAgencyRole> = {}): ImportedAgencyRole {
+  return {
+    promptId: 1,
+    title: role,
+    upstreamSha: SHA.slice(0, 12),
+    contentSha: 'c'.repeat(12),
+    currentContentSha: 'c'.repeat(12),
+    ...overrides,
+  };
+}
+
 function findButton(root: HTMLElement | Document, text: string): HTMLButtonElement | undefined {
   return Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
     .find((button) => button.textContent?.includes(text));
@@ -391,7 +412,9 @@ describe('角色库页面 - 批量导入', () => {
   });
 
   it('imports the batch without preview and reports skipped and failed items', async () => {
-    vi.mocked(listImportedRoleKeys).mockResolvedValue(new Set(['engineering|engineering-backend']));
+    vi.mocked(listImportedRoles).mockResolvedValue(new Map<string, ImportedAgencyRole>([
+      ['engineering|engineering-backend', importedRole('engineering-backend')],
+    ]));
     const downloadBatch = vi.fn(async (_payload: { agentIds: string[] }) => ({
       items: [
         {
@@ -641,6 +664,7 @@ describe('角色库页面 - 卡片窗口化渲染', () => {
     expect(cardRule).toContain('content-visibility: auto');
     expect(cardRule).toContain('contain-intrinsic-size');
   });
+});
 
 describe('角色库页面 - 列表滚动', () => {
   it('分组容器是真正的滚动容器，且 NSpin 两层不截断高度约束', () => {
@@ -653,4 +677,29 @@ describe('角色库页面 - 列表滚动', () => {
     expect(source).toMatch(/\.agency-page__content :deep\(\.n-spin-container\),\s*\n?\.agency-page__content :deep\(\.n-spin-content\)/);
   });
 });
+
+describe('角色库页面 - 上游更新提示', () => {
+  it('上游 blob 与导入时不一致时，卡片带「上游已更新」角标', async () => {
+    vi.mocked(listImportedRoles).mockResolvedValue(new Map<string, ImportedAgencyRole>([
+      ['engineering|engineering-frontend', importedRole('engineering-frontend', {
+        upstreamSha: 'b'.repeat(12),
+      })],
+    ]));
+    const root = await mountPage(async () => CATALOG);
+
+    const card = findCard(root, 'engineering-frontend');
+    expect(card!.textContent).toContain('已导入');
+    expect(card!.textContent).toContain('上游已更新');
+  });
+
+  it('版本锚点与清单一致时不打角标，避免天天喊有更新', async () => {
+    vi.mocked(listImportedRoles).mockResolvedValue(new Map<string, ImportedAgencyRole>([
+      ['engineering|engineering-frontend', importedRole('engineering-frontend')],
+    ]));
+    const root = await mountPage(async () => CATALOG);
+
+    const card = findCard(root, 'engineering-frontend');
+    expect(card!.textContent).toContain('已导入');
+    expect(card!.textContent).not.toContain('上游已更新');
+  });
 });

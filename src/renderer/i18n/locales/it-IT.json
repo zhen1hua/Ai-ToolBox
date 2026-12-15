@@ -2368,7 +2368,8 @@
       "meta": "Prompt Markdown",
       "imported": "Importato",
       "previewAria": "Anteprima {name}",
-      "selectAria": "Seleziona {name}"
+      "selectAria": "Seleziona {name}",
+      "upstreamUpdate": "Upstream aggiornato"
     },
     "cache": {
       "title": "Cache traduzioni",
@@ -2425,7 +2426,22 @@
       "refreshFailed": "Aggiornamento dell'elenco non riuscito",
       "hasUpdate": "Ci sono aggiornamenti upstream. Premi \"Aggiorna elenco\" per i ruoli più recenti.",
       "upToDate": "Già aggiornato",
-      "checkFailed": "Controllo aggiornamenti non riuscito"
+      "checkFailed": "Controllo aggiornamenti non riuscito",
+      "overwritten": "\"{title}\" è stato sovrascritto con l'ultima versione upstream",
+      "overwriteFailed": "Sovrascrittura non riuscita",
+      "baselineRecorded": "Registrata la versione attuale di \"{title}\"; le future modifiche upstream saranno confrontate con essa"
+    },
+    "update": {
+      "upstreamChanged": "Il testo upstream è cambiato; la libreria contiene ancora la versione importata.",
+      "localEdited": "L'upstream non è cambiato, ma questo prompt è stato modificato localmente.",
+      "bothChanged": "Sono cambiati sia l'upstream sia la copia locale.",
+      "upToDate": "Corrisponde alla versione upstream attuale.",
+      "unknown": "Importato in precedenza senza versione upstream registrata: non è possibile rilevare modifiche.",
+      "overwrite": "Sovrascrivi con l'upstream",
+      "baseline": "Usa la versione attuale come base",
+      "confirmTitle": "Sovrascrivere un prompt modificato localmente",
+      "confirmBoth": "Sono cambiati sia l'upstream sia questa copia.\nIl corpo verrà sostituito con l'ultima versione upstream e le tue modifiche andranno perse.\nIl titolo e i tag che hai aggiunto restano.",
+      "failed": "Operazione non riuscita: {error}"
     }
   }
 }

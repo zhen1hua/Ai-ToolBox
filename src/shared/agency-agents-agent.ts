@@ -10,6 +10,7 @@
  * 3. 英文源默认不在此处翻译（contentZh 留空），翻译属于后续阶段的可选派生视图。
  */
 import { AGENCY_AGENT_MAX_BYTES } from './agency-agents-source';
+import { buildProvenanceTags } from './agency-agents-update';
 import type { AgencyAgentEntry, AgencyCatalog } from './agency-agents-catalog';
 
 /** frontmatter 里用到的字段；未出现的字段为空串 */
@@ -161,18 +162,29 @@ export function parseAgentDocument(
  * 由解析结果构造入库草稿。
  * - 标题/描述取中文展示字段（未命中回落英文），只影响展示；
  * - content 永远是权威正文；
- * - 中文源 contentZh = content（零翻译），英文源留空待派生。
+ * - 中文源 contentZh = content（零翻译），英文源留空待派生；
+ * - contentSha 是入库正文的指纹（`csha:` 标签），不传就只记上游版本，
+ *   那条记录只能判断「上游变了没」，判断不了「本机改过没」。
  */
 export function buildPromptDraft(
   agent: ParsedAgent,
   entry: AgencyAgentEntry,
-  catalog: AgencyCatalog
+  catalog: AgencyCatalog,
+  contentSha = ''
 ): AgencyPromptDraft {
   return {
     title: agent.nameZh || agent.frontmatter.name,
     content: agent.content,
     description: agent.descriptionZh || agent.frontmatter.description,
-    tags: ['agency-agents', `division:${entry.division}`, `role:${entry.role}`],
+    tags: [
+      'agency-agents',
+      ...buildProvenanceTags({
+        division: entry.division,
+        role: entry.role,
+        upstreamSha: entry.blobSha,
+        contentSha,
+      }),
+    ],
     sourceUrl: entry.sourceUrl,
     sourceCommit: catalog.commitSha,
     sourceLanguage: agent.sourceLanguage,

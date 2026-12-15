@@ -2368,7 +2368,8 @@
       "meta": "Markdown prompt",
       "imported": "Imported",
       "previewAria": "Preview {name}",
-      "selectAria": "Select {name}"
+      "selectAria": "Select {name}",
+      "upstreamUpdate": "Upstream updated"
     },
     "cache": {
       "title": "Translation cache",
@@ -2425,7 +2426,22 @@
       "refreshFailed": "Failed to refresh the list",
       "hasUpdate": "Upstream has updates. Click \"Refresh list\" to get the newest roles.",
       "upToDate": "Already up to date",
-      "checkFailed": "Failed to check for updates"
+      "checkFailed": "Failed to check for updates",
+      "overwritten": "Overwrote \"{title}\" with the latest upstream version",
+      "overwriteFailed": "Overwrite failed",
+      "baselineRecorded": "Recorded the current version of \"{title}\"; future upstream changes are measured against it"
+    },
+    "update": {
+      "upstreamChanged": "The upstream text has changed; the library still holds the version you imported.",
+      "localEdited": "Upstream is unchanged, but this prompt was edited locally.",
+      "bothChanged": "Both upstream and this copy have changed.",
+      "upToDate": "Matches the current upstream version.",
+      "unknown": "Imported earlier without a recorded upstream version, so changes cannot be detected.",
+      "overwrite": "Overwrite with upstream",
+      "baseline": "Set current as baseline",
+      "confirmTitle": "Overwrite a locally edited prompt",
+      "confirmBoth": "Both upstream and this copy changed.\nThe body will be replaced with the latest upstream text and your edits will be lost.\nThe title and the tags you added are kept.",
+      "failed": "Action failed: {error}"
     }
   }
 }

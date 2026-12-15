@@ -2368,7 +2368,8 @@
       "meta": "Markdown プロンプト",
       "imported": "インポート済み",
       "previewAria": "{name} をプレビュー",
-      "selectAria": "{name} を選択"
+      "selectAria": "{name} を選択",
+      "upstreamUpdate": "上流が更新されました"
     },
     "cache": {
       "title": "翻訳キャッシュ",
@@ -2425,7 +2426,22 @@
       "refreshFailed": "リストの更新に失敗しました",
       "hasUpdate": "上流に更新があります。「リストを更新」で最新のロールを取得できます。",
       "upToDate": "すでに最新のリストです",
-      "checkFailed": "更新の確認に失敗しました"
+      "checkFailed": "更新の確認に失敗しました",
+      "overwritten": "「{title}」を上流の最新版で上書きしました",
+      "overwriteFailed": "上書きに失敗しました",
+      "baselineRecorded": "「{title}」の現在の版を記録しました。今後はこれを基準に更新を判定します"
+    },
+    "update": {
+      "upstreamChanged": "上流の本文が更新されています。ライブラリは取り込み時の版のままです。",
+      "localEdited": "上流は変わっていませんが、このプロンプトはローカルで編集されています。",
+      "bothChanged": "上流もローカルも変更されています。",
+      "upToDate": "上流の現在の版と一致しています。",
+      "unknown": "初期に取り込んだため上流の版を記録しておらず、更新の有無を判定できません。",
+      "overwrite": "上流で上書き",
+      "baseline": "現在の版を基準にする",
+      "confirmTitle": "ローカルで編集済みのプロンプトを上書き",
+      "confirmBoth": "上流もローカルも変更されています。\n上書きすると本文は上流の最新版になり、あなたの編集は失われます。\nタイトルと自分で追加したタグは残ります。",
+      "failed": "操作に失敗しました：{error}"
     }
   }
 }

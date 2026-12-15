@@ -17,6 +17,7 @@ import {
   type AgentZhNames,
 } from '@shared/agency-agents-agent';
 import { AGENCY_AGENT_MAX_BYTES } from '@shared/agency-agents-source';
+import { contentSha } from '@shared/agency-agents-update';
 
 /** 可注入的抓取器：默认是主进程的白名单 fetch，单测可替换为假实现 */
 export type RemoteFetcher = (url: string, options?: { maxBytes?: number }) => Promise<string>;
@@ -64,7 +65,9 @@ export async function downloadAgentDraft(
   if (!parsed.ok || !parsed.agent) {
     return { agentId: entry.id, ok: false, error: parsed.error ?? '正文解析失败' };
   }
-  return { agentId: entry.id, ok: true, draft: buildPromptDraft(parsed.agent, entry, catalog) };
+  // 入库正文的指纹：之后拿库里正文重算一次，不等就说明本机改过这条提示词
+  const sha = contentSha(parsed.agent.content);
+  return { agentId: entry.id, ok: true, draft: buildPromptDraft(parsed.agent, entry, catalog, sha) };
 }
 
 /**

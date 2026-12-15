@@ -36,13 +36,23 @@
     <!-- 简介：官方中文描述优先，其次本机 AI 译文；两者都没有就不占位置 -->
     <p v-if="displayDescription" class="preview-description">{{ displayDescription }}</p>
 
-    <NAlert
-      v-if="alreadyImported"
-      class="preview-alert"
-      type="warning"
-      :bordered="false"
-    >
-      {{ t('agency.preview.alreadyImported') }}
+    <!-- 已导入：先说清版本关系，再给覆盖入口。覆盖是写操作，按钮不放在这里就没人找得到 -->
+    <NAlert v-if="alreadyImported" class="preview-alert" :type="updateAlertType" :bordered="false">
+      <div class="preview-update">
+        <p class="preview-update__text">{{ updateText }}</p>
+        <div v-if="canOverwrite || canBaseline" class="preview-update__actions">
+          <NButton v-if="canOverwrite" size="tiny" :loading="updating" @click="emit('overwrite')">
+            {{ t('agency.update.overwrite') }}
+          </NButton>
+          <NButton v-if="canBaseline" size="tiny" :loading="updating" @click="emit('baseline')">
+            {{ t('agency.update.baseline') }}
+          </NButton>
+        </div>
+      </div>
+      <p class="preview-update__dup">{{ t('agency.preview.alreadyImported') }}</p>
+    </NAlert>
+    <NAlert v-if="updateError" class="preview-alert" type="error" :bordered="false">
+      {{ t('agency.update.failed', { error: updateError }) }}
     </NAlert>
     <NAlert v-if="importError" class="preview-alert" type="error" :bordered="false">
       {{ t('agency.preview.importFailed', { error: importError }) }}
@@ -155,6 +165,7 @@ import { useI18n } from 'vue-i18n';
 import { NAlert, NButton, NModal, NSpin } from 'naive-ui';
 import type { AgencyAgentEntry } from '@shared/agency-agents-catalog';
 import type { AgencyPromptDraft } from '@shared/agency-agents-agent';
+import type { AgencyUpdateStatus } from '@shared/agency-agents-update';
 import { divisionLabelZh, formatAgentSize } from '@shared/agency-agents-group';
 
 const { t } = useI18n();
@@ -168,6 +179,12 @@ const props = withDefaults(defineProps<{
   importing: boolean;
   importError: string;
   alreadyImported: boolean;
+  /** 与上游的版本关系：unknown / current / upstream-changed / local-edited / both-changed */
+  updateStatus?: AgencyUpdateStatus;
+  /** 覆盖上游或记录基准进行中 */
+  updating?: boolean;
+  /** 覆盖 / 记录基准的失败原因 */
+  updateError?: string;
   /** 译文视图（只读派生，不参与导入） */
   contentZh?: string;
   /** 标题/简介的中文译文：官方中文名优先，其次是本机已落盘的 AI 译文 */
@@ -181,6 +198,9 @@ const props = withDefaults(defineProps<{
   translateFailedChunks?: number[];
   hasTranslation?: boolean;
 }>(), {
+  updateStatus: 'unknown',
+  updating: false,
+  updateError: '',
   contentZh: '',
   titleZh: '',
   descriptionZh: '',
@@ -196,6 +216,8 @@ const emit = defineEmits<{
   confirm: [];
   retry: [];
   translate: [];
+  overwrite: [];
+  baseline: [];
 }>();
 
 /** 原文 / 译文切换；未生成译文前默认看原文 */
@@ -243,6 +265,37 @@ const languageLabel = computed(() => {
     ? t('agency.preview.langZh')
     : t('agency.preview.original');
 });
+
+// ─── 与上游的版本关系 ─────────────────────────────────────────────────────
+/** 提示条语气：上游变了用警示，一致用成功，无法判断用中性 */
+const updateAlertType = computed<'warning' | 'info' | 'success'>(() => {
+  if (props.updateStatus === 'upstream-changed' || props.updateStatus === 'both-changed') return 'warning';
+  if (props.updateStatus === 'current') return 'success';
+  return 'info';
+});
+
+const updateText = computed(() => {
+  switch (props.updateStatus) {
+    case 'upstream-changed': return t('agency.update.upstreamChanged');
+    case 'local-edited': return t('agency.update.localEdited');
+    case 'both-changed': return t('agency.update.bothChanged');
+    case 'current': return t('agency.update.upToDate');
+    default: return t('agency.update.unknown');
+  }
+});
+
+/**
+ * 只有「上游确实变了」才给覆盖入口：上游没变时点覆盖，等于拿弹窗里这份
+ * 与库里相同的正文重写一遍，白白冲掉用户的变量与历史。
+ */
+const canOverwrite = computed(
+  () => props.alreadyImported
+    && (props.updateStatus === 'upstream-changed' || props.updateStatus === 'both-changed')
+);
+
+/** 早期导入没有版本锚点，先补记一次基准，之后才谈得上「有没有更新」 */
+const canBaseline = computed(() => props.alreadyImported && props.updateStatus === 'unknown');
+
 </script>
 
 <style scoped lang="scss">
@@ -314,6 +367,33 @@ const languageLabel = computed(() => {
 
 .preview-alert {
   margin-bottom: 10px;
+}
+
+/* 版本提示条：左文右动作，动作不换行挤掉说明文字 */
+.preview-update {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.preview-update__text {
+  margin: 0;
+  line-height: var(--line-height-normal);
+}
+
+.preview-update__actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+/* 「再导入会多一条」是次要信息，压小压淡，不抢版本提示的位置 */
+.preview-update__dup {
+  margin: 6px 0 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+  color: var(--content-tertiary);
 }
 
 .preview-body {

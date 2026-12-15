@@ -272,6 +272,27 @@ export class PromptService extends BaseDatabaseService {
   }
 
   /**
+   * 「id / 标题 / 标签 / 正文」索引，只给需要读正文做判定的调用方用。
+   *
+   * 典型用途是外部来源的版本比对：要判断本机正文有没有被改过，就必须拿到正文重算指纹，
+   * 光有标签不够。这里不做任何标签语义解释，筛选交给调用方，避免服务层耦合到具体来源。
+   */
+  async getPromptContentIndex(): Promise<{
+    id?: number;
+    title: string;
+    tags: string[] | string;
+    content: string;
+  }[]> {
+    const prompts = await this.getAll<Prompt>('prompts');
+    return prompts.map(prompt => ({
+      id: prompt.id,
+      title: prompt.title,
+      tags: prompt.tags,
+      content: prompt.content,
+    }));
+  }
+
+  /**
    * 根据ID获取提示词
    * 通过提示词ID查询特定提示词的详细信息，包含关联数据
    * @param id number 提示词的唯一标识符
