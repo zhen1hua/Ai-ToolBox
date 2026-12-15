@@ -286,4 +286,90 @@ describe('密钥库同步包', () => {
     expect(result.deletedSecrets).toBe(2)
     expect((await b.store.getSnapshot()).secrets).toHaveLength(0)
   })
+
+  /**
+   * 目录项（分类 / 来源）的删除同样必须能同步出去。
+   *
+   * 目录项跟着整包快照一起走，包里只发「当前清单」的话，删除在包里没有任何痕迹，
+   * 对端下一轮就把分类原样补回来 —— 和密钥当年那个 bug 一模一样。
+   */
+  it('A 机删除分类后同步，B 机跟着删，旧包回灌也不会复活', async () => {
+    const a = device('A')
+    const category = await a.store.addCategory('临时分类')
+    const stalePkg = await a.store.exportSyncPackage(PASSWORD)
+
+    const b = device('B')
+    await b.store.importSyncPackage(stalePkg!, PASSWORD)
+    expect((await b.store.getSnapshot()).categories.some(item => item.id === category.id)).toBe(true)
+
+    await a.store.deleteCategory(category.id)
+    // 落盘必须留下墓碑，否则对端没有任何线索知道「这是删除」
+    const tomb = readVaultFile(a.dir).deletedCatalog as { id: string; kind: string }[]
+    expect(tomb.map(item => `${item.kind}:${item.id}`)).toEqual([`category:${category.id}`])
+
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect((await b.store.getSnapshot()).categories.some(item => item.id === category.id)).toBe(false)
+    // 对端也把墓碑落了盘，下一轮导出才不会把这条又带给第三台设备
+    expect((readVaultFile(b.dir).deletedCatalog as { id: string }[]).map(item => item.id)).toContain(category.id)
+
+    // 删除之前导出的旧包回灌：删除优先，不复活
+    await b.store.importSyncPackage(stalePkg!, PASSWORD)
+    expect((await b.store.getSnapshot()).categories.some(item => item.id === category.id)).toBe(false)
+  })
+
+  it('A 机删除自建来源后同步，B 机跟着删', async () => {
+    const a = device('A')
+    const source = await a.store.addSource({ name: '临时平台', probeUrl: 'https://example.com/v1/models' })
+
+    const b = device('B')
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect((await b.store.getSnapshot()).sources.some(item => item.id === source.id)).toBe(true)
+
+    await a.store.deleteSource(source.id)
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    const snapshot = await b.store.getSnapshot()
+    expect(snapshot.sources.some(item => item.id === source.id)).toBe(false)
+    expect((readVaultFile(b.dir).deletedCatalog as { kind: string }[])
+      .some(item => item.kind === 'source' && item.id === source.id)).toBe(true)
+  })
+
+  it('分类下还有密钥时不跟着删（墓碑保留，密钥不能变孤儿）', async () => {
+    const a = device('A')
+    const category = await a.store.addCategory('团队分类')
+
+    const b = device('B')
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    const secret = await b.store.addSecret({ name: 'K', categoryId: category.id, sourceId: 'openai', value: SECRET_B })
+
+    // A 机这个分类是空的，删除被允许
+    await a.store.deleteCategory(category.id)
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+
+    // B 机这条密钥还挂在该分类下：删目录项会让密钥变成孤儿，必须保留
+    const snapshot = await b.store.getSnapshot()
+    expect(snapshot.categories.some(item => item.id === category.id)).toBe(true)
+    expect(snapshot.secrets.map(item => item.id)).toEqual([secret.id])
+    expect(await b.store.revealSecret(secret.id)).toBe(SECRET_B)
+
+    // 反过来 A 也不会因为 B 又推了这条分类就把它加回来
+    await a.store.importSyncPackage((await b.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect((await a.store.getSnapshot()).categories.some(item => item.id === category.id)).toBe(false)
+  })
+
+  it('预置分类不被墓碑误伤（它们每次读盘都会由预置表补回）', async () => {
+    const a = device('A')
+    await a.store.addSecret({ name: 'K', categoryId: 'llm', sourceId: 'openai', value: SECRET_A })
+
+    const b = device('B')
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    // 手工塞一条针对预置分类的墓碑（正常 UI 删不掉预置项，防的是脏数据/旧版本客户端）
+    const file = readVaultFile(b.dir)
+    file.deletedCatalog = [{ id: 'llm', kind: 'category', name: '大模型', deletedAt: new Date().toISOString() }]
+    fs.writeFileSync(path.join(b.dir, 'vault.json'), JSON.stringify(file), 'utf8')
+
+    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    const snapshot = await b.store.getSnapshot()
+    expect(snapshot.categories.some(item => item.id === 'llm')).toBe(true)
+    expect(snapshot.secrets).toHaveLength(1)
+  })
 })

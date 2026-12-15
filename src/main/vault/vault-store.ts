@@ -61,6 +61,13 @@ interface VaultFile {
    * 所以删除必须留下带时间戳的痕迹参与合并比较。
    */
   deletedSecrets: VaultSecretTombstone[]
+  /**
+   * 已删除分类 / 来源的墓碑。
+   *
+   * 目录项跟着整包快照一起同步，包里只发「当前清单」的话，删除在包里没有任何痕迹，
+   * 对端下一轮必然把它原样补回来。与密钥墓碑同理：删除必须留下带时间戳的痕迹。
+   */
+  deletedCatalog: VaultCatalogTombstone[]
   /** 剪贴板密钥检测开关，默认关闭，避免开箱即弹窗 */
   clipboardWatchEnabled: boolean
   /** 检测弹窗是否置顶于所有窗口之上，默认关闭（避免强制抢焦点） */
@@ -68,6 +75,29 @@ interface VaultFile {
   /** 弹窗置顶保持时长（毫秒），到点自动取消置顶，默认 1000 */
   clipboardModalOnTopMs: number
 }
+
+/**
+ * 分类 / 来源的删除墓碑。
+ *
+ * 分类和来源共用一张表，靠 kind 区分：两者都是 uuid，理论上不会撞 id，
+ * 但显式带上 kind 后合并逻辑不必依赖这个假设。
+ */
+export interface VaultCatalogTombstone {
+  id: string
+  kind: 'category' | 'source'
+  /** 删除时的名字，仅用于排查问题，不参与合并判断 */
+  name: string
+  deletedAt: string
+}
+
+/**
+ * 同步快照在共享契约之外多带一个目录墓碑字段。
+ *
+ * 老版本客户端读到未知字段会忽略，整包照常解析；代价是老版本收不到这条删除
+ * （它仍会把目录项补回来）。把字段加进 `VaultSyncSnapshot` 需要改共享契约，
+ * 这里先用交叉类型收口在密钥库内部。
+ */
+type SyncSnapshotWithCatalog = VaultSyncSnapshot & { deletedCatalog?: VaultCatalogTombstone[] }
 
 /**
  * 墓碑保留期。
@@ -98,6 +128,7 @@ function emptyFile(): VaultFile {
     sources: PRESET_SOURCES.map(item => ({ ...item })),
     secrets: [],
     deletedSecrets: [],
+    deletedCatalog: [],
     clipboardWatchEnabled: false,
     clipboardModalAlwaysOnTop: false,
     clipboardModalOnTopMs: ON_TOP_MS_DEFAULT
@@ -118,6 +149,23 @@ function pruneTombstones(list: VaultSecretTombstone[], now = Date.now()): VaultS
     if (!existing || item.deletedAt > existing.deletedAt) byId.set(item.id, item)
   }
   const sorted = [...byId.values()].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
+  return sorted.length > TOMBSTONE_LIMIT ? sorted.slice(0, TOMBSTONE_LIMIT) : sorted
+}
+
+/** 目录墓碑修剪：规则与密钥墓碑一致，只是去重键要带上 kind */
+function pruneCatalogTombstones(list: VaultCatalogTombstone[], now = Date.now()): VaultCatalogTombstone[] {
+  const cutoff = now - TOMBSTONE_TTL_DAYS * 24 * 60 * 60 * 1000
+  const alive = list.filter(item => {
+    const at = Date.parse(item.deletedAt)
+    return Number.isFinite(at) && at >= cutoff
+  })
+  const byKey = new Map<string, VaultCatalogTombstone>()
+  for (const item of alive) {
+    const key = `${item.kind}\u0000${item.id}`
+    const existing = byKey.get(key)
+    if (!existing || item.deletedAt > existing.deletedAt) byKey.set(key, item)
+  }
+  const sorted = [...byKey.values()].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
   return sorted.length > TOMBSTONE_LIMIT ? sorted.slice(0, TOMBSTONE_LIMIT) : sorted
 }
 
@@ -287,6 +335,14 @@ function normalizeFile(raw: unknown): VaultFile {
       id: String(item.id ?? ''),
       name: typeof item.name === 'string' ? item.name : '',
       categoryId: typeof item.categoryId === 'string' ? item.categoryId : '',
+      deletedAt: String(item.deletedAt ?? '')
+    })).filter(item => item.id && item.deletedAt))
+  }
+  if (Array.isArray(raw.deletedCatalog)) {
+    base.deletedCatalog = pruneCatalogTombstones((raw.deletedCatalog as unknown[]).filter(isRecord).map(item => ({
+      id: String(item.id ?? ''),
+      kind: item.kind === 'source' ? 'source' as const : 'category' as const,
+      name: typeof item.name === 'string' ? item.name : '',
       deletedAt: String(item.deletedAt ?? '')
     })).filter(item => item.id && item.deletedAt))
   }
@@ -636,7 +692,12 @@ export class VaultStore {
     if (!category) throw new Error('分类不存在')
     if (category.builtin) throw new Error('预置分类不能删除，可以隐藏它')
     if (file.secrets.some(item => item.categoryId === id)) throw new Error('该分类下还有密钥，请先迁移或删除密钥')
-    await this.writeFile({ ...file, categories: file.categories.filter(item => item.id !== id) })
+    // 删除必须留墓碑：只发当前清单的话，对端下一轮会把这个分类原样补回来
+    const deletedCatalog = pruneCatalogTombstones([
+      ...file.deletedCatalog.filter(item => !(item.kind === 'category' && item.id === id)),
+      { id, kind: 'category', name: category.name, deletedAt: new Date().toISOString() }
+    ])
+    await this.writeFile({ ...file, categories: file.categories.filter(item => item.id !== id), deletedCatalog })
   }
 
   async addSource(input: { name: unknown; url?: string; note?: string; probeUrl?: string; probeAuth?: unknown; probeHeader?: string }): Promise<VaultSource> {
@@ -704,7 +765,11 @@ export class VaultStore {
     if (!source) throw new Error('来源不存在')
     if (source.builtin) throw new Error('预置来源不能删除，可以隐藏它')
     if (file.secrets.some(item => item.sourceId === id)) throw new Error('该来源下还有密钥，请先迁移或删除密钥')
-    await this.writeFile({ ...file, sources: file.sources.filter(item => item.id !== id) })
+    const deletedCatalog = pruneCatalogTombstones([
+      ...file.deletedCatalog.filter(item => !(item.kind === 'source' && item.id === id)),
+      { id, kind: 'source', name: source.name, deletedAt: new Date().toISOString() }
+    ])
+    await this.writeFile({ ...file, sources: file.sources.filter(item => item.id !== id), deletedCatalog })
   }
 
   // ---------------- 剪贴板检测 ----------------
@@ -886,7 +951,7 @@ export class VaultStore {
   private syncCache: { contentHash: string; passwordHash: string; pkg: VaultSyncPackage } | null = null
 
   /** 组装明文快照（仅主进程内存），按 id 排序保证内容哈希稳定 */
-  private async buildSyncSnapshot(): Promise<VaultSyncSnapshot> {
+  private async buildSyncSnapshot(): Promise<SyncSnapshotWithCatalog> {
     const file = await this.readFile()
     const key = await this.getKey()
     const secrets: VaultSyncSecret[] = []
@@ -909,7 +974,9 @@ export class VaultStore {
       clipboardModalAlwaysOnTop: file.clipboardModalAlwaysOnTop,
       clipboardModalOnTopMs: file.clipboardModalOnTopMs,
       secrets,
-      deletedSecrets: [...file.deletedSecrets].sort((a, b) => a.id.localeCompare(b.id))
+      deletedSecrets: [...file.deletedSecrets].sort((a, b) => a.id.localeCompare(b.id)),
+      deletedCatalog: [...file.deletedCatalog]
+        .sort((a, b) => `${a.kind}${a.id}`.localeCompare(`${b.kind}${b.id}`))
     }
   }
 
@@ -983,9 +1050,9 @@ export class VaultStore {
       password,
       pkg.encryption
     )
-    let snapshot: VaultSyncSnapshot
+    let snapshot: SyncSnapshotWithCatalog
     try {
-      snapshot = JSON.parse(decrypted.plaintextSecret) as VaultSyncSnapshot
+      snapshot = JSON.parse(decrypted.plaintextSecret) as SyncSnapshotWithCatalog
     } catch {
       throw new Error('密钥库同步包内容无法解析')
     }
@@ -1004,7 +1071,37 @@ export class VaultStore {
      * 预置默认值没有 updatedAt，所以对端任何真正的修改都会赢过本机的未改动状态，
      * 而两边都改过时按时间取最新的一条 —— 与密钥的规则一致。
      */
-    const mergeCatalog = <T extends { id: string; updatedAt?: string }>(local: T[], remote: unknown[]): { list: T[]; added: number; updated: number } => {
+    /**
+     * 目录墓碑合并：与密钥墓碑同一套时间比较规则。
+     *
+     * - 远端墓碑比本机记录晚 → 删掉本机这条（A 机删了，B 机跟着删）
+     * - 本机墓碑比远端记录晚 → 不接收远端这条（否则删了又被同步回来）
+     * - 两端都保留，取更晚的删除时间，避免第三台离线设备把它复活
+     */
+    const catalogTombstones = new Map<string, VaultCatalogTombstone>()
+    const catalogKey = (item: { kind: VaultCatalogTombstone['kind']; id: string }): string =>
+      `${item.kind}\u0000${item.id}`
+    for (const item of file.deletedCatalog) catalogTombstones.set(catalogKey(item), item)
+    for (const item of Array.isArray(snapshot.deletedCatalog) ? snapshot.deletedCatalog : []) {
+      if (!item || typeof item !== 'object') continue
+      const kind = item.kind === 'source' ? 'source' : item.kind === 'category' ? 'category' : null
+      if (!kind || typeof item.id !== 'string' || !item.id) continue
+      if (typeof item.deletedAt !== 'string' || !item.deletedAt) continue
+      const entry: VaultCatalogTombstone = {
+        id: item.id,
+        kind,
+        name: typeof item.name === 'string' ? item.name : '',
+        deletedAt: item.deletedAt
+      }
+      const existing = catalogTombstones.get(catalogKey(entry))
+      if (!existing || entry.deletedAt > existing.deletedAt) catalogTombstones.set(catalogKey(entry), entry)
+    }
+
+    const mergeCatalog = <T extends { id: string; updatedAt?: string }>(
+      local: T[],
+      remote: unknown[],
+      kind: VaultCatalogTombstone['kind']
+    ): { list: T[]; added: number; updated: number } => {
       const list = [...local]
       let added = 0
       let updated = 0
@@ -1012,6 +1109,13 @@ export class VaultStore {
         if (!item || typeof item !== 'object') continue
         const candidate = item as T
         if (typeof candidate.id !== 'string' || !candidate.id) continue
+        const key = catalogKey({ kind, id: candidate.id })
+        const tomb = catalogTombstones.get(key)
+        if (tomb) {
+          // 删除时间不早于这版内容：删除优先；否则说明删除之后又改过，墓碑作废
+          if (tomb.deletedAt >= (candidate.updatedAt ?? '')) continue
+          catalogTombstones.delete(key)
+        }
         const index = list.findIndex(existing => existing.id === candidate.id)
         if (index < 0) {
           list.push(candidate)
@@ -1026,8 +1130,62 @@ export class VaultStore {
       return { list, added, updated }
     }
 
-    const categories = mergeCatalog(file.categories, Array.isArray(snapshot.categories) ? snapshot.categories : [])
-    const sources = mergeCatalog(file.sources, Array.isArray(snapshot.sources) ? snapshot.sources : [])
+    /**
+     * 把墓碑落到本机目录项上。
+     *
+     * 分类 / 来源还被本机密钥引用时不能删：密钥会变成孤儿（读盘时被过滤掉，等于悄悄丢数据）。
+     * 这时保留目录项、墓碑也留着 —— 对端不会把它再推回来，本机也不丢密钥。
+     * 预置项同理跳过：它们每次读盘都会由预置表补回，删了只会每轮重复触发写入。
+     */
+    const applyCatalogTombstones = <T extends { id: string; updatedAt?: string; builtin?: boolean }>(
+      list: T[],
+      kind: VaultCatalogTombstone['kind'],
+      isReferenced: (item: T) => boolean
+    ): { list: T[]; removed: number } => {
+      const kept: T[] = []
+      let removed = 0
+      for (const item of list) {
+        const key = catalogKey({ kind, id: item.id })
+        const tomb = catalogTombstones.get(key)
+        if (!tomb) {
+          kept.push(item)
+          continue
+        }
+        if (tomb.deletedAt < (item.updatedAt ?? '')) {
+          // 删除之后又被改过：删除失效，墓碑作废
+          catalogTombstones.delete(key)
+          kept.push(item)
+          continue
+        }
+        if (item.builtin === true || isReferenced(item)) {
+          kept.push(item)
+          continue
+        }
+        removed++
+      }
+      return { list: kept, removed }
+    }
+
+    const mergedCategories = mergeCatalog(
+      file.categories,
+      Array.isArray(snapshot.categories) ? snapshot.categories : [],
+      'category'
+    )
+    const mergedSources = mergeCatalog(
+      file.sources,
+      Array.isArray(snapshot.sources) ? snapshot.sources : [],
+      'source'
+    )
+    const categories = applyCatalogTombstones(
+      mergedCategories.list,
+      'category',
+      item => file.secrets.some(secret => secret.categoryId === item.id)
+    )
+    const sources = applyCatalogTombstones(
+      mergedSources.list,
+      'source',
+      item => file.secrets.some(secret => secret.sourceId === item.id)
+    )
 
     const nextCategoryIds = new Set(categories.list.map(item => item.id))
     const nextSourceIds = new Set(sources.list.map(item => item.id))
@@ -1126,8 +1284,9 @@ export class VaultStore {
       || alwaysOnTop !== file.clipboardModalAlwaysOnTop
       || onTopMs !== file.clipboardModalOnTopMs
 
-    const changed = categories.added > 0 || sources.added > 0
-      || categories.updated > 0 || sources.updated > 0
+    const changed = mergedCategories.added > 0 || mergedSources.added > 0
+      || mergedCategories.updated > 0 || mergedSources.updated > 0
+      || categories.removed > 0 || sources.removed > 0
       || addedSecrets > 0 || updatedSecrets > 0 || removedByTombstone > 0 || prefsChanged
 
     // 墓碑也要落盘：合并进来的「对端删除」必须留在本机，否则下一轮又会被旧包复活
@@ -1136,7 +1295,13 @@ export class VaultStore {
       list.map(item => `${item.id}@${item.deletedAt}`).sort().join('|')
     const tombstonesChanged = tombstoneKey(nextTombstones) !== tombstoneKey(file.deletedSecrets)
 
-    if (changed || tombstonesChanged) {
+    // 目录墓碑同样要落盘：合并进来的「对端删除」必须留在本机
+    const nextCatalogTombstones = pruneCatalogTombstones([...catalogTombstones.values()])
+    const catalogTombstoneKey = (list: VaultCatalogTombstone[]): string =>
+      list.map(item => `${item.kind}:${item.id}@${item.deletedAt}`).sort().join('|')
+    const catalogChanged = catalogTombstoneKey(nextCatalogTombstones) !== catalogTombstoneKey(file.deletedCatalog)
+
+    if (changed || tombstonesChanged || catalogChanged) {
       this.syncCache = null
       await this.writeFile({
         ...file,
@@ -1144,6 +1309,7 @@ export class VaultStore {
         sources: sources.list,
         secrets,
         deletedSecrets: nextTombstones,
+        deletedCatalog: nextCatalogTombstones,
         clipboardWatchEnabled: watchEnabled,
         clipboardModalAlwaysOnTop: alwaysOnTop,
         clipboardModalOnTopMs: onTopMs
@@ -1154,10 +1320,10 @@ export class VaultStore {
       updatedSecrets,
       skippedSecrets,
       deletedSecrets: removedByTombstone,
-      addedCategories: categories.added,
-      updatedCategories: categories.updated,
-      addedSources: sources.added,
-      updatedSources: sources.updated
+      addedCategories: mergedCategories.added,
+      updatedCategories: mergedCategories.updated,
+      addedSources: mergedSources.added,
+      updatedSources: mergedSources.updated
     }
   }
 
