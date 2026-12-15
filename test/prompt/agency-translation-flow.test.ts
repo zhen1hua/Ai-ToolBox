@@ -371,3 +371,155 @@ describe('useAgencyPreTranslate - 开关与停因', () => {
     expect(mocks.streamGeneration).not.toHaveBeenCalled();
   });
 });
+
+describe('useAgencyPreTranslate - 单轮预算', () => {
+  /** 10 个待翻角色，预算 2 条；onTranslated 回写索引，模拟真实调用方 */
+  function makePre(budget: number) {
+    const index: Record<string, { titleZh: string; descriptionZh: string }> = {};
+    return useAgencyPreTranslate({
+      getCandidates: () =>
+        Array.from({ length: 10 }, (_, i) =>
+          view({
+            id: `a${i}`,
+            blobSha: String(i).padStart(2, '0').repeat(20),
+            nameFromPath: `Role ${i}`,
+          })
+        ),
+      getIndex: () => index,
+      onTranslated: (hash, patch) => {
+        index[hash] = patch;
+      },
+      gapMs: 0,
+      budget,
+    });
+  }
+
+  beforeEach(() => {
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"title":"学术人类学家","description":""}',
+    });
+  });
+
+  it('翻满预算就停，并把剩余条数报给界面', async () => {
+    const pre = makePre(2);
+    pre.start();
+    await flush(20);
+
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
+    expect(pre.budgetReached.value).toBe(true);
+    expect(pre.budgetRest.value).toBe(8);
+    expect(pre.done.value).toBe(2);
+    // 预算用完不是失败，不能留下停因
+    expect(pre.stoppedReason.value).toBe('');
+    expect(pre.isRunning.value).toBe(false);
+  });
+
+  it('点继续再翻下一批，不会从头重翻', async () => {
+    const pre = makePre(2);
+    pre.start();
+    await flush(20);
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
+
+    pre.continueBatch();
+    await flush(20);
+
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(4);
+    expect(pre.budgetReached.value).toBe(true);
+    expect(pre.budgetRest.value).toBe(6);
+    // 进度是新一批的计数，不累加
+    expect(pre.done.value).toBe(2);
+  });
+
+  it('待翻条数少于预算时一次翻完，不出现「还有 N 条」', async () => {
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+      budget: 5,
+    });
+
+    pre.start();
+    await flush(10);
+
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
+    expect(pre.budgetReached.value).toBe(false);
+    expect(pre.budgetRest.value).toBe(0);
+    expect(pre.isRunning.value).toBe(false);
+  });
+
+  it('预算为 0 表示不限，按清单条数翻完', async () => {
+    const pre = makePre(0);
+    pre.start();
+    await flush(40);
+
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(10);
+    expect(pre.budgetReached.value).toBe(false);
+  });
+});
+
+describe('useAgencyPreTranslate - 暂停来源', () => {
+  beforeEach(() => {
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"title":"学术人类学家","description":""}',
+    });
+  });
+
+  it('窗口隐藏按住期间不发请求，重新可见后继续', async () => {
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view(), view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' })],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.pause('hidden');
+    pre.start();
+    await flush(10);
+    expect(mocks.streamGeneration).not.toHaveBeenCalled();
+
+    pre.resume('hidden');
+    await flush(20);
+    expect(mocks.streamGeneration).toHaveBeenCalled();
+  });
+
+  it('弹窗暂停未放开时，窗口重新可见也不该继续', async () => {
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view(), view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' })],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.pause('dialog');
+    pre.pause('hidden');
+    pre.start();
+    pre.resume('hidden');
+    await flush(10);
+
+    // 弹窗还开着，正文翻译优先，预翻译必须继续让路
+    expect(mocks.streamGeneration).not.toHaveBeenCalled();
+    expect(pre.isPaused.value).toBe(true);
+
+    pre.resume('dialog');
+    await flush(20);
+    expect(mocks.streamGeneration).toHaveBeenCalled();
+  });
+
+  it('关掉开关时把暂停来源一并清掉，重新打开不被旧暂停卡住', async () => {
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.pause('dialog');
+    pre.setEnabled(false);
+    expect(pre.isPaused.value).toBe(false);
+
+    pre.setEnabled(true);
+    await flush(10);
+    expect(mocks.streamGeneration).toHaveBeenCalled();
+  });
+});

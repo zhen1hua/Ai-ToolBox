@@ -15,6 +15,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   AGENCY_TRANSLATIONS_DIR,
   clearTranslations,
+  clearTranslationsReport,
+  inspectTranslations,
+  pruneTranslations,
   readTranslation,
   readTranslationIndex,
   saveTranslation,
@@ -137,5 +140,74 @@ describe('清理', () => {
 
     expect(await readTranslation(HASH_A, dir)).toBeNull();
     expect(await readTranslationIndex(dir)).toEqual({});
+  });
+});
+
+describe('孤儿回收', () => {
+  const HASH_C = 'c'.repeat(40);
+
+  it('统计篇数、字节数与孤儿篇数', async () => {
+    const dir = await tmpDir();
+    await saveTranslation({ contentHash: HASH_A, titleZh: '学术人类学家' }, dir);
+    await saveTranslation({ contentHash: HASH_B, titleZh: '学术地理学家' }, dir);
+
+    const stats = await inspectTranslations([HASH_A], dir);
+    expect(stats.count).toBe(2);
+    expect(stats.bytes).toBeGreaterThan(0);
+    expect(stats.orphanCount).toBe(1);
+    expect(stats.orphanBytes).toBeGreaterThan(0);
+  });
+
+  it('没有清单时不把任何一篇算成孤儿（避免诱使用户一键删光）', async () => {
+    const dir = await tmpDir();
+    await saveTranslation({ contentHash: HASH_A, titleZh: '学术人类学家' }, dir);
+
+    const stats = await inspectTranslations([], dir);
+    expect(stats.count).toBe(1);
+    expect(stats.orphanCount).toBe(0);
+  });
+
+  it('清单为空时拒绝清理，并保住现有译文', async () => {
+    const dir = await tmpDir();
+    await saveTranslation({ contentHash: HASH_A, titleZh: '学术人类学家' }, dir);
+
+    await expect(pruneTranslations([], dir)).rejects.toThrow();
+    expect(await readTranslation(HASH_A, dir)).not.toBeNull();
+  });
+
+  it('只删当前清单之外的，留下的仍可读', async () => {
+    const dir = await tmpDir();
+    await saveTranslation({ contentHash: HASH_A, titleZh: '学术人类学家' }, dir);
+    await saveTranslation({ contentHash: HASH_B, titleZh: '学术地理学家' }, dir);
+    await saveTranslation({ contentHash: HASH_C, titleZh: '学术历史学家' }, dir);
+
+    const res = await pruneTranslations([HASH_A, HASH_C], dir);
+    expect(res.removed).toBe(1);
+    expect(res.bytes).toBeGreaterThan(0);
+
+    expect(await readTranslation(HASH_B, dir)).toBeNull();
+    expect((await readTranslation(HASH_A, dir))?.titleZh).toBe('学术人类学家');
+    expect((await readTranslation(HASH_C, dir))?.titleZh).toBe('学术历史学家');
+  });
+
+  it('清理不碰非译文文件', async () => {
+    const dir = await tmpDir();
+    await fsp.mkdir(translationsDir(dir), { recursive: true });
+    await fsp.writeFile(path.join(translationsDir(dir), 'notes.txt'), 'x', 'utf8');
+    await saveTranslation({ contentHash: HASH_B, titleZh: '学术地理学家' }, dir);
+
+    await pruneTranslations([HASH_A], dir);
+    await expect(fsp.stat(path.join(translationsDir(dir), 'notes.txt'))).resolves.toBeTruthy();
+  });
+
+  it('清空回报删了几篇多少字节', async () => {
+    const dir = await tmpDir();
+    await saveTranslation({ contentHash: HASH_A, titleZh: '学术人类学家' }, dir);
+    await saveTranslation({ contentHash: HASH_B, titleZh: '学术地理学家' }, dir);
+
+    const res = await clearTranslationsReport(dir);
+    expect(res.removed).toBe(2);
+    expect(res.bytes).toBeGreaterThan(0);
+    expect(await inspectTranslations([HASH_A], dir)).toMatchObject({ count: 0, orphanCount: 0 });
   });
 });

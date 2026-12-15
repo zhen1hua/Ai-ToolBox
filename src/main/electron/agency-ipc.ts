@@ -11,6 +11,9 @@
  * - agency:getTranslation     读某篇已落盘的译文（标题/简介/正文）
  * - agency:saveTranslation    增量写译文（标题与正文分开请求，非空才覆盖）
  * - agency:listTranslationIndex  只读标题/简介索引，供列表把所有卡片铺成中文
+ * - agency:translationStats   译文缓存占用与孤儿篇数
+ * - agency:pruneTranslations  回收当前清单之外的译文（清单为空时拒绝执行）
+ * - agency:clearTranslations  清空全部译文
  *
  * 缓存不进安装包、不进云同步；检查更新走 GitHub 未认证 API，手动触发为主，
  * 上层若做定时也须低频（避免触发速率限制）。所有远端请求走域名白名单 + 20s 超时。
@@ -29,6 +32,9 @@ import { AGENCY_AGENTS_REPO } from '@shared/agency-agents-source';
 import { fetchRemoteContent } from './remote-fetch';
 import { clearCatalog, readCatalog, writeCatalog } from './agency-catalog-cache';
 import {
+  clearTranslationsReport,
+  inspectTranslations,
+  pruneTranslations,
   readTranslation,
   readTranslationIndex,
   saveTranslation,
@@ -162,6 +168,34 @@ export function registerAgencyIpcHandlers(): void {
   );
 
   ipcMain.handle('agency:listTranslationIndex', async () => readTranslationIndex());
+
+  // 译文缓存回收：清单刷新后旧 blob 的译文再也不会被命中，只会白占磁盘
+  ipcMain.handle('agency:translationStats', async () => {
+    const keep = await currentBlobShas();
+    return inspectTranslations(keep);
+  });
+
+  ipcMain.handle('agency:pruneTranslations', async () => {
+    const keep = await currentBlobShas();
+    if (keep.length === 0) return { removed: 0, bytes: 0, error: '请先刷新角色清单' };
+    try {
+      return await pruneTranslations(keep);
+    } catch {
+      return { removed: 0, bytes: 0, error: '清理失败，请稍后重试' };
+    }
+  });
+
+  ipcMain.handle('agency:clearTranslations', async () => clearTranslationsReport());
+}
+
+/**
+ * 当前清单里所有角色正文的 blob SHA。
+ * 拿不到清单就返回空数组——各调用方自己决定空数组是「不允许删」还是「不统计孤儿」。
+ */
+async function currentBlobShas(): Promise<string[]> {
+  const catalog = await readCatalog();
+  if (!catalog || !Array.isArray(catalog.agents)) return [];
+  return catalog.agents.map((agent) => String(agent.blobSha ?? '')).filter((sha) => sha.length > 0);
 }
 
 /** 在清单中按稳定 id 查条目；白名单内一层结构，id 唯一 */

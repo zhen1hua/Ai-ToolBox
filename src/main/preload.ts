@@ -465,6 +465,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveTranslation: (payload: { record: { contentHash: string } & Record<string, unknown> }) =>
       ipcRenderer.invoke('agency:saveTranslation', payload),
     listTranslationIndex: () => ipcRenderer.invoke('agency:listTranslationIndex'),
+    translationStats: () => ipcRenderer.invoke('agency:translationStats'),
+    pruneTranslations: () => ipcRenderer.invoke('agency:pruneTranslations'),
+    clearTranslations: () => ipcRenderer.invoke('agency:clearTranslations'),
   },
   github: {
     fetchDrafts: (inputs: string[]) => ipcRenderer.invoke('github:fetchDrafts', { inputs }),

@@ -115,3 +115,113 @@ export async function readTranslationIndex(dir?: string): Promise<AgencyTranslat
 export async function clearTranslations(dir?: string): Promise<void> {
   await fsp.rm(translationsDir(dir), { recursive: true, force: true });
 }
+
+/** 译文缓存占用情况；孤儿 = 当前清单里已不存在该 blob 的译文 */
+export interface TranslationCacheStats {
+  /** 磁盘上的译文篇数 */
+  count: number;
+  /** 译文目录总字节数 */
+  bytes: number;
+  /** 当前清单里已找不到对应角色的篇数（上游删了或内容改过） */
+  orphanCount: number;
+  /** 孤儿译文占用字节数 */
+  orphanBytes: number;
+}
+
+interface CachedFile {
+  hash: string;
+  bytes: number;
+}
+
+/**
+ * 列出译文文件及大小。
+ * 只认 `<40位hex>.json`，其余（临时文件、损坏名）不统计也不删——
+ * 清理接口的职责是回收孤儿译文，不是打扫别人的垃圾。
+ */
+async function listCachedFiles(dir?: string): Promise<CachedFile[]> {
+  const target = translationsDir(dir);
+  let files: string[];
+  try {
+    files = await fsp.readdir(target);
+  } catch {
+    return [];
+  }
+  const out: CachedFile[] = [];
+  for (const file of files) {
+    if (!file.endsWith('.json')) continue;
+    const hash = file.slice(0, -'.json'.length);
+    if (!isTranslationHash(hash)) continue;
+    try {
+      const stat = await fsp.stat(path.join(target, file));
+      out.push({ hash: hash.toLowerCase(), bytes: stat.size });
+    } catch {
+      // 并发删除：跳过即可
+    }
+  }
+  return out;
+}
+
+/**
+ * 统计译文缓存。
+ *
+ * `keepHashes` 为空表示「不知道当前清单」——此时孤儿数按 0 报，
+ * 避免在清单没加载出来时把整目录都标成过期、诱使用户一键删光。
+ */
+export async function inspectTranslations(
+  keepHashes: readonly string[],
+  dir?: string
+): Promise<TranslationCacheStats> {
+  const files = await listCachedFiles(dir);
+  const keep = new Set(keepHashes.map((h) => String(h).toLowerCase()));
+  let orphanCount = 0;
+  let orphanBytes = 0;
+  let bytes = 0;
+  for (const file of files) {
+    bytes += file.bytes;
+    if (keep.size > 0 && !keep.has(file.hash)) {
+      orphanCount += 1;
+      orphanBytes += file.bytes;
+    }
+  }
+  return { count: files.length, bytes, orphanCount, orphanBytes };
+}
+
+/**
+ * 删除当前清单之外的译文（孤儿回收）。
+ *
+ * 护栏：`keepHashes` 为空时直接抛错。调用方拿不到清单就意味着无法判断谁过期，
+ * 这时候「回收」等价于「全删」，必须在上一层的空清单分支就拦住。
+ */
+export async function pruneTranslations(
+  keepHashes: readonly string[],
+  dir?: string
+): Promise<{ removed: number; bytes: number }> {
+  if (keepHashes.length === 0) {
+    throw new Error('没有当前清单，无法判断哪些译文已经过期');
+  }
+  const keep = new Set(keepHashes.map((h) => String(h).toLowerCase()));
+  const files = await listCachedFiles(dir);
+  let removed = 0;
+  let bytes = 0;
+  for (const file of files) {
+    if (keep.has(file.hash)) continue;
+    try {
+      await fsp.rm(translationFilePath(file.hash, dir), { force: true });
+      removed += 1;
+      bytes += file.bytes;
+    } catch {
+      // 单篇删不掉不影响其余，统计按实际删掉的算
+    }
+  }
+  return { removed, bytes };
+}
+
+/** 清空全部译文并回报删了多少（界面要显示结果，不能静默） */
+export async function clearTranslationsReport(
+  dir?: string
+): Promise<{ removed: number; bytes: number }> {
+  const files = await listCachedFiles(dir);
+  const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
+  await clearTranslations(dir);
+  return { removed: files.length, bytes };
+}

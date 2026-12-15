@@ -64,6 +64,14 @@ let mounted: MountedRail | undefined;
 interface AgencyApiStubs {
   previewAgent?: (payload: { agentId: string }) => Promise<unknown>;
   downloadBatch?: (payload: { agentIds: string[] }) => Promise<unknown>;
+  translationStats?: () => Promise<{
+    count: number;
+    bytes: number;
+    orphanCount: number;
+    orphanBytes: number;
+  }>;
+  pruneTranslations?: () => Promise<{ removed: number; bytes: number; error?: string }>;
+  clearTranslations?: () => Promise<{ removed: number; bytes: number; error?: string }>;
   listZhNames?: () => Promise<{
     ok: boolean;
     names: Record<string, { name: string; description: string }>;
@@ -525,5 +533,76 @@ describe('角色库页面 - 后台翻译停因', () => {
 
     // 覆盖说明仍留在工具栏：停因不该抢占它
     expect(root.textContent).toContain('上游中文名 0/4');
+  });
+});
+
+describe('角色库页面 - 译文缓存清理', () => {
+  it('打开后显示占用与过期篇数，并说明清除的代价', async () => {
+    const root = await mountPage(async () => CATALOG, {
+      translationStats: async () => ({ count: 12, bytes: 20 * 1024, orphanCount: 3, orphanBytes: 4096 }),
+    });
+
+    const entry = root.querySelector<HTMLElement>('[aria-label="译文缓存"]');
+    expect(entry).toBeTruthy();
+    entry!.click();
+    await flush();
+    await flush();
+
+    // NModal 渲染在 body 上，不在页面容器里
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('已缓存 12 篇译文');
+    expect(text).toContain('20 KB');
+    expect(text).toContain('3 篇对应上游已更新或删除的角色');
+    // 用户要能在动手前看到代价
+    expect(text).toContain('会再消耗一次模型额度');
+  });
+
+  it('清理过期后刷新统计并回报回收结果', async () => {
+    let statsCalls = 0;
+    const pruneTranslations = vi.fn(async () => ({ removed: 3, bytes: 4096 }));
+    const root = await mountPage(async () => CATALOG, {
+      translationStats: async () => {
+        statsCalls += 1;
+        return statsCalls === 1
+          ? { count: 12, bytes: 20 * 1024, orphanCount: 3, orphanBytes: 4096 }
+          : { count: 9, bytes: 16 * 1024, orphanCount: 0, orphanBytes: 0 };
+      },
+      pruneTranslations,
+    });
+
+    root.querySelector<HTMLElement>('[aria-label="译文缓存"]')!.click();
+    await flush();
+    await flush();
+
+    const pruneBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('.n-modal button')).find(
+      (b) => b.textContent?.trim() === '清理过期'
+    );
+    expect(pruneBtn).toBeTruthy();
+    pruneBtn!.click();
+    await flush();
+    await flush();
+    await flush();
+
+    expect(pruneTranslations).toHaveBeenCalledTimes(1);
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('已清理 3 篇过期译文');
+    // 统计刷新后不能再报 3 篇过期
+    expect(text).toContain('没有过期译文');
+  });
+
+  it('没有过期译文时「清理过期」不可点，避免空操作', async () => {
+    const root = await mountPage(async () => CATALOG, {
+      translationStats: async () => ({ count: 5, bytes: 1024, orphanCount: 0, orphanBytes: 0 }),
+    });
+
+    root.querySelector<HTMLElement>('[aria-label="译文缓存"]')!.click();
+    await flush();
+    await flush();
+
+    const pruneBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('.n-modal button')).find(
+      (b) => b.textContent?.trim() === '清理过期'
+    );
+    expect(pruneBtn).toBeTruthy();
+    expect(pruneBtn!.disabled).toBe(true);
   });
 });

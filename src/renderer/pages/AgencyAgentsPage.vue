@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
-import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NSpin, NSwitch, NTag } from 'naive-ui'
-import { Check, CloudDownload, Refresh, Search } from '@vicons/tabler'
+import { computed, onMounted, ref, watch } from 'vue'
+import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NModal, NPopconfirm, NSpin, NSwitch, NTag } from 'naive-ui'
+import { Check, CloudDownload, Refresh, Search, Trash } from '@vicons/tabler'
 import { AGENCY_ALL_DIVISIONS, useAgencyAgents } from '~/composables/useAgencyAgents'
 import { useAgencyTranslation } from '~/composables/useAgencyTranslation'
 import { useAgencyPreTranslate } from '~/composables/useAgencyPreTranslate'
@@ -116,6 +116,83 @@ function retryPreTranslate(): void {
   preTranslate.retry()
 }
 
+/**
+ * 单轮预算用完。
+ * 与「失败停下」分开表达：这是按设计停在额度边界上，不是出错，
+ * 所以用 info 而不是 warning，文案也只说进度、不说失败。
+ */
+const preTranslateBudgetHint = computed(() => {
+  if (!preTranslate.budgetReached.value) return ''
+  return `本轮已翻译 ${preTranslate.done.value} 条，还有 ${preTranslate.budgetRest.value} 条待续`
+})
+function continuePreTranslate(): void {
+  preTranslate.continueBatch()
+}
+
+/**
+ * 译文缓存清理。
+ *
+ * 译文按上游 blob SHA 落盘，清单刷新后旧 SHA 的译文再也不会被命中，
+ * 只留在磁盘上占地方，所以给用户一个看得见、删得掉的入口。
+ * 「清理过期」只删当前清单里找不到的，「全部清除」才会把还能用的译文一起删，
+ * 后者必须靠文案讲清代价。
+ */
+const isCacheOpen = ref(false)
+const isCacheBusy = ref(false)
+const cacheStats = ref<{ count: number; bytes: number; orphanCount: number; orphanBytes: number } | null>(null)
+const cacheMessage = ref('')
+
+async function openTranslationCache(): Promise<void> {
+  isCacheOpen.value = true
+  cacheMessage.value = ''
+  cacheStats.value = null
+  const agency = window.electronAPI?.agency
+  if (!agency?.translationStats) {
+    cacheMessage.value = '当前版本不支持读取译文缓存'
+    return
+  }
+  try {
+    cacheStats.value = await agency.translationStats()
+  } catch {
+    cacheMessage.value = '读取译文缓存失败'
+  }
+}
+
+async function pruneTranslationCache(): Promise<void> {
+  const agency = window.electronAPI?.agency
+  if (!agency?.pruneTranslations) return
+  isCacheBusy.value = true
+  cacheMessage.value = ''
+  try {
+    const res = await agency.pruneTranslations()
+    if (res.error) cacheMessage.value = res.error
+    else cacheMessage.value = `已清理 ${res.removed} 篇过期译文，回收 ${formatAgentSize(res.bytes)}`
+    cacheStats.value = await agency.translationStats()
+  } catch {
+    cacheMessage.value = '清理失败，请稍后重试'
+  } finally {
+    isCacheBusy.value = false
+  }
+}
+
+async function clearTranslationCache(): Promise<void> {
+  const agency = window.electronAPI?.agency
+  if (!agency?.clearTranslations) return
+  isCacheBusy.value = true
+  cacheMessage.value = ''
+  try {
+    const res = await agency.clearTranslations()
+    cacheMessage.value = res.error
+      ? res.error
+      : `已清除 ${res.removed} 篇译文，释放 ${formatAgentSize(res.bytes)}`
+    cacheStats.value = await agency.translationStats()
+  } catch {
+    cacheMessage.value = '清除失败，请稍后重试'
+  } finally {
+    isCacheBusy.value = false
+  }
+}
+
 // 正文下载完再开始翻：预览打开即自动补标题/简介/正文，命中缓存则一次请求都不发
 watch(
   () => previewDraft.value?.contentHash,
@@ -177,6 +254,15 @@ const MAX_VISIBLE_FAILURES = 5
         </p>
       </div>
       <div class="agency-page__actions">
+        <NButton
+          size="small"
+          quaternary
+          title="译文缓存"
+          aria-label="译文缓存"
+          @click="openTranslationCache"
+        >
+          <template #icon><NIcon :component="Trash" /></template>
+        </NButton>
         <NButton size="small" :loading="isChecking" :disabled="isRefreshing" @click="checkUpdates">
           <template #icon><NIcon :component="CloudDownload" /></template>
           检查更新
@@ -204,6 +290,17 @@ const MAX_VISIBLE_FAILURES = 5
     >
       {{ preTranslateStopped }}
       <NButton size="tiny" quaternary @click="retryPreTranslate">重试</NButton>
+    </NAlert>
+
+    <!-- 预算用完：告诉用户还剩多少，要不要继续花额度由用户决定 -->
+    <NAlert
+      v-else-if="preTranslateBudgetHint"
+      class="agency-page__alert"
+      type="info"
+      :bordered="false"
+    >
+      {{ preTranslateBudgetHint }}
+      <NButton size="tiny" quaternary @click="continuePreTranslate">继续翻译</NButton>
     </NAlert>
 
     <!-- 批量导入的失败明细：逐条给出角色与原因，不只报一个数字 -->
@@ -424,6 +521,53 @@ const MAX_VISIBLE_FAILURES = 5
       @retry="retryPreview"
       @translate="handleRetranslate"
     />
+
+    <!-- 译文缓存：看得见占用，删得掉过期；「全部清除」要二次确认 -->
+    <NModal
+      v-model:show="isCacheOpen"
+      preset="card"
+      title="译文缓存"
+      class="cache-modal"
+      style="width: 460px"
+    >
+      <div class="cache-panel">
+        <template v-if="cacheStats">
+          <p class="cache-panel__line">
+            已缓存 {{ cacheStats.count }} 篇译文，占用 {{ formatAgentSize(cacheStats.bytes) }}
+          </p>
+          <p v-if="cacheStats.orphanCount" class="cache-panel__hint">
+            其中 {{ cacheStats.orphanCount }} 篇对应上游已更新或删除的角色（{{
+              formatAgentSize(cacheStats.orphanBytes)
+            }}），可以清理。
+          </p>
+          <p v-else class="cache-panel__hint">没有过期译文。</p>
+        </template>
+        <p v-else-if="!cacheMessage" class="cache-panel__hint">读取中…</p>
+        <p v-if="cacheMessage" class="cache-panel__msg">{{ cacheMessage }}</p>
+        <p class="cache-panel__note">
+          译文只用于阅读，不写回正文。清除后再次打开对应角色会重新翻译，会再消耗一次模型额度。
+        </p>
+      </div>
+      <template #footer>
+        <div class="cache-panel__footer">
+          <NButton
+            size="small"
+            :loading="isCacheBusy"
+            :disabled="!cacheStats?.orphanCount"
+            @click="pruneTranslationCache"
+          >
+            清理过期
+          </NButton>
+          <NPopconfirm @positive-click="clearTranslationCache">
+            <template #trigger>
+              <NButton size="small" type="error" ghost :disabled="!cacheStats?.count">全部清除</NButton>
+            </template>
+            清除全部译文？已翻好的角色下次打开要重新翻译。
+          </NPopconfirm>
+          <NButton size="small" quaternary @click="isCacheOpen = false">关闭</NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -732,5 +876,41 @@ const MAX_VISIBLE_FAILURES = 5
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* 译文缓存弹窗：占用数字、说明、提示分三层，避免一堆同级文字 */
+.cache-panel {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.cache-panel__line {
+  margin: 0 0 6px;
+  color: var(--content-primary);
+}
+
+.cache-panel__hint {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--content-secondary);
+}
+
+.cache-panel__msg {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--content-primary);
+}
+
+.cache-panel__note {
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--content-tertiary);
+}
+
+.cache-panel__footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
 }
 </style>

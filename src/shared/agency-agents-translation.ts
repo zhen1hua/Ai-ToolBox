@@ -29,6 +29,22 @@ export interface AgencyTranslationRecord {
 /** 列表只需要标题/简介，避免一次读回几百篇正文 */
 export type AgencyTranslationIndex = Record<string, Pick<AgencyTranslationRecord, 'titleZh' | 'descriptionZh'>>;
 
+/** 译文缓存占用；孤儿 = 当前清单里已找不到对应正文 blob 的译文 */
+export interface AgencyTranslationCacheStats {
+  count: number;
+  bytes: number;
+  orphanCount: number;
+  orphanBytes: number;
+}
+
+/** 清理结果：删了几篇、回收多少字节 */
+export interface AgencyTranslationCleanupResult {
+  removed: number;
+  bytes: number;
+  /** 拒绝执行或失败时的原因；成功时为空 */
+  error?: string;
+}
+
 /** 缓存键只接受 git SHA 形态，顺便挡掉以 hash 拼路径时的穿越风险 */
 export function isTranslationHash(value: string): boolean {
   return /^[0-9a-f]{7,64}$/i.test(String(value ?? ''));

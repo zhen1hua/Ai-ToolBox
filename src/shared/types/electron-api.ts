@@ -564,6 +564,18 @@ export default interface ElectronApi {
     listTranslationIndex: () => Promise<
       import('../agency-agents-translation').AgencyTranslationIndex
     >
+    /** 译文缓存占用与孤儿篇数（清单未加载时孤儿按 0 报） */
+    translationStats: () => Promise<
+      import('../agency-agents-translation').AgencyTranslationCacheStats
+    >
+    /** 回收当前清单之外的译文；拿不到清单时返回 error 而不执行 */
+    pruneTranslations: () => Promise<
+      import('../agency-agents-translation').AgencyTranslationCleanupResult
+    >
+    /** 清空全部译文 */
+    clearTranslations: () => Promise<
+      import('../agency-agents-translation').AgencyTranslationCleanupResult
+    >
   }
 
   github: {
