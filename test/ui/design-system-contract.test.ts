@@ -13,11 +13,14 @@ const collectFiles = (directory: string): string[] => readdirSync(directory, { w
     return desktopExtensions.has(extname(entry.name)) ? [path] : [];
   });
 
-const desktopFiles = collectFiles(rendererRoot).filter(path => (
-  !path.includes('/pages/mobile/')
-  && !path.includes('/components/mobile/')
-  && !path.endsWith('/assets/styles/mobile.css')
-));
+const toPosix = (path: string): string => path.split('\\').join('/');
+const desktopFiles = collectFiles(rendererRoot).filter(path => {
+  // Windows 下 path 是反斜杠，不归一化会把移动端文件也算进桌面契约
+  const normalized = toPosix(path);
+  return !normalized.includes('/pages/mobile/')
+    && !normalized.includes('/components/mobile/')
+    && !normalized.endsWith('/assets/styles/mobile.css');
+});
 
 describe('desktop design-system contract', () => {
   it('keeps the AI design prompt discoverable for future agents', () => {
@@ -144,9 +147,19 @@ describe('desktop design-system contract', () => {
   });
 
   it('does not use numeric persistent shadows inside desktop Vue components', () => {
-    const numericShadow = /box-shadow:\s*(?!none\b|var\()[^;}]*(?:rgba?|#|\d+px)/;
+    // 逐条解析声明值再判断：直接写「box-shadow 后面不是 none/var(」的正则，
+    // 会因 \s* 回溯把 `var(--shadow-xl, 0 24px 60px rgba(...))` 这类带回退值的令牌误判成数值阴影
+    const shadowDeclaration = /box-shadow\s*:\s*([^;}]+)/g;
+    const hasNumericPersistentShadow = (source: string): boolean => {
+      for (const match of source.matchAll(shadowDeclaration)) {
+        const value = match[1].trim();
+        if (/^(?:none\b|var\()/.test(value)) continue;
+        if (/rgba?|#|\d+px/.test(value)) return true;
+      }
+      return false;
+    };
     const offenders = desktopFiles
-      .filter(path => path.endsWith('.vue') && numericShadow.test(readFileSync(path, 'utf8')))
+      .filter(path => path.endsWith('.vue') && hasNumericPersistentShadow(readFileSync(path, 'utf8')))
       .map(path => relative(root, path));
     expect(offenders).toEqual([]);
   });
