@@ -8,6 +8,7 @@
  */
 import { computed, ref } from 'vue';
 import i18n from '~/i18n';
+import { api } from '~/lib/api';
 import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
 import type { AgencyPromptDraft, AgentZhNames } from '@shared/agency-agents-agent';
 import { agencyRoleKey, roleKeyOfDraft } from '@shared/agency-agents-import';
@@ -55,6 +56,19 @@ function t(key: string, named?: Record<string, unknown>): string {
 
 /** 侧栏「全部」用固定值，避免和真实部门 id 冲突 */
 export const AGENCY_ALL_DIVISIONS = 'all';
+
+/**
+ * 读设置页存的 GitHub 访问密钥（与 GitHub 项目搜索页同一把）。
+ * 检查更新/刷新清单带上它，配额从匿名 60 次/小时提升到 5000 次/小时；
+ * 未配置或读取失败返回空串，走匿名请求。
+ */
+async function readGithubToken(): Promise<string> {
+  try {
+    return (await api.settingValues.string.get.query({ key: 'github.token' })) || '';
+  } catch {
+    return '';
+  }
+}
 
 export function useAgencyAgents() {
   const catalog = ref<AgencyCatalog | null>(null);
@@ -570,13 +584,14 @@ export function useAgencyAgents() {
   async function refreshCatalog(): Promise<void> {
     const api = window.electronAPI?.agency;
     if (!api) return;
+    const token = await readGithubToken();
     isRefreshing.value = true;
     error.value = '';
     notice.value = '';
     try {
       // 新清单对应新的 commitSha，旧中文名表可能对不上新文件名，先清空再重拉
       zhNames.value = {};
-      catalog.value = await api.refreshCatalog();
+      catalog.value = await api.refreshCatalog(token || undefined);
       void loadZhNames();
       void loadTranslationIndex();
       notice.value = t('agency.notice.refreshed', { count: catalog.value.agents.length });
@@ -593,15 +608,16 @@ export function useAgencyAgents() {
     }
   }
 
-  /** 只比对 commit SHA：有更新时提示用户手动刷新，不静默覆盖 */
+    /** 只比对 commit SHA：有更新时提示用户手动刷新，不静默覆盖 */
   async function checkUpdates(): Promise<void> {
     const api = window.electronAPI?.agency;
     if (!api) return;
+    const token = await readGithubToken();
     isChecking.value = true;
     error.value = '';
     notice.value = '';
     try {
-      const result = await api.checkUpdates();
+      const result = await api.checkUpdates(token || undefined);
       if (result.error) {
         // 主进程已把网络错误翻成可读文案（限流/超时），这里只负责展示
         error.value = result.error;

@@ -81,16 +81,61 @@ describe('fetchRemoteContent - 既有行为回归', () => {
   });
 });
 
+describe('fetchRemoteContentWithMeta - 密钥透传', () => {
+  it('带 token 且域名是 GitHub 系时附加 Authorization: Bearer', async () => {
+    const seen: { url: string; headers: Record<string, string> } = { url: '', headers: {} };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
+        seen.url = url;
+        seen.headers = init?.headers ?? {};
+        return textResponse('ok');
+      })
+    );
+    await fetchRemoteContentWithMeta(URL_OK, { token: ' ghp_test123 ' });
+    expect(seen.headers.Authorization).toBe('Bearer ghp_test123');
+  });
+
+  it('token 只发给 GitHub 域名，gitee 等其它白名单域名绝不携带', async () => {
+    const seen: { url: string; headers: Record<string, string> } = { url: '', headers: {} };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
+        seen.url = url;
+        seen.headers = init?.headers ?? {};
+        return textResponse('ok');
+      })
+    );
+    await fetchRemoteContentWithMeta('https://gitee.com/api/v5/x', { token: 'ghp_test123' });
+    expect(seen.headers.Authorization).toBeUndefined();
+  });
+
+  it('不传 token 或空串时保持匿名（不带 Authorization 头）', async () => {
+    const seen: { headers: Record<string, string> } = { headers: {} };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: { headers?: Record<string, string> }) => {
+        seen.headers = init?.headers ?? {};
+        return textResponse('ok');
+      })
+    );
+    await fetchRemoteContentWithMeta(URL_OK);
+    await fetchRemoteContentWithMeta(URL_OK, { token: '   ' });
+    expect(seen.headers.Authorization).toBeUndefined();
+  });
+});
+
 describe('describeRemoteFetchError', () => {
   it('403/429 翻成限流提示', () => {
     expect(describeRemoteFetchError(new Error('HTTP 403：/repos/x/y/commits'))).toContain('限流');
     expect(describeRemoteFetchError(new Error('HTTP 429：/repos/x/y/commits'))).toContain('限流');
   });
 
-  it('限流提示里带重试语义与额度事实', () => {
+  it('403 提示里给出匿名额度事实与配密钥出口', () => {
     const msg = describeRemoteFetchError(new Error('HTTP 403：/x'));
     expect(msg).toContain('60');
-    expect(msg).toContain('稍后再试');
+    expect(msg).toContain('5000');
+    expect(msg).toContain('GitHub Token');
   });
 
   it('其他错误原样透传（超时、格式异常等已有自己的文案）', () => {

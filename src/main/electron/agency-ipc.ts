@@ -15,8 +15,9 @@
  * - agency:pruneTranslations  回收当前清单之外的译文（清单为空时拒绝执行）
  * - agency:clearTranslations  清空全部译文
  *
- * 缓存不进安装包、不进云同步；检查更新走 GitHub 未认证 API，手动触发为主，
- * 上层若做定时也须低频（避免触发速率限制）。所有远端请求走域名白名单 + 20s 超时。
+ * 缓存不进安装包、不进云同步；检查更新优先带 GitHub 密钥（5000 次/小时，
+ * 未配置则匿名 60 次/小时），手动触发为主，上层若做定时也须低频（避免触发速率限制）。
+ * 所有远端请求走域名白名单 + 20s 超时。
  */
 import { ipcMain } from 'electron';
 import {
@@ -51,6 +52,7 @@ import {
   type DownloadedAgent,
   type DownloadBatchResult,
 } from './agency-agent-service';
+import { ProjectBackupConfigStore } from '../project-backup/config';
 
 interface CheckUpdatesResult {
   hasUpdate: boolean;
@@ -67,10 +69,10 @@ interface LatestCommit {
 }
 
 /** 取上游最新 commit SHA（只发一个极小的请求，不下载目录或正文；带 ETag 则 304 不耗配额） */
-async function fetchLatestCommitSha(etag?: string): Promise<LatestCommit> {
+async function fetchLatestCommitSha(etag?: string, token?: string): Promise<LatestCommit> {
   const result = await fetchRemoteContentWithMeta(
     `https://api.github.com/repos/${AGENCY_AGENTS_REPO}/commits?per_page=1`,
-    { ifNoneMatch: etag }
+    { ifNoneMatch: etag, token }
   );
   if (result.status === 304) {
     return { sha: '', notModified: true, etag: result.etag };
@@ -82,13 +84,29 @@ async function fetchLatestCommitSha(etag?: string): Promise<LatestCommit> {
   return { sha: commits[0].sha, notModified: false, etag: result.etag };
 }
 
+/**
+ * 解析本次请求可用的 GitHub 访问密钥：渲染层传入的设置页密钥优先，
+ * 没传则回落到「项目备份」里配过的 Token（同一台机器大概率配过其一）。
+ * 都没有就返回 undefined，走匿名请求（60 次/小时）。
+ */
+async function resolveGithubToken(v: unknown): Promise<string | undefined> {
+  if (typeof v === 'string' && v.trim()) return v.trim();
+  try {
+    const config = await new ProjectBackupConfigStore().load();
+    return config.github.token?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function registerAgencyIpcHandlers(): void {
   ipcMain.handle('agency:listCatalog', async () => readCatalog());
 
-  ipcMain.handle('agency:checkUpdates', async (): Promise<CheckUpdatesResult> => {
+  ipcMain.handle('agency:checkUpdates', async (_event, token?: unknown): Promise<CheckUpdatesResult> => {
     const local = await readCatalog();
     try {
-      const latest = await fetchLatestCommitSha(local?.commitEtag);
+      const githubToken = await resolveGithubToken(token);
+      const latest = await fetchLatestCommitSha(local?.commitEtag, githubToken);
       if (!latest.notModified) {
         const remoteSha = latest.sha;
         // 把新 ETag 记下来：下次检查上游没变就走 304，不再消耗匿名配额
@@ -111,11 +129,12 @@ export function registerAgencyIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('agency:refreshCatalog', async () => {
+  ipcMain.handle('agency:refreshCatalog', async (_event, token?: unknown) => {
+    const githubToken = await resolveGithubToken(token);
     const [treeRaw, divisionsRaw, latest] = await Promise.all([
-      fetchRemoteContent(treeApiUrl()),
-      fetchRemoteContent(divisionsRawUrl()),
-      fetchLatestCommitSha(),
+      fetchRemoteContent(treeApiUrl(), { token: githubToken }),
+      fetchRemoteContent(divisionsRawUrl(), { token: githubToken }),
+      fetchLatestCommitSha(undefined, githubToken),
     ]);
     const catalog: AgencyCatalog = {
       ...buildCatalog(treeRaw, divisionsRaw, latest.sha),

@@ -43,6 +43,11 @@ export interface RemoteFetchOptions {
   maxBytes?: number;
   /** 上次响应的 ETag：带上后上游没变会返回 304，GitHub 对 304 不计配额 */
   ifNoneMatch?: string;
+  /**
+   * GitHub 访问密钥（PAT）：带上后配额从匿名 60 次/小时提到 5000 次/小时。
+   * 只对 *.github.com 域名附加 Authorization 头，绝不发给 gitee 等其它白名单域名。
+   */
+  token?: string;
 }
 
 export interface RemoteFetchResult {
@@ -53,11 +58,15 @@ export interface RemoteFetchResult {
   text: string | null;
 }
 
-/** 把抓取错误翻成给用户看的一句话；403/429 是匿名接口限流，不是配置坏了 */
+/** 把抓取错误翻成给用户看的一句话；403/429 是接口限流/拒绝，不是配置坏了 */
 export function describeRemoteFetchError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  if (/\bHTTP (403|429)\b/.test(msg)) {
-    return 'GitHub 匿名接口限流（每 IP 每小时 60 次，共享代理出口时易被用尽），请稍后再试';
+  if (/\bHTTP 429\b/.test(msg)) {
+    return 'GitHub 接口限流（429），请稍后再试';
+  }
+  if (/\bHTTP 403\b/.test(msg)) {
+    return 'GitHub 接口限流（403）：匿名请求每 IP 每小时仅 60 次，共享代理出口的配额常被别人用尽；'
+      + '可在「设置 → GitHub Token」里配置访问密钥，配额提升到 5000 次/小时';
   }
   return msg;
 }
@@ -111,6 +120,12 @@ export async function fetchRemoteContentWithMeta(
       Accept: 'text/plain, application/json, */*',
     };
     if (options.ifNoneMatch) headers['If-None-Match'] = options.ifNoneMatch;
+    // 密钥只发给 GitHub 系域名（api.github.com / raw / codeload / github.com），
+    // gitee、gitlab 等其它白名单域名绝不携带，避免凭据外泄
+    const githubToken = options.token?.trim();
+    if (githubToken && url.hostname.endsWith('github.com')) {
+      headers.Authorization = `Bearer ${githubToken}`;
+    }
     const resp = await doFetch(url.toString(), { signal: controller.signal, headers });
     const etag = resp.headers.get('etag') ?? '';
     if (resp.status === 304) {

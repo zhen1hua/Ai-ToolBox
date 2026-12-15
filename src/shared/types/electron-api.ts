@@ -524,15 +524,16 @@ export default interface ElectronApi {
   agency: {
     /** 读本地清单缓存，不联网 */
     listCatalog: () => Promise<AgencyCatalog | null>
-    /** 只比对 commit SHA，不下载正文；error 不为空 = 检查失败，界面直接展示该文案 */
-    checkUpdates: () => Promise<{
+    /** 只比对 commit SHA，不下载正文；error 不为空 = 检查失败，界面直接展示该文案。
+     *  token 可选：带 GitHub 密钥配额 5000 次/小时，不带则匿名 60 次/小时 */
+    checkUpdates: (token?: string) => Promise<{
       hasUpdate: boolean
       localSha: string | null
       remoteSha: string
       error?: string
     }>
-    /** 拉取上游清单并重建缓存 */
-    refreshCatalog: () => Promise<AgencyCatalog>
+    /** 拉取上游清单并重建缓存；token 含义同 checkUpdates */
+    refreshCatalog: (token?: string) => Promise<AgencyCatalog>
     /** 清空清单缓存 */
     clearCatalog: () => Promise<void>
     /** 上游中文名表（按清单 commitSha 内存缓存）；ok=false 时由界面给重试入口 */
