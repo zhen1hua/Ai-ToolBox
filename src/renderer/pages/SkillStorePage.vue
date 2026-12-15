@@ -21,8 +21,10 @@ import {
 } from '@shared/wb-categories'
 import { AGENT_TARGETS, getAgentTarget, type AgentTargetDef } from '@shared/agent-targets'
 import SkillDownloadMonitor from '~/components/skills/SkillDownloadMonitor.vue'
+import { useConfirmDialog } from '~/composables/useConfirmDialog'
 
 const message = useMessage()
+const confirmDialog = useConfirmDialog()
 const {
   installedSkills,
   loadInstalledSkills,
@@ -833,14 +835,17 @@ async function handleInstallAll(category?: string) {
   }
   // 规模提示不再额外枚举一遍：首次枚举在下载流程里带进度展示，之后复用当日缓存
   const scope = category ? `「${wbCategoryLabel(category)}」分类` : '整个商店'
-  const confirmed = window.confirm(
-    `将一键下载${scope}到：\n${root}\n\n` +
+  const confirmed = await confirmDialog({
+    title: '一键下载技能',
+    content:
+      `将一键下载${scope}到：\n${root}\n\n` +
       `· 按 15 个官方分类分片 + 换序枚举，突破接口单次 1 万条上限\n` +
       `· 首次枚举约 10 分钟，之后当天复用同一份清单（多台电脑共用）\n` +
       `· 断点续传分片、下载进度、占用声明全部存在该目录的 .wb-sync / .downloads 下\n` +
       `· 多台电脑可同时下：已完成的跳过、正在被别的电脑下载的自动让开\n` +
-      `· 中断后关掉再点，会从没下完的继续\n\n确认开始？`
-  )
+      `· 中断后关掉再点，会从没下完的继续\n\n确认开始？`,
+    positiveText: '开始下载',
+  })
   if (!confirmed) return
 
   installingAll.value = true

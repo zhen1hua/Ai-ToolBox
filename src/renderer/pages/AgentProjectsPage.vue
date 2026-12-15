@@ -24,8 +24,10 @@ import type { LocalFreshness, PrecheckResult, RemoteStatus } from '@shared/types
 import { isOpaqueRepoName, repoNameFor } from '@shared/repo-name'
 import { toRepositoryWebUrl } from '@shared/repo-url'
 import ProjectBackupDrawer from '@/components/project-backup/ProjectBackupDrawer.vue'
+import { useConfirmDialog } from '~/composables/useConfirmDialog'
 
 const message = useMessage()
+const confirmDialog = useConfirmDialog()
 const {
   isLoading,
   isScanning,
@@ -1226,11 +1228,14 @@ async function handleBatchGenerate() {
     return
   }
   const chosenAi = ai
-  const confirmed = window.confirm(
-    `将为当前视图中的 ${targets.length} 个缺少简介的项目调用 AI 生成简介。\n` +
-    `名字是日期/时间戳这类无意义名称的，会顺带起一个中文项目名（有意义的名字不动）。\n` +
-    `每个项目会读取其 README/.md 并请求一次模型，可能产生少量 token 消耗。\n\n是否继续？`
-  )
+  const confirmed = await confirmDialog({
+    title: '一键生成简介',
+    content:
+      `将为当前视图中的 ${targets.length} 个缺少简介的项目调用 AI 生成简介。\n` +
+      `名字是日期/时间戳这类无意义名称的，会顺带起一个中文项目名（有意义的名字不动）。\n` +
+      `每个项目会读取其 README/.md 并请求一次模型，可能产生少量 token 消耗。\n\n是否继续？`,
+    positiveText: '开始生成',
+  })
   if (!confirmed) return
 
   batchRunning.value = true
@@ -1331,11 +1336,14 @@ async function handleClearEmpty() {
       .filter((l) => l.trim().startsWith('-'))
       .map((l) => l.replace(/^\s*-\s*/, '').trim())
     const list = paths.length ? paths.join('\n') : preview.lines.slice(-8).join('\n')
-    const ok = window.confirm(
-      `即将删除 ${paths.length || emptyProjects.value.length} 个空项目目录。\n\n` +
-      `已逐个校验：这些目录递归整棵树内没有任何文件（含隐藏文件），删除不影响任何项目源文件。\n\n` +
-      `将删除：\n${list}\n\n确认删除？此操作不可撤销。`
-    )
+    const ok = await confirmDialog({
+      title: '清理空项目',
+      content:
+        `即将删除 ${paths.length || emptyProjects.value.length} 个空项目目录。\n\n` +
+        `已逐个校验：这些目录递归整棵树内没有任何文件（含隐藏文件），删除不影响任何项目源文件。\n\n` +
+        `将删除：\n${list}\n\n确认删除？此操作不可撤销。`,
+      positiveText: '删除',
+    })
     if (!ok) {
       message.info('已取消，未做任何删除')
       return
@@ -2452,10 +2460,11 @@ onBeforeUnmount(() => {
 /* ── 清理临时文件弹窗 ───────────────────────────────────────────── */
 .clean-modal__total { font-size: 12px; color: var(--content-tertiary); }
 .clean-modal__lead { margin: 0 0 12px; font-size: 12px; line-height: 1.7; color: var(--content-tertiary); }
+/* 范围提示用整圈边框而不是左侧色条：设计规范禁止用彩色 leading-edge 强调 */
 .clean-modal__lead--scope {
   padding: 6px 10px;
   border-radius: 6px;
-  border-left: 3px solid var(--accent-primary);
+  border: 1px solid var(--border-default);
   background: var(--surface-secondary);
   color: var(--content-secondary);
 }

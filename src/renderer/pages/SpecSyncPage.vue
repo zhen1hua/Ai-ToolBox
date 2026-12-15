@@ -235,10 +235,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick, defineAsyncComponent } from 'vue'
+import { ref, computed, onMounted, watch, nextTick, defineAsyncComponent, h } from 'vue'
 import {
-  NButton, NIcon, NTag, NEmpty, NSpace, NModal, NPopconfirm, NSpin,
-  NAlert, NRadioGroup, NRadioButton, useMessage,
+  NButton, NIcon, NTag, NEmpty, NSpace, NModal, NPopconfirm, NSpin, NInput,
+  NAlert, NRadioGroup, NRadioButton, useMessage, useDialog,
 } from 'naive-ui'
 import { FileText, FilePlus, Folder, FolderPlus, Refresh, Pencil, LayoutSidebarLeftCollapse, LayoutSidebarLeftExpand } from '@vicons/tabler'
 import type { SpecOrigin, SpecLink } from '@shared/types/database'
@@ -248,6 +248,7 @@ import { useTheme } from '~/composables/useTheme'
 type Choice = 'origin' | 'target' | 'both'
 
 const message = useMessage()
+const dialog = useDialog()
 const {
   origins, links, isLoading, isSyncing, linksByOrigin,
   loadAll, addOrigin, recordVersion, addLink, syncOrigin,
@@ -463,10 +464,43 @@ async function openAddLink(origin: SpecOrigin) {
   const dir = await api()?.selectDirectory()
   if (!dir) return
   const defaultTarget = origin.name
-  const input = window.prompt(`挂载到项目：${dir}\n请输入项目内文件相对路径（默认：${defaultTarget}）`, defaultTarget)
+  const input = await promptLinkTarget(dir, defaultTarget)
   if (input === null) return
   const r = await addLink(origin.id!, dir, input || defaultTarget)
   if (r.message) message[r.ok ? 'success' : 'warning'](r.message)
+}
+
+/** 挂载目标路径输入：非阻塞弹窗，替代 window.prompt */
+function promptLinkTarget(dir: string, defaultTarget: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    let value = defaultTarget
+    let settled = false
+    const settle = (result: string | null): void => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+    dialog.create({
+      title: '挂载到项目',
+      content: () =>
+        h('div', [
+          h('p', { style: 'margin: 0 0 8px; color: var(--content-secondary)' }, `挂载到项目：${dir}`),
+          h(NInput, {
+            value,
+            placeholder: `项目内文件相对路径（默认：${defaultTarget}）`,
+            'onUpdate:value': (next: string) => {
+              value = next
+            },
+          }),
+        ]),
+      positiveText: '确定',
+      negativeText: '取消',
+      onPositiveClick: () => settle(value || defaultTarget),
+      onNegativeClick: () => settle(null),
+      onClose: () => settle(null),
+      onMaskClick: () => settle(null),
+    })
+  })
 }
 async function handleRemoveLink(link: SpecLink) {
   await removeLink(link.id!)
@@ -568,7 +602,8 @@ const lastReport = ref<SyncReport | null>(null)
 .link-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .link-table th { position: sticky; top: 0; z-index: 1; padding: 10px 14px; text-align: left; font-weight: 600; color: var(--content-secondary); background: var(--surface-tertiary); border-bottom: 1px solid var(--border-default); white-space: nowrap; }
 .link-table td { padding: 11px 14px; color: var(--content-primary); border-bottom: 1px solid var(--border-default); vertical-align: middle; }
-.link-table__row--conflict { box-shadow: inset 3px 0 0 var(--warning-color, #f0a020); }
+/* 冲突行用整行底色而不是左侧色条：设计规范禁止用彩色 leading-edge 强调 */
+.link-table__row--conflict { background: color-mix(in srgb, var(--warning-color, #f0a020) 12%, transparent); }
 .link-table__project { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .link-table__project-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
 .link-table__target { color: var(--content-tertiary); }
