@@ -21,13 +21,20 @@ import {
   SOURCE_ID_RE,
 } from '@shared/prompt-sources';
 import type { AgencyCatalog } from '@shared/agency-agents-catalog';
+import { AGENCY_CATALOG_FILE } from './agency-catalog-cache';
 
 /** 注册表文件名 */
 export const SOURCES_FILE = 'sources.json';
 /** 按源缓存根目录名 */
 export const BY_SOURCE_DIR = 'by-source';
-/** 单源清单文件名 */
-export const SOURCE_CATALOG_FILE = 'catalog.json';
+/**
+ * 单源清单文件名：必须与 agency 链路读的文件同名。
+ * 两者曾分别写 catalog.json / agency-agents-catalog.json，导致刷新后
+ * 界面当时有数据（IPC 直接返回），切走标签重挂载再读磁盘就落空。
+ */
+export const SOURCE_CATALOG_FILE = AGENCY_CATALOG_FILE;
+/** 早期多来源版本写下的旧文件名，读取时兼容，避免用户被迫重新刷新 */
+const LEGACY_CATALOG_FILE = 'catalog.json';
 /** 单源错误状态文件名 */
 export const SOURCE_ERROR_FILE = 'error.json';
 
@@ -189,18 +196,33 @@ export async function removeCustomSource(
   return { ok: true, sources: merged };
 }
 
-/** 读单源缓存清单；损坏视为无缓存（等效清空，不波及别处） */
-export async function readSourceCatalog(
-  sourceId: string,
-  dir = promptSourcesDir()
-): Promise<AgencyCatalog | null> {
+/** 清单内容校验；损坏视为无缓存（等效清空，不波及别处） */
+function parseCatalog(raw: string): AgencyCatalog | null {
   try {
-    const raw = await fsp.readFile(sourceCatalogPath(sourceId, dir), 'utf8');
     const data = JSON.parse(raw) as AgencyCatalog;
     if (!data || typeof data !== 'object' || typeof data.commitSha !== 'string' || !Array.isArray(data.agents)) {
       return null;
     }
     return data;
+  } catch {
+    return null;
+  }
+}
+
+/** 读单源缓存清单；兼容早期版本写下的 catalog.json */
+export async function readSourceCatalog(
+  sourceId: string,
+  dir = promptSourcesDir()
+): Promise<AgencyCatalog | null> {
+  try {
+    const parsed = parseCatalog(await fsp.readFile(sourceCatalogPath(sourceId, dir), 'utf8'));
+    if (parsed) return parsed;
+  } catch {
+    // 新文件不存在：继续尝试旧文件名
+  }
+  try {
+    const legacy = path.join(sourceCacheDir(sourceId, dir), LEGACY_CATALOG_FILE);
+    return parseCatalog(await fsp.readFile(legacy, 'utf8'));
   } catch {
     return null;
   }

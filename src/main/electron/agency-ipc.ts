@@ -104,7 +104,20 @@ async function resolveGithubToken(v: unknown): Promise<string | undefined> {
 /** 所有 agency handler 共用：确保活动来源目录已应用后再读缓存 */
 async function readActiveCatalog() {
   await ensureActiveSourceApplied();
-  return readCatalog();
+  const catalog = await readCatalog();
+  if (catalog) return catalog;
+  // 旧版多来源包把清单写成 catalog.json；读到后回写为新文件名，
+  // 用户升级后无需重新刷新就能看到之前拉取的列表。
+  const sourceId = await readActiveSourceId();
+  if (sourceId === 'agency-agents') return null;
+  try {
+    const { readSourceCatalog, writeSourceCatalog } = await import('./prompt-source-store');
+    const legacy = await readSourceCatalog(sourceId);
+    if (legacy) await writeSourceCatalog(sourceId, legacy);
+    return legacy;
+  } catch {
+    return null;
+  }
 }
 
 export function registerAgencyIpcHandlers(): void {

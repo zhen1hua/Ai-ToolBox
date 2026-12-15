@@ -1,7 +1,17 @@
 /**
  * 多来源共享层与缓存隔离单测
  */
-import { describe, expect, it } from 'vitest';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { readCatalog } from '../../src/main/electron/agency-catalog-cache';
+import { divisionLabelZh } from '../../src/shared/agency-agents-group';
+import {
+  readSourceCatalog,
+  sourceCacheDir,
+  writeSourceCatalog,
+} from '../../src/main/electron/prompt-source-store';
 import {
   BUILTIN_SOURCES,
   applyEnabledOverrides,
@@ -135,5 +145,72 @@ describe('自定义 tree 来源', () => {
     const catalog = buildCustomTreeCatalog(tree, 'me/prompts', COMMIT, 'prompts');
     expect(catalog.agents).toHaveLength(2);
     expect(catalog.agents.map((a) => a.division).sort()).toEqual(['coding', 'writing']);
+  });
+});
+
+describe('新来源分类中文名', () => {
+  it('Fabric 与 awesome-prompts 的分类都有中文映射', () => {
+    const fabric = ['extraction', 'summarization', 'analysis', 'writing', 'learning', 'coding',
+      'productivity', 'creative', 'security', 'other'];
+    const awesome = [
+      'ai-ml', 'coding-development', 'data-engineering', 'devops-sre', 'game-development',
+      'healthcare-clinical', 'image-video-audio-generation', 'industrial-automotive',
+      'knowledge-documentation', 'learning-education', 'legal-compliance', 'meta-prompt-engineering',
+      'product-strategy', 'productivity-tasks', 'project-management', 'research-analysis',
+      'safety-compliance', 'translation', 'uncategorized', 'writing-academic',
+    ];
+    for (const id of [...fabric, ...awesome]) {
+      expect(divisionLabelZh(id, 'EN')).not.toBe('EN');
+      expect(divisionLabelZh(id, 'EN')).not.toBe(id);
+    }
+  });
+});
+
+describe('来源缓存与角色库清单的路径一致性', () => {
+
+  const tmpDirs: string[] = [];
+  afterEach(async () => {
+    await Promise.all(tmpDirs.splice(0).map((d) => fsp.rm(d, { recursive: true, force: true })));
+  });
+
+  it('来源层写入的清单必须能被角色库 readCatalog 读到', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'prompt-source-cache-'));
+    tmpDirs.push(dir);
+    const catalog = {
+      commitSha: COMMIT,
+      divisions: [{ id: 'analysis', label: 'Analysis', icon: '', color: '' }],
+      agents: [{
+        id: 'analysis/sample', division: 'analysis', role: 'sample',
+        path: 'data/patterns/sample/system.md', blobSha: 'a'.repeat(40), size: 100,
+        nameFromPath: 'Sample', sourceUrl: 'https://example.com/sample',
+      }],
+      fetchedAt: new Date().toISOString(),
+    };
+    await writeSourceCatalog('fabric', catalog, dir);
+    // 角色库链路读的就是来源自己的缓存目录
+    const fromAgency = await readCatalog(sourceCacheDir('fabric', dir));
+    expect(fromAgency?.commitSha).toBe(COMMIT);
+    expect(fromAgency?.agents).toHaveLength(1);
+  });
+
+  it('兼容读取早期版本写下的 catalog.json', async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'prompt-source-legacy-'));
+    tmpDirs.push(dir);
+    const legacyCatalog = {
+      commitSha: COMMIT,
+      divisions: [{ id: 'writing', label: 'Writing', icon: '', color: '' }],
+      agents: [{
+        id: 'writing/legacy', division: 'writing', role: 'legacy',
+        path: 'prompts/legacy.md', blobSha: 'b'.repeat(40), size: 80,
+        nameFromPath: 'Legacy', sourceUrl: 'https://example.com/legacy',
+      }],
+      fetchedAt: new Date().toISOString(),
+    };
+    const target = sourceCacheDir('awesome-prompts', dir);
+    await fsp.mkdir(target, { recursive: true });
+    await fsp.writeFile(path.join(target, 'catalog.json'), JSON.stringify(legacyCatalog), 'utf8');
+    const read = await readSourceCatalog('awesome-prompts', dir);
+    expect(read?.commitSha).toBe(COMMIT);
+    expect(read?.agents).toHaveLength(1);
   });
 });

@@ -30,6 +30,39 @@ export const DIVISION_LABELS_ZH: Readonly<Record<string, string>> = {
   specialized: '专项能力',
   support: '客户支持',
   testing: '测试',
+
+  // ---- Fabric Patterns：分类由 pattern 名前缀派生（见 prompt-source-adapters） ----
+  extraction: '信息抽取',
+  summarization: '内容摘要',
+  analysis: '分析评估',
+  writing: '写作表达',
+  learning: '学习辅导',
+  coding: '编程开发',
+  productivity: '效率提升',
+  creative: '创意生成',
+  other: '其它',
+
+  // ---- awesome-prompts：分类 id 由 README ### 分节标题转写 ----
+  'ai-ml': 'AI 与机器学习',
+  'coding-development': '编程与开发',
+  'creative-role-play': '创意与角色扮演',
+  'data-engineering': '数据工程',
+  'devops-sre': 'DevOps 与 SRE',
+  'healthcare-clinical': '医疗临床',
+  'image-video-audio-generation': '图像、视频与音频生成',
+  'industrial-automotive': '工业与汽车',
+  'knowledge-documentation': '知识与文档',
+  'learning-education': '学习与教育',
+  'legacy-2023-era-kept-for-reference': '旧版条目（仅供参考）',
+  'legal-compliance': '法律合规',
+  'meta-prompt-engineering': '元提示工程',
+  'product-strategy': '产品与战略',
+  'productivity-tasks': '效率与任务',
+  'research-analysis': '研究与分析',
+  'safety-compliance': '安全合规',
+  translation: '翻译',
+  'writing-academic': '写作与学术',
+  uncategorized: '未分类',
 };
 
 /** 一个部门及其下属角色；count 与 agents.length 恒等，便于列表直接渲染 */
