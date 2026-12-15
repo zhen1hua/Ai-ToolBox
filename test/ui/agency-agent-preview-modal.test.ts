@@ -56,6 +56,15 @@ interface MountOptions {
   updateError?: string;
   onOverwrite?: () => void;
   onBaseline?: () => void;
+  overrideVersion?: number;
+  overrideVersionCount?: number;
+  overrideSavedAt?: string;
+  overrideContent?: string;
+  overrideError?: string;
+  savingOverride?: boolean;
+  onSaveOverride?: (payload: { content: string; description: string }) => void;
+  onOpenHistory?: () => void;
+  onClearOverride?: () => void;
 }
 
 let unmount: (() => void) | undefined;
@@ -82,6 +91,15 @@ async function mountModal(options: MountOptions = {}): Promise<void> {
     updateError: options.updateError ?? '',
     onOverwrite: options.onOverwrite ?? (() => undefined),
     onBaseline: options.onBaseline ?? (() => undefined),
+    overrideVersion: options.overrideVersion ?? 0,
+    overrideVersionCount: options.overrideVersionCount ?? 0,
+    overrideSavedAt: options.overrideSavedAt ?? '',
+    overrideContent: options.overrideContent ?? '',
+    overrideError: options.overrideError ?? '',
+    savingOverride: options.savingOverride ?? false,
+    onSaveOverride: options.onSaveOverride ?? (() => undefined),
+    onOpenHistory: options.onOpenHistory ?? (() => undefined),
+    onClearOverride: options.onClearOverride ?? (() => undefined),
   };
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -111,6 +129,22 @@ function bodyText(): string {
 function buttonByText(text: string): HTMLButtonElement | undefined {
   return Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
     .find(button => button.textContent?.trim() === text);
+}
+
+/**
+ * 等一个异步加载出来的节点。
+ * 编辑器是动态 import 进来的，落地时间取决于 vite 首次转换的耗时，
+ * 固定 sleep 很容易在慢机器上翻车。
+ */
+async function waitFor(selector: string, timeout = 5000): Promise<Element | null> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const found = document.querySelector(selector);
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await nextTick();
+  }
+  return null;
 }
 
 afterEach(() => {
@@ -322,5 +356,132 @@ describe('角色预览弹窗 - 与上游的版本关系', () => {
     await mountModal({ alreadyImported: true, updateStatus: 'upstream-changed', updateError: '数据库被占用' });
 
     expect(bodyText()).toContain('操作失败：数据库被占用');
+  });
+});
+
+const COPY = '# Role\n\n本机改过的正文\n';
+
+describe('角色预览弹窗 - 本地副本', () => {
+  it('改过的角色默认看副本，状态条给出历史与还原入口', async () => {
+    await mountModal({
+      overrideVersion: 2,
+      overrideVersionCount: 2,
+      overrideSavedAt: '2026-12-15T08:30:00.000Z',
+      overrideContent: COPY,
+    });
+
+    // 页签按「有什么显示什么」拼：副本 + 上游原文 + 译文
+    expect(buttonByText('本机副本')).toBeTruthy();
+    expect(buttonByText('上游原文')).toBeTruthy();
+    // 默认停在副本：那才是这个角色现在长什么样
+    expect(document.querySelector('.preview-content')!.textContent).toBe(COPY);
+
+    expect(bodyText()).toContain('本机副本 v2');
+    expect(buttonByText('修改记录（2）')).toBeTruthy();
+    expect(buttonByText('还原上游原文')).toBeTruthy();
+  });
+
+  it('上游原文页签仍显示上游那份，不被副本顶替', async () => {
+    await mountModal({ overrideVersion: 1, overrideVersionCount: 1, overrideContent: COPY });
+
+    buttonByText('上游原文')!.click();
+    await nextTick();
+
+    expect(document.querySelector('.preview-content')!.textContent).toBe(draft().content);
+  });
+
+  it('修改记录与还原都交给页面层执行', async () => {
+    const onOpenHistory = vi.fn();
+    const onClearOverride = vi.fn();
+    await mountModal({
+      overrideVersion: 3,
+      overrideVersionCount: 3,
+      overrideContent: COPY,
+      onOpenHistory,
+      onClearOverride,
+    });
+
+    buttonByText('修改记录（3）')!.click();
+    buttonByText('还原上游原文')!.click();
+    expect(onOpenHistory).toHaveBeenCalledTimes(1);
+    expect(onClearOverride).toHaveBeenCalledTimes(1);
+  });
+
+  it('上游也更新时说明副本不会被自动覆盖', async () => {
+    await mountModal({
+      alreadyImported: true,
+      updateStatus: 'both-changed',
+      overrideVersion: 1,
+      overrideVersionCount: 1,
+      overrideContent: COPY,
+    });
+
+    expect(bodyText()).toContain('上游也更新了');
+    expect(bodyText()).toContain('不会改写提示词库里已导入的那条');
+  });
+
+  it('没改过的角色不显示副本状态条', async () => {
+    await mountModal();
+    expect(bodyText()).not.toContain('本机副本');
+    expect(buttonByText('还原上游原文')).toBeUndefined();
+  });
+
+  it('点「编辑正文」进入编辑态，页脚换成取消 / 保存，取消后回到只读', async () => {
+    await mountModal({ overrideVersion: 1, overrideVersionCount: 1, overrideContent: COPY });
+
+    buttonByText('编辑正文')!.click();
+    await nextTick();
+    await nextTick();
+
+    // 编辑态不再显示导入入口：这时候点「导入」用的是上游原文，容易误操作
+    expect(document.querySelector('.preview-editor')).not.toBeNull();
+    expect(buttonByText('保存到本机')).toBeTruthy();
+    expect(buttonByText('导入到提示词库')).toBeUndefined();
+
+    // 编辑器是异步加载的（md-editor-v3 不进主包），落地后才渲染正文。
+    // 这里断言的是「真的挂上了规范同步那个编辑器」，不 mock：路径改错就红。
+    expect(await waitFor('.md-editor')).not.toBeNull();
+    expect(bodyText()).not.toContain('编辑器加载失败');
+
+    buttonByText('取消')!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(document.querySelector('.preview-editor')).toBeNull();
+    expect(buttonByText('导入到提示词库')).toBeTruthy();
+  });
+
+  it('没改内容也能点保存：主进程不生成新版本，页面回「内容没有变化」', async () => {
+    const onSaveOverride = vi.fn();
+    await mountModal({
+      overrideVersion: 1,
+      overrideVersionCount: 1,
+      overrideContent: COPY,
+      onSaveOverride,
+    });
+
+    buttonByText('编辑正文')!.click();
+    await nextTick();
+    await nextTick();
+    buttonByText('保存到本机')!.click();
+
+    // 编辑起点就是副本正文：一个字没动也允许点，主进程负责「不生成新版本」
+    expect(onSaveOverride).toHaveBeenCalledWith({ content: COPY, description: '' });
+  });
+
+  it('保存失败的原因摆在编辑区上方，改动不丢', async () => {
+    await mountModal({
+      overrideVersion: 1,
+      overrideVersionCount: 1,
+      overrideContent: COPY,
+      overrideError: '写入本地副本失败，请稍后重试',
+    });
+
+    buttonByText('编辑正文')!.click();
+    await nextTick();
+    await nextTick();
+
+    expect(bodyText()).toContain('写入本地副本失败，请稍后重试');
+    expect(document.querySelector('.preview-editor')).not.toBeNull();
   });
 });

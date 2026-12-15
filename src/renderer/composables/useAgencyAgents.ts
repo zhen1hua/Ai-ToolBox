@@ -31,6 +31,11 @@ import {
 } from '@shared/agency-agents-names';
 import type { AgencyTranslationIndex } from '@shared/agency-agents-translation';
 import {
+  summarizeOverride,
+  type AgencyOverrideIndex,
+  type AgencyOverrideRecord,
+} from '@shared/agency-agents-override';
+import {
   evaluateAgencyUpdate,
   isUpstreamNewer,
   readProvenance,
@@ -166,6 +171,17 @@ export function useAgencyAgents() {
   /** 在途预览的令牌：关闭弹窗或改点别的角色后，旧请求的结果直接丢弃 */
   let previewToken = 0;
 
+  // ─── 本地副本（就地编辑） ────────────────────────────────────────────────
+  // 上游清单只读，用户改的是本机一份覆盖副本，按 agentId 落盘。
+  // 索引只存摘要（版本号/时间/版本数），卡片角标看它；正文只在打开弹窗时读一条。
+  const overrideIndex = ref<AgencyOverrideIndex>({});
+  const previewOverride = ref<AgencyOverrideRecord | null>(null);
+  const isOverrideLoading = ref(false);
+  const isSavingOverride = ref(false);
+  const isRestoringOverride = ref(false);
+  const overrideError = ref('');
+  const isOverrideHistoryOpen = ref(false);
+
   const previewRoleKey = computed(() => (
     previewEntry.value
       ? agencyRoleKey(previewEntry.value.division, previewEntry.value.role)
@@ -211,6 +227,12 @@ export function useAgencyAgents() {
     statusOf(previewEntry.value, previewImported.value)
   ));
 
+  /** 当前预览角色的副本：版本号 0 表示没改过，正文为空 */
+  const previewOverrideVersion = computed(() => previewOverride.value?.history[0]?.version ?? 0);
+  const previewOverrideVersionCount = computed(() => previewOverride.value?.history.length ?? 0);
+  const previewOverrideSavedAt = computed(() => previewOverride.value?.updatedAt ?? '');
+  const previewOverrideContent = computed(() => previewOverride.value?.content ?? '');
+
   function isAgentImported(agent: AgencyAgentEntry): boolean {
     return importedKeys.value.has(agencyRoleKey(agent.division, agent.role));
   }
@@ -250,6 +272,10 @@ export function useAgencyAgents() {
     previewDraft.value = null;
     previewError.value = '';
     importError.value = '';
+    // 副本与正文并行读：副本可能已经在索引里，先按索引显示角标，读到再覆盖
+    previewOverride.value = null;
+    overrideError.value = '';
+    void loadPreviewOverride(agent.id, token);
     isPreviewOpen.value = true;
     isPreviewLoading.value = true;
     try {
@@ -278,6 +304,10 @@ export function useAgencyAgents() {
     previewError.value = '';
     importError.value = '';
     updateError.value = '';
+    previewOverride.value = null;
+    overrideError.value = '';
+    isOverrideLoading.value = false;
+    isOverrideHistoryOpen.value = false;
   }
 
   /** 用户确认后才入库；写入的就是权威正文，译文不进入提示词库 */
@@ -370,6 +400,146 @@ export function useAgencyAgents() {
     } finally {
       isUpdating.value = false;
     }
+  }
+
+  // ─── 本地副本：就地编辑与版本历史 ────────────────────────────────────────
+  /** 卡片角标用：这个角色在本机有没有改过 */
+  function hasOverride(agent: AgencyAgentEntry): boolean {
+    return Boolean(overrideIndex.value[agent.id]);
+  }
+
+  function overrideVersionOf(agent: AgencyAgentEntry): number {
+    return overrideIndex.value[agent.id]?.version ?? 0;
+  }
+
+  /** 读全部副本摘要；失败只是没有「已改」角标，不影响浏览 */
+  async function loadOverrideIndex(): Promise<void> {
+    const api = window.electronAPI?.agency;
+    if (!api?.listOverrideIndex) return;
+    try {
+      overrideIndex.value = await api.listOverrideIndex();
+    } catch {
+      overrideIndex.value = {};
+    }
+  }
+
+  /** 读某一条副本正文；令牌过期就丢弃，避免切角色后旧结果回填 */
+  async function loadPreviewOverride(agentId: string, token: number): Promise<void> {
+    const api = window.electronAPI?.agency;
+    if (!api?.readOverride) return;
+    isOverrideLoading.value = true;
+    try {
+      const record = await api.readOverride({ agentId });
+      if (token !== previewToken) return;
+      previewOverride.value = record;
+      // 索引可能还没读回来：用这条记录补上，卡片角标立刻一致
+      if (record && !overrideIndex.value[agentId]) {
+        overrideIndex.value = { ...overrideIndex.value, [agentId]: summarizeOverride(record) };
+      }
+    } catch {
+      if (token === previewToken) previewOverride.value = null;
+    } finally {
+      if (token === previewToken) isOverrideLoading.value = false;
+    }
+  }
+
+  /** 写盘成功后就地更新弹窗与角标，不必重新读索引 */
+  function applyOverrideRecord(agentId: string, record: AgencyOverrideRecord | null): void {
+    previewOverride.value = record;
+    const next = { ...overrideIndex.value };
+    if (record) next[agentId] = summarizeOverride(record);
+    else delete next[agentId];
+    overrideIndex.value = next;
+  }
+
+  /** 保存一版副本；内容没变时不生成新版本（主进程返回 changed=false） */
+  async function saveOverrideContent(content: string, description: string): Promise<boolean> {
+    const entry = previewEntry.value;
+    const api = window.electronAPI?.agency;
+    if (!entry || !api?.saveOverride || isSavingOverride.value) return false;
+    isSavingOverride.value = true;
+    overrideError.value = '';
+    try {
+      const res = await api.saveOverride({ agentId: entry.id, content, description });
+      if (!res.ok || !res.record) {
+        overrideError.value = res.error || t('agency.override.saveFailed');
+        return false;
+      }
+      applyOverrideRecord(entry.id, res.record);
+      // 内容没变时主进程不生成新版本：如实说一句，别让用户以为白存了一版
+      notice.value = res.changed === false
+        ? t('agency.override.unchanged')
+        : t('agency.override.saved', { version: res.record.history[0]?.version ?? 1 });
+      return true;
+    } catch (e) {
+      overrideError.value = e instanceof Error ? e.message : t('agency.override.saveFailed');
+      return false;
+    } finally {
+      isSavingOverride.value = false;
+    }
+  }
+
+  /** 恢复某个历史版本：存成新版本，历史不丢 */
+  async function restoreOverrideVersion(version: number): Promise<boolean> {
+    const entry = previewEntry.value;
+    const api = window.electronAPI?.agency;
+    if (!entry || !api?.restoreOverride || isRestoringOverride.value) return false;
+    isRestoringOverride.value = true;
+    overrideError.value = '';
+    try {
+      const record = await api.restoreOverride({ agentId: entry.id, version });
+      if (!record) {
+        overrideError.value = t('agency.override.restoreFailed');
+        return false;
+      }
+      applyOverrideRecord(entry.id, record);
+      notice.value = t('agency.override.restored', { version });
+      return true;
+    } catch {
+      overrideError.value = t('agency.override.restoreFailed');
+      return false;
+    } finally {
+      isRestoringOverride.value = false;
+    }
+  }
+
+  /**
+   * 还原上游原文：删掉这条副本（含版本记录）。
+   * 这是不可逆的删除，页面层必须先确认再调。
+   */
+  async function clearOverrideFor(agentId: string): Promise<boolean> {
+    const api = window.electronAPI?.agency;
+    if (!agentId || !api?.clearOverride) return false;
+    isSavingOverride.value = true;
+    overrideError.value = '';
+    try {
+      const res = await api.clearOverride({ agentId });
+      if (!res?.ok) {
+        overrideError.value = t('agency.override.revertFailed');
+        return false;
+      }
+      if (previewEntry.value?.id === agentId) applyOverrideRecord(agentId, null);
+      else {
+        const next = { ...overrideIndex.value };
+        delete next[agentId];
+        overrideIndex.value = next;
+      }
+      notice.value = t('agency.override.reverted');
+      return true;
+    } catch {
+      overrideError.value = t('agency.override.revertFailed');
+      return false;
+    } finally {
+      isSavingOverride.value = false;
+    }
+  }
+
+  function openOverrideHistory(): void {
+    isOverrideHistoryOpen.value = true;
+  }
+
+  function closeOverrideHistory(): void {
+    isOverrideHistoryOpen.value = false;
   }
 
   // ─── 批量导入 ───────────────────────────────────────────────────────────
@@ -577,6 +747,8 @@ export function useAgencyAgents() {
       // 不 await：中文名与已落盘译文晚到就让卡片先显示英文名，到了自动换成中文
       void loadZhNames();
       void loadTranslationIndex();
+      // 本地副本的「已改」角标同理，晚到不影响先浏览
+      void loadOverrideIndex();
     } catch (e) {
       error.value = e instanceof Error ? e.message : t('agency.notice.readFailed');
     } finally {
@@ -598,6 +770,7 @@ export function useAgencyAgents() {
       catalog.value = await api.refreshCatalog(token || undefined);
       void loadZhNames();
       void loadTranslationIndex();
+      void loadOverrideIndex();
       notice.value = t('agency.notice.refreshed', { count: catalog.value.agents.length });
       if (
         activeDivision.value !== AGENCY_ALL_DIVISIONS
@@ -689,6 +862,26 @@ export function useAgencyAgents() {
     updateError,
     overwriteWithUpstream,
     markCurrentAsBaseline,
+    // 本地副本（就地编辑与修改记录）
+    overrideIndex,
+    previewOverride,
+    previewOverrideVersion,
+    previewOverrideVersionCount,
+    previewOverrideSavedAt,
+    previewOverrideContent,
+    isOverrideLoading,
+    isSavingOverride,
+    isRestoringOverride,
+    overrideError,
+    isOverrideHistoryOpen,
+    hasOverride,
+    overrideVersionOf,
+    loadOverrideIndex,
+    saveOverrideContent,
+    restoreOverrideVersion,
+    clearOverrideFor,
+    openOverrideHistory,
+    closeOverrideHistory,
     // 批量导入
     isSelectMode,
     selectedCount,

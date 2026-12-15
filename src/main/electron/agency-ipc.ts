@@ -14,6 +14,8 @@
  * - agency:translationStats   译文缓存占用与孤儿篇数
  * - agency:pruneTranslations  回收当前清单之外的译文（清单为空时拒绝执行）
  * - agency:clearTranslations  清空全部译文
+ * - agency:readOverride / saveOverride / restoreOverride / clearOverride / listOverrideIndex
+ *   本地副本：角色正文的本机修改与版本历史，上游原文不动
  *
  * 缓存不进安装包、不进云同步；检查更新优先带 GitHub 密钥（5000 次/小时，
  * 未配置则匿名 60 次/小时），手动触发为主，上层若做定时也须低频（避免触发速率限制）。
@@ -55,6 +57,14 @@ import {
 import { ProjectBackupConfigStore } from '../project-backup/config';
 import { readActiveSourceId } from './prompt-source-store';
 import { ensureActiveSourceApplied } from './sources-ipc';
+import {
+  clearOverride,
+  listOverrideIndex,
+  readOverride,
+  restoreOverride,
+  saveOverride,
+} from './agency-override-store';
+import { isValidOverrideContent, OVERRIDE_EDIT_DESCRIPTION } from '@shared/agency-agents-override';
 
 interface CheckUpdatesResult {
   hasUpdate: boolean;
@@ -330,6 +340,72 @@ export function registerAgencyIpcHandlers(): void {
   });
 
   ipcMain.handle('agency:clearTranslations', async () => clearTranslationsReport());
+
+  // ── 本地副本：角色正文的本机修改与版本历史 ──────────────────────────────
+  // 上游清单只读，用户改的是本机一份覆盖副本；所有读写都落在当前来源目录，
+  // 否则切源后会写进旧目录，表现为「改完再打开又变回原文」。
+  ipcMain.handle('agency:readOverride', async (_event, payload: { agentId?: unknown }) => {
+    const agentId = typeof payload?.agentId === 'string' ? payload.agentId : '';
+    if (!agentId) return null;
+    await ensureActiveSourceApplied();
+    return readOverride(await readActiveSourceId(), agentId);
+  });
+
+  ipcMain.handle(
+    'agency:saveOverride',
+    async (
+      _event,
+      payload: { agentId?: unknown; content?: unknown; description?: unknown }
+    ): Promise<{ ok: boolean; changed?: boolean; record?: unknown; error?: string }> => {
+      const agentId = typeof payload?.agentId === 'string' ? payload.agentId : '';
+      const content = payload?.content;
+      if (!agentId) return { ok: false, error: '缺少角色 id' };
+      if (!isValidOverrideContent(content)) return { ok: false, error: '正文不能为空' };
+      const description =
+        typeof payload?.description === 'string' && payload.description.trim()
+          ? payload.description.trim().slice(0, 120)
+          : OVERRIDE_EDIT_DESCRIPTION;
+      try {
+        await ensureActiveSourceApplied();
+        const sourceId = await readActiveSourceId();
+        const { record, changed } = await saveOverride({ sourceId, agentId, content, description });
+        return { ok: true, changed, record };
+      } catch {
+        return { ok: false, error: '写入本地副本失败，请稍后重试' };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'agency:restoreOverride',
+    async (_event, payload: { agentId?: unknown; version?: unknown }) => {
+      const agentId = typeof payload?.agentId === 'string' ? payload.agentId : '';
+      const version = Number(payload?.version);
+      if (!agentId || !Number.isInteger(version) || version <= 0) return null;
+      try {
+        await ensureActiveSourceApplied();
+        return await restoreOverride(await readActiveSourceId(), agentId, version);
+      } catch {
+        return null;
+      }
+    }
+  );
+
+  ipcMain.handle('agency:clearOverride', async (_event, payload: { agentId?: unknown }) => {
+    const agentId = typeof payload?.agentId === 'string' ? payload.agentId : '';
+    if (!agentId) return { ok: false };
+    try {
+      await ensureActiveSourceApplied();
+      return { ok: await clearOverride(await readActiveSourceId(), agentId) };
+    } catch {
+      return { ok: false };
+    }
+  });
+
+  ipcMain.handle('agency:listOverrideIndex', async () => {
+    await ensureActiveSourceApplied();
+    return listOverrideIndex(await readActiveSourceId());
+  });
 }
 
 /**

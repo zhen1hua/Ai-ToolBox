@@ -85,6 +85,7 @@ interface AgencyApiStubs {
     names: Record<string, { name: string; description: string }>;
     error?: string;
   }>;
+  listOverrideIndex?: () => Promise<Record<string, { agentId: string; version: number; updatedAt: string; versionCount: number }>>;
 }
 
 async function mountPage(
@@ -745,5 +746,32 @@ describe('角色库页面 - 新来源与「最初的源」卡片风格一致', (
     expect(blockDot.getAttribute('style')).toContain('background: var(--category-');
     // 侧栏与分组标题必须是同一个颜色，否则同一个分类看起来是两个东西
     expect(navDot.getAttribute('style')).toBe(blockDot.getAttribute('style'));
+  });
+});
+
+describe('角色库页面 - 本地副本角标', () => {
+  it('改过的角色带「已改」角标，没改的不带', async () => {
+    const root = await mountPage(async () => CATALOG, {
+      listOverrideIndex: async () => ({
+        'engineering/engineering-frontend': {
+          agentId: 'engineering/engineering-frontend',
+          version: 2,
+          updatedAt: '2026-12-15T00:00:00.000Z',
+          versionCount: 2,
+        },
+      }),
+    });
+
+    expect(findCard(root, 'engineering-frontend')!.textContent).toContain('已改');
+    expect(findCard(root, 'engineering-backend')!.textContent).not.toContain('已改');
+  });
+
+  it('索引读不到时只是没有角标，列表照常显示', async () => {
+    const root = await mountPage(async () => CATALOG, {
+      listOverrideIndex: async () => { throw new Error('磁盘不可读'); },
+    });
+
+    expect(root.querySelectorAll('.agent-card').length).toBeGreaterThan(0);
+    expect(root.textContent).not.toContain('已改');
   });
 });

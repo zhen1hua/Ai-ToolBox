@@ -2330,7 +2330,7 @@
       "continueTranslate": "Translate more"
     },
     "batch": {
-      "failures": "{count} roles could not be imported",
+      "failures": "{count} role could not be imported | {count} roles could not be imported",
       "more": "and {count} more"
     },
     "nav": {
@@ -2361,7 +2361,7 @@
       "label": "Translating {done}/{total}",
       "budgetHint": "Translated {done} this round, {rest} left",
       "stoppedNoModel": "No AI model configured; card titles stay untranslated",
-      "stoppedFailures": "{count} translations failed in a row; background translation paused"
+      "stoppedFailures": "{count} translation failed in a row; background translation paused | {count} translations failed in a row; background translation paused"
     },
     "empty": {
       "noCatalog": "No role list on this device yet. Click \"Refresh list\" to fetch divisions and roles.",
@@ -2377,7 +2377,7 @@
     },
     "cache": {
       "title": "Translation cache",
-      "count": "{count} translations cached, {size} used",
+      "count": "{count} translation cached, {size} used | {count} translations cached, {size} used",
       "orphans": "{count} of them belong to roles that were updated or removed upstream ({size}) and can be cleaned up.",
       "noOrphans": "No outdated translations.",
       "loading": "Loading…",
@@ -2389,9 +2389,9 @@
       "unsupported": "This version cannot read the translation cache",
       "readFailed": "Failed to read the translation cache",
       "pruneFailed": "Cleanup failed, please try again later",
-      "pruned": "Cleaned {count} outdated translations, freed {size}",
+      "pruned": "Cleaned {count} outdated translation, freed {size} | Cleaned {count} outdated translations, freed {size}",
       "clearFailed": "Failed to clear, please try again later",
-      "cleared": "Cleared {count} translations, freed {size}"
+      "cleared": "Cleared {count} translation, freed {size} | Cleared {count} translations, freed {size}"
     },
     "preview": {
       "titleTranslating": "Translating title…",
@@ -2413,7 +2413,8 @@
       "import": "Import to prompt library",
       "fallbackTitle": "Role prompt",
       "langPending": "Language not detected",
-      "langZh": "Chinese original (no translation)"
+      "langZh": "Chinese original (no translation)",
+      "tabSource": "Upstream"
     },
     "notice": {
       "downloadFailed": "Failed to download the role text",
@@ -2426,7 +2427,7 @@
       "unsupported": "The role library is not available in this environment",
       "noCatalog": "No local role list yet. Refresh to browse.",
       "readFailed": "Failed to read the local role list",
-      "refreshed": "List updated: {count} roles",
+      "refreshed": "List updated: {count} role | List updated: {count} roles",
       "refreshFailed": "Failed to refresh the list",
       "hasUpdate": "Upstream has updates. Click \"Refresh list\" to get the newest roles.",
       "upToDate": "Already up to date",
@@ -2446,6 +2447,38 @@
       "confirmTitle": "Overwrite a locally edited prompt",
       "confirmBoth": "Both upstream and this copy changed.\nThe body will be replaced with the latest upstream text and your edits will be lost.\nThe title and the tags you added are kept.",
       "failed": "Action failed: {error}"
+    },
+    "override": {
+      "tabLocal": "Local copy",
+      "cardBadge": "Edited",
+      "badge": "Local copy v{version}",
+      "history": "History ({count})",
+      "revert": "Revert to upstream",
+      "edit": "Edit",
+      "save": "Save locally",
+      "descriptionPlaceholder": "What changed (optional)",
+      "descriptionLabel": "Change note",
+      "editHint": "Ctrl+S saves too; changes stay on this device",
+      "footNote": "Saving creates a local copy; the upstream original and imported prompts stay untouched.",
+      "saveFailed": "Could not save the local copy. Please try again.",
+      "saved": "Saved as local copy v{version}",
+      "restored": "Restored the content of v{version}",
+      "restoreFailed": "Restore failed; the history is unchanged",
+      "revertFailed": "Revert failed; the local copy is still there",
+      "reverted": "Reverted to the upstream original",
+      "upstreamNote": "The upstream was updated too. Your local copy is not overwritten automatically.",
+      "localNote": "The local copy only affects the text shown here; imported prompts are not modified.",
+      "historyTitle": "Change history",
+      "historyEmpty": "No changes recorded yet",
+      "historyHint": "Restoring a version saves it as a new version, so nothing is lost.",
+      "current": "Current",
+      "previewHint": "Content of this version",
+      "restore": "Restore this version",
+      "restoreConfirm": "Save the content of v{version} as a new version?",
+      "clearTitle": "Revert to upstream original",
+      "clearConfirm": "Deleting the local copy restores the upstream text and also deletes the change history. This cannot be undone.",
+      "editorFailed": "The editor failed to load, editing is unavailable for now",
+      "unchanged": "Nothing changed, no new version was created"
     }
   }
 }

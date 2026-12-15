@@ -470,6 +470,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     translationStats: () => ipcRenderer.invoke('agency:translationStats'),
     pruneTranslations: () => ipcRenderer.invoke('agency:pruneTranslations'),
     clearTranslations: () => ipcRenderer.invoke('agency:clearTranslations'),
+    readOverride: (payload: { agentId: string }) => ipcRenderer.invoke('agency:readOverride', payload),
+    saveOverride: (payload: { agentId: string; content: string; description?: string }) =>
+      ipcRenderer.invoke('agency:saveOverride', payload),
+    restoreOverride: (payload: { agentId: string; version: number }) =>
+      ipcRenderer.invoke('agency:restoreOverride', payload),
+    clearOverride: (payload: { agentId: string }) => ipcRenderer.invoke('agency:clearOverride', payload),
+    listOverrideIndex: () => ipcRenderer.invoke('agency:listOverrideIndex'),
   },
   sources: {
     list: () => ipcRenderer.invoke('sources:list'),

@@ -2413,7 +2413,8 @@
       "import": "Importa nella libreria",
       "fallbackTitle": "Prompt di ruolo",
       "langPending": "Lingua da determinare",
-      "langZh": "Originale cinese (nessuna traduzione)"
+      "langZh": "Originale cinese (nessuna traduzione)",
+      "tabSource": "Originale upstream"
     },
     "notice": {
       "downloadFailed": "Download del testo non riuscito",
@@ -2446,6 +2447,38 @@
       "confirmTitle": "Sovrascrivere un prompt modificato localmente",
       "confirmBoth": "Sono cambiati sia l'upstream sia questa copia.\nIl corpo verrà sostituito con l'ultima versione upstream e le tue modifiche andranno perse.\nIl titolo e i tag che hai aggiunto restano.",
       "failed": "Operazione non riuscita: {error}"
+    },
+    "override": {
+      "tabLocal": "Copia locale",
+      "cardBadge": "Modificato",
+      "badge": "Copia locale v{version}",
+      "history": "Cronologia ({count})",
+      "revert": "Ripristina l'originale upstream",
+      "edit": "Modifica testo",
+      "save": "Salva in locale",
+      "descriptionPlaceholder": "Cosa è cambiato (facoltativo)",
+      "descriptionLabel": "Nota di modifica",
+      "editHint": "Anche Ctrl+S salva; le modifiche restano su questo dispositivo",
+      "footNote": "Salvando si crea una copia locale; l'originale upstream e i prompt importati non vengono toccati.",
+      "saveFailed": "Salvataggio della copia locale non riuscito. Riprova più tardi.",
+      "saved": "Salvato come copia locale v{version}",
+      "restored": "Ripristinato il contenuto della v{version}",
+      "restoreFailed": "Ripristino non riuscito; la cronologia è invariata",
+      "revertFailed": "Ripristino non riuscito; la copia locale è ancora presente",
+      "reverted": "Ripristinato l'originale upstream",
+      "upstreamNote": "Anche l'upstream è stato aggiornato. La copia locale non viene sovrascritta automaticamente.",
+      "localNote": "La copia locale influisce solo sul testo mostrato qui; i prompt importati non vengono modificati.",
+      "historyTitle": "Cronologia modifiche",
+      "historyEmpty": "Nessuna modifica registrata",
+      "historyHint": "Ripristinare una versione la salva come nuova versione, quindi la cronologia resta.",
+      "current": "Attuale",
+      "previewHint": "Contenuto di questa versione",
+      "restore": "Ripristina questa versione",
+      "restoreConfirm": "Salvare il contenuto della v{version} come nuova versione?",
+      "clearTitle": "Ripristina l'originale upstream",
+      "clearConfirm": "Eliminando la copia locale il testo torna all'originale upstream e anche la cronologia viene eliminata. L'operazione è irreversibile.",
+      "editorFailed": "Caricamento dell'editor non riuscito, al momento non è possibile modificare",
+      "unchanged": "Nessuna modifica, non è stata creata una nuova versione"
     }
   }
 }

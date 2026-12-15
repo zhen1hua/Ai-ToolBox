@@ -2413,7 +2413,8 @@
       "import": "导入到提示词库",
       "fallbackTitle": "角色提示词",
       "langPending": "语言待判定",
-      "langZh": "中文原文（不翻译）"
+      "langZh": "中文原文（不翻译）",
+      "tabSource": "上游原文"
     },
     "notice": {
       "downloadFailed": "下载正文失败",
@@ -2446,6 +2447,38 @@
       "confirmTitle": "覆盖本机已修改的提示词",
       "confirmBoth": "上游与本机都变了。\n覆盖后正文会变回上游最新版，你对正文的修改会丢失。\n标题和你自己加的标签会保留。",
       "failed": "操作失败：{error}"
+    },
+    "override": {
+      "tabLocal": "本机副本",
+      "cardBadge": "已改",
+      "badge": "本机副本 v{version}",
+      "history": "修改记录（{count}）",
+      "revert": "还原上游原文",
+      "edit": "编辑正文",
+      "save": "保存到本机",
+      "descriptionPlaceholder": "这次改了什么（可选）",
+      "descriptionLabel": "修改说明",
+      "editHint": "Ctrl+S 也能保存；改动只存在本机",
+      "footNote": "保存后生成本地副本，上游原文与已导入的提示词都不受影响。",
+      "saveFailed": "保存本地副本失败，请稍后重试",
+      "saved": "已保存为本机副本 v{version}",
+      "restored": "已恢复到 v{version} 的内容",
+      "restoreFailed": "恢复失败，修改记录没有变化",
+      "revertFailed": "还原失败，本机副本仍然保留",
+      "reverted": "已还原为上游原文",
+      "upstreamNote": "上游也更新了。你的本机副本不会被自动覆盖，是否合入由你决定。",
+      "localNote": "本机副本只影响这里看到的正文，不会改写提示词库里已导入的那条。",
+      "historyTitle": "修改记录",
+      "historyEmpty": "还没有修改记录",
+      "historyHint": "恢复某个版本会把它存成新的一版，历史记录不会丢。",
+      "current": "当前",
+      "previewHint": "这一版的正文",
+      "restore": "恢复此版本",
+      "restoreConfirm": "把 v{version} 的正文存成新的一版？",
+      "clearTitle": "还原上游原文",
+      "clearConfirm": "删除本机副本后，正文会回到上游原文，修改记录也会一并删除。此操作不可撤销。",
+      "editorFailed": "编辑器加载失败，暂时无法编辑",
+      "unchanged": "内容没有变化，未生成新版本"
     }
   }
 }

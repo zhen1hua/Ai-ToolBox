@@ -58,6 +58,27 @@
       {{ t('agency.preview.importFailed', { error: importError }) }}
     </NAlert>
 
+    <!-- 本地副本状态：改过才出现，说明「现在看的是本机副本」，并给出历史与还原入口 -->
+    <div v-if="overrideVersion > 0 && !editing" class="preview-local">
+      <NTag size="tiny" type="warning">{{ t('agency.override.badge', { version: overrideVersion }) }}</NTag>
+      <span class="ui-help preview-local__time">{{ overrideSavedLabel }}</span>
+      <div class="preview-local__actions">
+        <NButton size="tiny" :disabled="savingOverride" @click="emit('open-history')">
+          {{ t('agency.override.history', { count: overrideVersionCount }, overrideVersionCount) }}
+        </NButton>
+        <NButton size="tiny" :disabled="savingOverride" @click="emit('clear-override')">
+          {{ t('agency.override.revert') }}
+        </NButton>
+      </div>
+    </div>
+    <!-- 副本与上游的关系：副本不会被上游自动覆盖，导入提示词库也不会用副本，两件事都说清 -->
+    <div v-if="overrideVersion > 0 && !editing" class="preview-local__notes">
+      <p v-if="showUpstreamNotice" class="ui-help preview-local__note">
+        {{ t('agency.override.upstreamNote') }}
+      </p>
+      <p class="ui-help preview-local__note">{{ t('agency.override.localNote') }}</p>
+    </div>
+
     <div class="preview-body">
       <div v-if="loading" class="preview-state">
         <NSpin size="small" />
@@ -67,32 +88,57 @@
         <p class="preview-state__text">{{ error }}</p>
         <NButton size="small" @click="emit('retry')">{{ t('agency.actions.retry') }}</NButton>
       </div>
+      <!-- 编辑态：复用「规范同步」那套 md-editor-v3，按需加载，不进主包 -->
+      <div v-else-if="editing" class="preview-editor">
+        <NAlert v-if="overrideError" class="preview-alert" type="error" :bordered="false">
+          {{ overrideError }}
+        </NAlert>
+        <!-- 编辑器是异步加载的：拉不下来要给重试，而不是让用户对着转圈卡住 -->
+        <NAlert v-if="editorError" class="preview-alert" type="warning" :bordered="false">
+          {{ t('agency.override.editorFailed') }}
+          <NButton size="tiny" quaternary @click="startEdit">{{ t('agency.actions.retry') }}</NButton>
+        </NAlert>
+        <div v-else class="preview-editor__box">
+          <KeepAlive>
+            <component
+              :is="MarkdownEditor"
+              v-if="editorReady"
+              v-model="editContent"
+              :dark="isDark"
+              @save="requestSave"
+            />
+          </KeepAlive>
+          <div v-if="!editorReady" class="preview-state"><NSpin size="small" /></div>
+        </div>
+        <div class="preview-editor__foot">
+          <NInput
+            v-model:value="editDescription"
+            size="small"
+            maxlength="120"
+            :placeholder="t('agency.override.descriptionPlaceholder')"
+            :input-props="{ 'aria-label': t('agency.override.descriptionLabel') }"
+          />
+          <span class="ui-help">{{ t('agency.override.editHint') }}</span>
+        </div>
+      </div>
       <template v-else-if="draft">
-        <!-- 英文源才提供译文视图；中文源不做无谓的二次翻译 -->
-        <div v-if="translatable" class="preview-switch" role="tablist" :aria-label="t('agency.preview.tabsAria')">
+        <div v-if="tabs.length > 1" class="preview-switch" role="tablist" :aria-label="t('agency.preview.tabsAria')">
           <button
+            v-for="item in tabs"
+            :key="item.value"
             type="button"
             role="tab"
             class="preview-switch__item"
-            :class="{ 'is-active': tab === 'source' }"
-            :aria-selected="tab === 'source'"
-            @click="tab = 'source'"
+            :class="{ 'is-active': tab === item.value }"
+            :aria-selected="tab === item.value"
+            @click="tab = item.value"
           >
-            {{ t('agency.preview.original') }}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="preview-switch__item"
-            :class="{ 'is-active': tab === 'zh' }"
-            :aria-selected="tab === 'zh'"
-            @click="tab = 'zh'"
-          >
-            {{ t('agency.preview.zh') }}
+            {{ item.label }}
           </button>
         </div>
 
-        <pre v-if="tab === 'source'" class="preview-content ui-mono">{{ draft.content }}</pre>
+        <pre v-if="tab === 'local'" class="preview-content ui-mono">{{ overrideContent }}</pre>
+        <pre v-else-if="tab === 'source'" class="preview-content ui-mono">{{ draft.content }}</pre>
         <div v-else class="preview-zh">
           <p class="preview-zh__hint">
             {{ t('agency.preview.note') }}
@@ -140,19 +186,36 @@
     <template #footer>
       <div class="preview-foot">
         <span class="ui-help">
-          {{ t('agency.preview.importNote') }}
+          {{ editing ? t('agency.override.footNote') : t('agency.preview.importNote') }}
         </span>
         <div class="preview-foot__actions">
-          <NButton size="small" :disabled="importing" @click="emit('update:show', false)">{{ t('agency.preview.cancel') }}</NButton>
-          <NButton
-            size="small"
-            type="primary"
-            :loading="importing"
-            :disabled="!draft || loading"
-            @click="emit('confirm')"
-          >
-            {{ alreadyImported ? t('agency.preview.importAnyway') : t('agency.preview.import') }}
-          </NButton>
+          <template v-if="editing">
+            <NButton size="small" :disabled="savingOverride" @click="cancelEdit">{{ t('agency.preview.cancel') }}</NButton>
+            <NButton
+              size="small"
+              type="primary"
+              :loading="savingOverride"
+              :disabled="!canSave"
+              @click="requestSave"
+            >
+              {{ t('agency.override.save') }}
+            </NButton>
+          </template>
+          <template v-else>
+            <NButton size="small" :disabled="!draft || loading" @click="startEdit">
+              {{ t('agency.override.edit') }}
+            </NButton>
+            <NButton size="small" :disabled="importing" @click="emit('update:show', false)">{{ t('agency.preview.cancel') }}</NButton>
+            <NButton
+              size="small"
+              type="primary"
+              :loading="importing"
+              :disabled="!draft || loading"
+              @click="emit('confirm')"
+            >
+              {{ alreadyImported ? t('agency.preview.importAnyway') : t('agency.preview.import') }}
+            </NButton>
+          </template>
         </div>
       </div>
     </template>
@@ -160,15 +223,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { NAlert, NButton, NModal, NSpin } from 'naive-ui';
+import { NAlert, NButton, NInput, NModal, NSpin, NTag } from 'naive-ui';
 import type { AgencyAgentEntry } from '@shared/agency-agents-catalog';
 import type { AgencyPromptDraft } from '@shared/agency-agents-agent';
 import type { AgencyUpdateStatus } from '@shared/agency-agents-update';
 import { divisionLabelZh, formatAgentSize } from '@shared/agency-agents-group';
+import { useTheme } from '~/composables/useTheme';
+import { formatFriendlyDate } from '~/lib/utils/date';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const { isDark } = useTheme();
 
 const props = withDefaults(defineProps<{
   show: boolean;
@@ -197,6 +263,18 @@ const props = withDefaults(defineProps<{
   translateError?: string;
   translateFailedChunks?: number[];
   hasTranslation?: boolean;
+  /** 本地副本：当前版本号（0 = 没改过，走上游原文） */
+  overrideVersion?: number;
+  /** 本地副本保留的版本数，用于「修改记录（N）」 */
+  overrideVersionCount?: number;
+  /** 本地副本最后一次保存时间（ISO），展示时按当前语言格式化 */
+  overrideSavedAt?: string;
+  /** 本地副本正文；有值就多出一个「本机副本」页签，并作为编辑起点 */
+  overrideContent?: string;
+  /** 本地副本读写失败的原因，直接摆在编辑区上方，不吞掉 */
+  overrideError?: string;
+  /** 保存本地副本进行中 */
+  savingOverride?: boolean;
 }>(), {
   updateStatus: 'unknown',
   updating: false,
@@ -210,6 +288,12 @@ const props = withDefaults(defineProps<{
   translateError: '',
   translateFailedChunks: () => [],
   hasTranslation: false,
+  overrideVersion: 0,
+  overrideVersionCount: 0,
+  overrideSavedAt: '',
+  overrideContent: '',
+  overrideError: '',
+  savingOverride: false,
 });
 const emit = defineEmits<{
   'update:show': [value: boolean];
@@ -218,23 +302,59 @@ const emit = defineEmits<{
   translate: [];
   overwrite: [];
   baseline: [];
+  /** 保存到本机副本：内容 + 这次改了什么 */
+  'save-override': [payload: { content: string; description: string }];
+  /** 打开修改记录 */
+  'open-history': [];
+  /** 还原上游原文（删除本地副本） */
+  'clear-override': [];
 }>();
 
-/** 原文 / 译文切换；未生成译文前默认看原文 */
-const tab = ref<'source' | 'zh'>('source');
+type PreviewTab = 'local' | 'source' | 'zh';
 
-// 换角色时回到原文视图，避免上一个角色的译文残留在新角色的弹窗里
+/**
+ * 默认页签：有本地副本就看副本（那才是这个角色现在长什么样），否则看上游原文。
+ * 译文是阅读用的派生视图，永远不抢默认位置。
+ */
+const defaultTab = (): PreviewTab => (props.overrideContent ? 'local' : 'source');
+
+const tab = ref<PreviewTab>(defaultTab());
+
+// 换角色时回到默认视图，避免上一个角色的译文残留在新角色的弹窗里
 watch(
   () => props.draft?.contentHash,
-  () => { tab.value = 'source'; }
+  () => {
+    tab.value = defaultTab();
+    editing.value = false;
+  }
+);
+// 副本读回来 / 被清掉时同步默认页签：否则刚存完还停在「上游原文」上，看着像没存上
+watch(
+  () => props.overrideContent,
+  (content) => {
+    if (content && tab.value === 'source') tab.value = 'local';
+    if (!content && tab.value === 'local') tab.value = 'source';
+  }
 );
 // 中文源没有译文视图：强制停在原文
 watch(
   () => props.draft?.sourceLanguage,
-  (lang) => { if (lang === 'zh') tab.value = 'source'; }
+  (lang) => { if (lang === 'zh' && tab.value === 'zh') tab.value = defaultTab(); }
 );
 
 const translatable = computed(() => props.draft?.sourceLanguage === 'en');
+
+/**
+ * 页签按「有什么就显示什么」拼：本机副本 > 上游原文 > 中文译文。
+ * 只有一个页签时不显示切换条（原来靠 translatable 判断，现在副本也是可选项）。
+ */
+const tabs = computed<{ value: PreviewTab; label: string }[]>(() => {
+  const list: { value: PreviewTab; label: string }[] = [];
+  if (props.overrideContent) list.push({ value: 'local', label: t('agency.override.tabLocal') });
+  list.push({ value: 'source', label: t('agency.preview.tabSource') });
+  if (translatable.value) list.push({ value: 'zh', label: t('agency.preview.zh') });
+  return list;
+});
 
 const failedChunkList = computed(() => (
   props.translateFailedChunks.map((index) => index + 1).join('、')
@@ -295,6 +415,74 @@ const canOverwrite = computed(
 
 /** 早期导入没有版本锚点，先补记一次基准，之后才谈得上「有没有更新」 */
 const canBaseline = computed(() => props.alreadyImported && props.updateStatus === 'unknown');
+
+// ─── 本地副本：就地编辑 ───────────────────────────────────────────────────
+/**
+ * 编辑复用「规范同步」那套 md-editor-v3（OriginMarkdownEditor）。
+ * md-editor-v3 体积不小，走异步加载，不进主包；首次进编辑态时再拉，
+ * 拉完标记 editorReady，之后 KeepAlive 会保住编辑器实例。
+ */
+const loadEditor = () => import('~/components/spec-sync/OriginMarkdownEditor.vue');
+const MarkdownEditor = defineAsyncComponent(loadEditor);
+
+const editing = ref(false);
+const editorReady = ref(false);
+/** 编辑器（md-editor-v3）异步加载失败：给重试，而不是让用户对着转圈 */
+const editorError = ref(false);
+const editContent = ref('');
+const editDescription = ref('');
+
+/** 编辑起点：有副本就从副本改，没有就从上游原文改 */
+const currentContent = computed(() => props.overrideContent || props.draft?.content || '');
+
+const overrideSavedLabel = computed(() => (
+  props.overrideSavedAt ? formatFriendlyDate(props.overrideSavedAt, locale.value, { withTime: true }) : ''
+));
+
+/** 上游也变了时提醒一句：本机副本不会被上游自动覆盖，要不要合入由用户决定 */
+const showUpstreamNotice = computed(() => (
+  props.overrideVersion > 0
+  && (props.updateStatus === 'upstream-changed' || props.updateStatus === 'both-changed')
+));
+
+/**
+ * 空白正文不许存（等于把角色清空）。
+ * 内容没变也允许点：主进程不生成新版本、页面回一句「内容没有变化」，
+ * 比把按钮灰掉、让人猜「为什么存不了」更清楚。
+ */
+const canSave = computed(() => !props.savingOverride && editContent.value.trim().length > 0);
+
+const startEdit = async (): Promise<void> => {
+  editContent.value = currentContent.value;
+  editDescription.value = '';
+  editing.value = true;
+  editorError.value = false;
+  if (editorReady.value) return;
+  // 异步组件与这里共用同一次 import，模块本身只拉一遍
+  try {
+    await loadEditor();
+    editorReady.value = true;
+    await nextTick();
+  } catch {
+    editorError.value = true;
+  }
+};
+
+const cancelEdit = (): void => {
+  editing.value = false;
+  editContent.value = '';
+  editDescription.value = '';
+};
+
+/** 保存交给上层写盘；成功与否由 overrideContent / overrideError 反馈回来 */
+const requestSave = (): void => {
+  if (!canSave.value) return;
+  emit('save-override', { content: editContent.value, description: editDescription.value.trim() });
+};
+
+/** 保存成功后由上层调用：退出编辑态，正文留在副本页签上 */
+const exitEdit = (): void => { cancelEdit(); };
+defineExpose({ exitEdit });
 
 </script>
 
@@ -367,6 +555,62 @@ const canBaseline = computed(() => props.alreadyImported && props.updateStatus =
 
 .preview-alert {
   margin-bottom: 10px;
+}
+
+/* 本地副本状态条：标签 + 时间靠左，历史/还原靠右，与版本提示条同一套排法 */
+.preview-local {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.preview-local__time {
+  flex: 1;
+  min-width: 0;
+}
+
+.preview-local__actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.preview-local__note {
+  margin: 0;
+}
+
+.preview-local__notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+/* 编辑态：编辑器撑满正文区，说明与保存入口压到底部一行 */
+.preview-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.preview-editor__box {
+  height: 52vh;
+  min-height: 260px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.preview-editor__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.preview-editor__foot :deep(.n-input) {
+  max-width: 340px;
 }
 
 /* 版本提示条：左文右动作，动作不换行挤掉说明文字 */

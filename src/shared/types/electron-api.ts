@@ -582,6 +582,25 @@ export default interface ElectronApi {
     clearTranslations: () => Promise<
       import('../agency-agents-translation').AgencyTranslationCleanupResult
     >
+    /** 读某角色的本地副本（含版本历史）；没有或损坏返回 null */
+    readOverride: (payload: { agentId: string }) => Promise<
+      import('../agency-agents-override').AgencyOverrideRecord | null
+    >
+    /** 保存一版本地副本；内容没变时 changed=false，不生成新版本 */
+    saveOverride: (payload: { agentId: string; content: string; description?: string }) => Promise<{
+      ok: boolean
+      changed?: boolean
+      record?: import('../agency-agents-override').AgencyOverrideRecord
+      error?: string
+    }>
+    /** 恢复某个历史版本（生成新版本，不删历史） */
+    restoreOverride: (payload: { agentId: string; version: number }) => Promise<
+      import('../agency-agents-override').AgencyOverrideRecord | null
+    >
+    /** 删除本地副本 = 还原上游原文 */
+    clearOverride: (payload: { agentId: string }) => Promise<{ ok: boolean }>
+    /** 全部副本摘要：卡片「已改」角标用 */
+    listOverrideIndex: () => Promise<import('../agency-agents-override').AgencyOverrideIndex>
   }
 
   /** 提示词来源管理：内置源 + 自定义源，按源隔离缓存 */

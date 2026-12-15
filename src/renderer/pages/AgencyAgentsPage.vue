@@ -9,6 +9,7 @@ import { useAgencyPreTranslate } from '~/composables/useAgencyPreTranslate'
 import { formatAgentSize } from '@shared/agency-agents-group'
 import { displayAgentDescription, displayAgentTitle, type AgencyAgentView } from '@shared/agency-agents-names'
 import AgencyAgentPreviewModal from '~/components/agency/AgencyAgentPreviewModal.vue'
+import AgencyOverrideHistoryModal from '~/components/agency/AgencyOverrideHistoryModal.vue'
 import PromptSourceBar from '~/components/agency/PromptSourceBar.vue'
 import { useConfirmDialog } from '~/composables/useConfirmDialog'
 
@@ -60,6 +61,23 @@ const {
   updateError,
   overwriteWithUpstream,
   markCurrentAsBaseline,
+  // 本地副本（就地编辑与修改记录）
+  previewOverride,
+  previewOverrideVersion,
+  previewOverrideVersionCount,
+  previewOverrideSavedAt,
+  previewOverrideContent,
+  isSavingOverride,
+  isRestoringOverride,
+  overrideError,
+  isOverrideHistoryOpen,
+  hasOverride,
+  loadOverrideIndex,
+  saveOverrideContent,
+  restoreOverrideVersion,
+  clearOverrideFor,
+  openOverrideHistory,
+  closeOverrideHistory,
   isSelectMode,
   selectedCount,
   isBatchImporting,
@@ -86,6 +104,8 @@ async function onSourceChanged() {
   clearFilters()
   await loadCatalog()
   void loadImported()
+  // 副本按来源目录存放，切源后角标必须跟着换，否则旧来源的「已改」会留在卡片上
+  void loadOverrideIndex()
 }
 
 /** 卡片主标题：官方中文名 > 本机 AI 预翻译 > 英文原名 */
@@ -312,6 +332,38 @@ async function handleOverwrite(): Promise<void> {
 async function handleBaseline(): Promise<void> {
   await markCurrentAsBaseline()
 }
+
+// ─── 本地副本：就地编辑与修改记录 ──────────────────────────────────────────
+/** 保存成功后由弹窗自己退出编辑态；失败时留在编辑态，改动不丢 */
+const previewModalRef = ref<InstanceType<typeof AgencyAgentPreviewModal> | null>(null)
+
+async function handleSaveOverride(payload: { content: string; description: string }): Promise<void> {
+  const ok = await saveOverrideContent(payload.content, payload.description)
+  if (ok) previewModalRef.value?.exitEdit()
+}
+
+/** 还原上游原文会连同修改记录一起删掉，必须二次确认 */
+async function handleClearOverride(): Promise<void> {
+  const entry = previewEntry.value
+  if (!entry) return
+  const ok = await confirmDialog({
+    title: t('agency.override.clearTitle'),
+    content: t('agency.override.clearConfirm'),
+    positiveText: t('agency.override.revert'),
+  })
+  if (!ok) return
+  await clearOverrideFor(entry.id)
+}
+
+/** 恢复历史版本：存成新版本，记录里留下「恢复自 vN」 */
+async function handleRestoreOverride(version: number): Promise<void> {
+  await restoreOverrideVersion(version)
+}
+
+/** 修改记录弹窗头部用的角色名：与卡片同一套优先级，不另起一套显示逻辑 */
+const previewHistoryTitle = computed(
+  () => titleZh.value || previewDraft.value?.title || previewEntry.value?.nameFromPath || ''
+)
 
 /**
  * 卡片主操作随模式切换：浏览时点开预览，批量模式下点选/取消。
@@ -581,6 +633,8 @@ const MAX_VISIBLE_FAILURES = 5
                   <div class="ui-card__foot">
                     <span class="ui-card__meta">{{ t('agency.card.meta') }}</span>
                     <span class="ui-card__trailing agent-card__trailing">
+                      <!-- 「已改」放最前：卡片上最容易被忽略的就是「这条和上游不一样了」 -->
+                      <NTag v-if="hasOverride(agent)" size="tiny" type="warning">{{ t('agency.override.cardBadge') }}</NTag>
                       <NTag v-if="isAgentImported(agent)" size="tiny" type="success">{{ t('agency.card.imported') }}</NTag>
                       <NTag v-if="hasUpstreamUpdate(agent)" size="tiny" type="warning">{{ t('agency.card.upstreamUpdate') }}</NTag>
                       <span>{{ formatAgentSize(agent.size) }}</span>
@@ -595,6 +649,7 @@ const MAX_VISIBLE_FAILURES = 5
     </div>
 
     <AgencyAgentPreviewModal
+      ref="previewModalRef"
       :show="isPreviewOpen"
       :agent="previewEntry"
       :draft="previewDraft"
@@ -615,12 +670,32 @@ const MAX_VISIBLE_FAILURES = 5
       :translate-error="translateError"
       :translate-failed-chunks="failedChunks"
       :has-translation="hasTranslation"
+      :override-version="previewOverrideVersion"
+      :override-version-count="previewOverrideVersionCount"
+      :override-saved-at="previewOverrideSavedAt"
+      :override-content="previewOverrideContent"
+      :override-error="overrideError"
+      :saving-override="isSavingOverride"
       @update:show="handlePreviewShow"
       @confirm="confirmImport"
       @overwrite="handleOverwrite"
       @baseline="handleBaseline"
       @retry="retryPreview"
       @translate="handleRetranslate"
+      @save-override="handleSaveOverride"
+      @open-history="openOverrideHistory"
+      @clear-override="handleClearOverride"
+    />
+
+    <!-- 修改记录：查看每一版、恢复某一版；恢复也是存成新版本，记录不会丢 -->
+    <AgencyOverrideHistoryModal
+      :show="isOverrideHistoryOpen"
+      :record="previewOverride"
+      :agent-title="previewHistoryTitle"
+      :restoring="isRestoringOverride"
+      :error="overrideError"
+      @update:show="(value: boolean) => (value ? openOverrideHistory() : closeOverrideHistory())"
+      @restore="handleRestoreOverride"
     />
 
     <!-- 译文缓存：看得见占用，删得掉过期；「全部清除」要二次确认 -->

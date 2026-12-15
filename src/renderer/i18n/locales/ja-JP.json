@@ -2413,7 +2413,8 @@
       "import": "プロンプトライブラリへインポート",
       "fallbackTitle": "ロールプロンプト",
       "langPending": "言語を判定中",
-      "langZh": "中国語原文（翻訳しない）"
+      "langZh": "中国語原文（翻訳しない）",
+      "tabSource": "上流の原文"
     },
     "notice": {
       "downloadFailed": "本文をダウンロードできませんでした",
@@ -2446,6 +2447,38 @@
       "confirmTitle": "ローカルで編集済みのプロンプトを上書き",
       "confirmBoth": "上流もローカルも変更されています。\n上書きすると本文は上流の最新版になり、あなたの編集は失われます。\nタイトルと自分で追加したタグは残ります。",
       "failed": "操作に失敗しました：{error}"
+    },
+    "override": {
+      "tabLocal": "ローカルコピー",
+      "cardBadge": "編集済み",
+      "badge": "ローカルコピー v{version}",
+      "history": "変更履歴（{count}）",
+      "revert": "上流の原文に戻す",
+      "edit": "本文を編集",
+      "save": "ローカルに保存",
+      "descriptionPlaceholder": "今回の変更内容（任意）",
+      "descriptionLabel": "変更メモ",
+      "editHint": "Ctrl+S でも保存できます。変更はこの端末にのみ保存されます",
+      "footNote": "保存するとローカルコピーが作られます。上流の原文とインポート済みのプロンプトは変わりません。",
+      "saveFailed": "ローカルコピーを保存できませんでした。しばらくしてから再試行してください",
+      "saved": "ローカルコピー v{version} として保存しました",
+      "restored": "v{version} の内容に戻しました",
+      "restoreFailed": "復元に失敗しました。変更履歴は変わっていません",
+      "revertFailed": "戻せませんでした。ローカルコピーは残っています",
+      "reverted": "上流の原文に戻しました",
+      "upstreamNote": "上流も更新されています。ローカルコピーは自動では上書きされません。",
+      "localNote": "ローカルコピーはここに表示する本文だけに影響し、インポート済みのプロンプトは書き換えません。",
+      "historyTitle": "変更履歴",
+      "historyEmpty": "まだ変更履歴はありません",
+      "historyHint": "復元すると新しいバージョンとして保存されるため、履歴は失われません。",
+      "current": "現在",
+      "previewHint": "このバージョンの本文",
+      "restore": "このバージョンに戻す",
+      "restoreConfirm": "v{version} の本文を新しいバージョンとして保存しますか？",
+      "clearTitle": "上流の原文に戻す",
+      "clearConfirm": "ローカルコピーを削除すると本文は上流の原文に戻り、変更履歴も削除されます。元に戻せません。",
+      "editorFailed": "エディタの読み込みに失敗しました。現在は編集できません",
+      "unchanged": "内容に変更がないため、新しいバージョンは作成していません"
     }
   }
 }

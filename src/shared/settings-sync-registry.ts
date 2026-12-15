@@ -190,6 +190,9 @@ export const SETTINGS_SYNC_REGISTRY: readonly SettingsSyncEntry[] = Object.freez
   entry('prompt-display-mode', '提示词显示模式', 'sync', 'localStorage', 'localStorage:prompt_display_mode_v2', {
     source: ['src/renderer/pages/PromptsPage.vue']
   }),
+  entry('agency-pretranslate-enabled', '角色名后台预翻译开关', 'sync', 'localStorage', 'localStorage:agency.pretranslate.enabled', {
+    source: ['src/renderer/composables/useAgencyPreTranslate.ts']
+  }),
   entry('prompt-workspace-last-id', '上次工作区', 'sync', 'localStorage', 'localStorage:prompt_workspace_last_id', {
     source: ['src/renderer/pages/PromptsPage.vue']
   }),
@@ -403,6 +406,8 @@ export const SETTINGS_SYNC_SCAN_EXCLUSIONS: readonly { locator: string; reason: 
   { locator: 'file:catalog.json', reason: '技能目录运行时索引' },
   { locator: 'file:master-key.enc', reason: '密钥存储主密钥，由系统钥匙串加密，禁止同步' },
   { locator: 'file:update-state.json', reason: '更新检查的缓存（上次检查时间与版本），可重建，不是设置' },
+  { locator: 'file:sources.json', reason: '提示词来源清单的运行时缓存（远端提交、拉取时间），可重建，不是设置' },
+  { locator: 'file:error.json', reason: '来源拉取失败的运行时错误缓存，下次刷新即覆盖，不是设置' },
   { locator: 'localStorage:xiaoma-demo:prompt-ids', reason: '演示数据标记：记录本应用写入的演示提示词 id，清理时只删自己写的，不是设置' },
   { locator: 'localStorage:master-key.enc', reason: '源码扫描对密钥文件名的误报，实际不写 localStorage' }
 ]);
