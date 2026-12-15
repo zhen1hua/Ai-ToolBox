@@ -307,7 +307,9 @@ describe('密钥库同步包', () => {
     const tomb = readVaultFile(a.dir).deletedCatalog as { id: string; kind: string }[]
     expect(tomb.map(item => `${item.kind}:${item.id}`)).toEqual([`category:${category.id}`])
 
-    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    const result = await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect(result.deletedCategories).toBe(1)
+    expect(result.retainedCategories).toBe(0)
     expect((await b.store.getSnapshot()).categories.some(item => item.id === category.id)).toBe(false)
     // 对端也把墓碑落了盘，下一轮导出才不会把这条又带给第三台设备
     expect((readVaultFile(b.dir).deletedCatalog as { id: string }[]).map(item => item.id)).toContain(category.id)
@@ -326,7 +328,8 @@ describe('密钥库同步包', () => {
     expect((await b.store.getSnapshot()).sources.some(item => item.id === source.id)).toBe(true)
 
     await a.store.deleteSource(source.id)
-    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    const result = await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    expect(result.deletedSources).toBe(1)
     const snapshot = await b.store.getSnapshot()
     expect(snapshot.sources.some(item => item.id === source.id)).toBe(false)
     expect((readVaultFile(b.dir).deletedCatalog as { kind: string }[])
@@ -343,7 +346,10 @@ describe('密钥库同步包', () => {
 
     // A 机这个分类是空的，删除被允许
     await a.store.deleteCategory(category.id)
-    await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    const result = await b.store.importSyncPackage((await a.store.exportSyncPackage(PASSWORD))!, PASSWORD)
+    // 删除没落地必须如实报出来，否则调用方会以为「已经同步了」
+    expect(result.deletedCategories).toBe(0)
+    expect(result.retainedCategories).toBe(1)
 
     // B 机这条密钥还挂在该分类下：删目录项会让密钥变成孤儿，必须保留
     const snapshot = await b.store.getSnapshot()

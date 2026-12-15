@@ -240,7 +240,15 @@ export class ElectronSettingsSyncAdapter implements SettingsSyncAdapter {
     if (fileName === 'vault.json') {
       // 解封与合并都在主进程：本机改过的来源目录保留、更旧的密钥不覆盖。
       // 直接抛错而不是吞掉——口令不一致时用户必须知道「密钥没带过来」。
-      await this.api.vault.importSyncPackage(value as any);
+      const result = await this.api.vault.importSyncPackage(value as any);
+      // 对端删了分类/来源，但本机还有密钥挂着：只能保留（否则密钥变孤儿）。
+      // 后台同步不弹窗，但必须留痕，否则「删了没同步过来」永远查不出来。
+      if (result && (result.retainedCategories > 0 || result.retainedSources > 0)) {
+        console.warn(
+          `[vault] 对端已删除 ${result.retainedCategories} 个分类 / ${result.retainedSources} 个来源，`
+          + '本机仍有密钥引用，已保留；先把密钥迁走再删'
+        );
+      }
     }
   }
 

@@ -22,6 +22,7 @@ import {
   isWeakSecretPattern,
   type VaultCategory,
   type VaultSecret,
+  type VaultCatalogTombstone,
   type VaultSecretCheck,
   type VaultSecretInput,
   type VaultSecretRecord,
@@ -75,29 +76,6 @@ interface VaultFile {
   /** 弹窗置顶保持时长（毫秒），到点自动取消置顶，默认 1000 */
   clipboardModalOnTopMs: number
 }
-
-/**
- * 分类 / 来源的删除墓碑。
- *
- * 分类和来源共用一张表，靠 kind 区分：两者都是 uuid，理论上不会撞 id，
- * 但显式带上 kind 后合并逻辑不必依赖这个假设。
- */
-export interface VaultCatalogTombstone {
-  id: string
-  kind: 'category' | 'source'
-  /** 删除时的名字，仅用于排查问题，不参与合并判断 */
-  name: string
-  deletedAt: string
-}
-
-/**
- * 同步快照在共享契约之外多带一个目录墓碑字段。
- *
- * 老版本客户端读到未知字段会忽略，整包照常解析；代价是老版本收不到这条删除
- * （它仍会把目录项补回来）。把字段加进 `VaultSyncSnapshot` 需要改共享契约，
- * 这里先用交叉类型收口在密钥库内部。
- */
-type SyncSnapshotWithCatalog = VaultSyncSnapshot & { deletedCatalog?: VaultCatalogTombstone[] }
 
 /**
  * 墓碑保留期。
@@ -951,7 +929,7 @@ export class VaultStore {
   private syncCache: { contentHash: string; passwordHash: string; pkg: VaultSyncPackage } | null = null
 
   /** 组装明文快照（仅主进程内存），按 id 排序保证内容哈希稳定 */
-  private async buildSyncSnapshot(): Promise<SyncSnapshotWithCatalog> {
+  private async buildSyncSnapshot(): Promise<VaultSyncSnapshot> {
     const file = await this.readFile()
     const key = await this.getKey()
     const secrets: VaultSyncSecret[] = []
@@ -1050,9 +1028,9 @@ export class VaultStore {
       password,
       pkg.encryption
     )
-    let snapshot: SyncSnapshotWithCatalog
+    let snapshot: VaultSyncSnapshot
     try {
-      snapshot = JSON.parse(decrypted.plaintextSecret) as SyncSnapshotWithCatalog
+      snapshot = JSON.parse(decrypted.plaintextSecret) as VaultSyncSnapshot
     } catch {
       throw new Error('密钥库同步包内容无法解析')
     }
@@ -1141,9 +1119,10 @@ export class VaultStore {
       list: T[],
       kind: VaultCatalogTombstone['kind'],
       isReferenced: (item: T) => boolean
-    ): { list: T[]; removed: number } => {
+    ): { list: T[]; removed: number; retained: number } => {
       const kept: T[] = []
       let removed = 0
+      let retained = 0
       for (const item of list) {
         const key = catalogKey({ kind, id: item.id })
         const tomb = catalogTombstones.get(key)
@@ -1157,13 +1136,20 @@ export class VaultStore {
           kept.push(item)
           continue
         }
-        if (item.builtin === true || isReferenced(item)) {
+        if (item.builtin === true) {
+          // 预置项每次读盘都会被预置表补回，删不掉，也不算「被保留」
+          kept.push(item)
+          continue
+        }
+        if (isReferenced(item)) {
+          // 本机还有密钥挂在它下面：删了会让密钥变孤儿，只能保留，并如实报给调用方
+          retained++
           kept.push(item)
           continue
         }
         removed++
       }
-      return { list: kept, removed }
+      return { list: kept, removed, retained }
     }
 
     const mergedCategories = mergeCatalog(
@@ -1323,7 +1309,11 @@ export class VaultStore {
       addedCategories: mergedCategories.added,
       updatedCategories: mergedCategories.updated,
       addedSources: mergedSources.added,
-      updatedSources: mergedSources.updated
+      updatedSources: mergedSources.updated,
+      deletedCategories: categories.removed,
+      deletedSources: sources.removed,
+      retainedCategories: categories.retained,
+      retainedSources: sources.retained
     }
   }
 

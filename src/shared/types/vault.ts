@@ -189,6 +189,22 @@ export interface VaultSecretTombstone {
   deletedAt: string
 }
 
+/**
+ * 已删除分类 / 来源的墓碑。
+ *
+ * 目录项跟着整包快照一起同步，包里只发「当前清单」的话，删除在包里没有任何痕迹，
+ * 对端下一轮必然把它原样补回来 —— 与密钥墓碑同源的问题，规则也一致：
+ * 删除时间与记录的 updatedAt 比较，谁更晚谁生效。
+ */
+export interface VaultCatalogTombstone {
+  id: string
+  kind: 'category' | 'source'
+  /** 删除时的名字，仅用于排查问题，不参与合并判断 */
+  name: string
+  /** 删除时间（ISO） */
+  deletedAt: string
+}
+
 /** 封印前的同步快照（只在主进程内存里出现） */
 export interface VaultSyncSnapshot {
   version: 1
@@ -200,6 +216,8 @@ export interface VaultSyncSnapshot {
   secrets: VaultSyncSecret[]
   /** 删除墓碑；老版本封包没有这个字段，按空数组处理 */
   deletedSecrets?: VaultSecretTombstone[]
+  /** 分类 / 来源的删除墓碑；老版本封包没有这个字段，按空数组处理 */
+  deletedCatalog?: VaultCatalogTombstone[]
 }
 
 /**
@@ -230,6 +248,19 @@ export interface VaultSyncImportResult {
   updatedCategories: number
   addedSources: number
   updatedSources: number
+  /** 因远端墓碑而从本机删掉的分类数 */
+  deletedCategories: number
+  /** 因远端墓碑而从本机删掉的来源数 */
+  deletedSources: number
+  /**
+   * 远端已删除、但本机还有密钥挂在该分类下，因此没有删掉的分类数。
+   *
+   * 保留是为了不让密钥变成孤儿（读盘时孤儿密钥会被过滤掉，等于悄悄丢数据）。
+   * 这类删除只在本机之外生效，需要调用方能看到而不是当成「已同步」。
+   */
+  retainedCategories: number
+  /** 同上，来源维度的保留数 */
+  retainedSources: number
 }
 
 /** 剪贴板检测命中后推给渲染进程的候选（明文仅在内存中，不落盘） */
