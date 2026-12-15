@@ -61,14 +61,35 @@ export interface RemoteFetchResult {
 /** 把抓取错误翻成给用户看的一句话；403/429 是接口限流/拒绝，不是配置坏了 */
 export function describeRemoteFetchError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  if (/\bHTTP 429\b/.test(msg)) {
-    return 'GitHub 接口限流（429），请稍后再试';
-  }
-  if (/\bHTTP 403\b/.test(msg)) {
-    return 'GitHub 接口限流（403）：匿名请求每 IP 每小时仅 60 次，共享代理出口的配额常被别人用尽；'
-      + '可在「设置 → GitHub Token」里配置访问密钥，配额提升到 5000 次/小时';
+  if (/\bHTTP (403|429)\b/.test(msg)) {
+    // 错误里带了上游原始原因（响应体 message）与该出口的剩余额度，直接透出：
+    // 剩余 0/60 = 配额用尽；有剩余却 403 = 其它原因（网络中间层/封禁），不再靠猜
+    const detail = msg.split('：').slice(2).join('：').trim();
+    const hint = '匿名请求每 IP 每小时 60 次，可在「设置 → GitHub Token」配置密钥提升到 5000 次/小时';
+    return detail ? `GitHub 接口拒绝（${detail}）。${hint}` : `GitHub 接口限流（403/429）。${hint}`;
   }
   return msg;
+}
+
+/**
+ * 读取错误响应里上游给出的原因：GitHub API 的 4xx 响应体是
+ * {"message": "..."} JSON；其它站点可能是纯文本。截断到 160 字符防刷屏。
+ */
+async function readUpstreamMessage(resp: Response): Promise<string> {
+  try {
+    const text = (await resp.text()).trim();
+    if (!text) return '';
+    let message = text;
+    try {
+      const json = JSON.parse(text) as { message?: unknown };
+      if (typeof json.message === 'string' && json.message) message = json.message;
+    } catch {
+      // 非 JSON 响应体，原样截断展示
+    }
+    return message.length > 160 ? `${message.slice(0, 160)}…` : message;
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -132,7 +153,15 @@ export async function fetchRemoteContentWithMeta(
       return { status: 304, etag: options.ifNoneMatch || etag, text: null };
     }
     if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}：${url.pathname}`);
+      // 非 2xx：把上游响应体的原始原因与该出口的剩余额度一并抛出，
+      // 弹窗里能直接看到 GitHub 说了什么、是不是配额用尽，不用靠猜
+      const parts: string[] = [`HTTP ${resp.status}：${url.pathname}`];
+      const upstream = await readUpstreamMessage(resp);
+      if (upstream) parts.push(upstream);
+      const remaining = resp.headers.get('x-ratelimit-remaining');
+      const limit = resp.headers.get('x-ratelimit-limit');
+      if (remaining !== null) parts.push(`本出口剩余额度 ${remaining}/${limit ?? '?'}`);
+      throw new Error(parts.join('：'));
     }
 
     const max = options.maxBytes;

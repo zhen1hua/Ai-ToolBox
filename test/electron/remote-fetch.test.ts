@@ -79,6 +79,52 @@ describe('fetchRemoteContent - 既有行为回归', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 403 })));
     await expect(fetchRemoteContent(URL_OK)).rejects.toThrow('HTTP 403：/repos/x/y/commits');
   });
+
+  it('非 2xx 时透出上游响应体的原始原因与剩余额度', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ message: 'API rate limit exceeded for 203.0.113.5.' }),
+            {
+              status: 403,
+              headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-limit': '60' },
+            }
+          )
+      )
+    );
+    const err = await fetchRemoteContent(URL_OK).catch((e: Error) => e.message);
+    expect(err).toContain('HTTP 403：/repos/x/y/commits');
+    expect(err).toContain('API rate limit exceeded for 203.0.113.5.');
+    expect(err).toContain('本出口剩余额度 0/60');
+  });
+
+  it('403 弹窗文案直接带上游原因——剩余 0/60 即坐实配额，有剩余即另有原因', async () => {
+    const withQuota = describeRemoteFetchError(
+      new Error('HTTP 403：/repos/x/y：API rate limit exceeded for 203.0.113.5.：本出口剩余额度 0/60')
+    );
+    expect(withQuota).toContain('API rate limit exceeded');
+    expect(withQuota).toContain('0/60');
+    expect(withQuota).toContain('5000');
+
+    // 有剩余额度却 403：说明不是配额，原因原样透出，不冤枉配额
+    const withoutQuota = describeRemoteFetchError(
+      new Error('HTTP 403：/repos/x/y：Request forbidden by administrative rules：本出口剩余额度 57/60')
+    );
+    expect(withoutQuota).toContain('Request forbidden by administrative rules');
+    expect(withoutQuota).toContain('57/60');
+  });
+
+  it('超长上游原因截断到 160 字符', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('x'.repeat(400), { status: 500 }))
+    );
+    const err = await fetchRemoteContent(URL_OK).catch((e: Error) => e.message);
+    expect(err).toContain('…');
+    expect(err.length).toBeLessThan(260);
+  });
 });
 
 describe('fetchRemoteContentWithMeta - 密钥透传', () => {
