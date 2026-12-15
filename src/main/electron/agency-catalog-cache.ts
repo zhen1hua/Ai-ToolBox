@@ -42,16 +42,25 @@ export function catalogFilePath(dir = agencyCacheDir()): string {
 }
 
 /**
- * 缓存里只认上游原始字段（path / blobSha / size / commitSha），
- * 显示名与下载地址一律按当前代码重算：派生规则调整后，
- * 旧缓存不会继续显示过期的名字，也不需要用户手动清缓存。
+ * 缓存里只认上游原始字段（path / blobSha / size / commitSha）。
+ *
+ * 显示名按当前代码重算：派生规则调整后，旧缓存不会继续显示过期的名字。
+ * 下载地址则**必须保留清单写入时算好的 sourceUrl**：多来源的清单由各自
+ * 适配器生成（repo 各不相同，如 fabric / awesome-prompts），若在这里用
+ * rawAgentUrl（写死 agency-agents repo）重算，会把新来源的 URL 拼成
+ * `agency-agents/<新来源 commit>/<新来源 path>` → 404。仅当缓存里的 URL
+ * 不是合法 https（老缓存缺字段）时才回退派生，保持向后兼容。
  */
 function refreshDerived(entry: AgencyAgentEntry, commitSha: string): AgencyAgentEntry {
   if (!entry || typeof entry.path !== 'string' || typeof entry.role !== 'string') return entry;
+  const cachedUrl = (entry as { sourceUrl?: unknown }).sourceUrl;
+  const sourceUrl = typeof cachedUrl === 'string' && /^https:\/\//.test(cachedUrl)
+    ? cachedUrl
+    : rawAgentUrl(commitSha, entry.path);
   return {
     ...entry,
     nameFromPath: nameFromPath(entry.division, entry.role),
-    sourceUrl: rawAgentUrl(commitSha, entry.path),
+    sourceUrl,
   };
 }
 

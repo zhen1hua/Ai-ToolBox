@@ -61,9 +61,32 @@ describe('agency-agents 清单缓存', () => {
       blobSha: 'a'.repeat(40),
       size: 8000,
     });
-    // 派生字段按当前代码重算：下载地址固定到 commitSha
-    expect(read?.agents[0].sourceUrl).toContain(`/${catalog.commitSha}/engineering/eng-a.md`);
+    // 下载地址保留清单写入时算好的值（多来源 repo 各不相同，不能统一重算）
+    expect(read?.agents[0].sourceUrl).toBe(catalog.agents[0].sourceUrl);
     expect(read?.agents[0].nameFromPath).toBe('Engineering Eng A');
+  });
+
+  it('多来源清单的地址在读回后不被改写成 agency-agents repo', async () => {
+    const dir = await tmpDir();
+    // 模拟 awesome-prompts 的清单：commit/path 来自该源，sourceUrl 指向 ai-boost repo
+    const multiSource: AgencyCatalog = {
+      ...catalog,
+      commitSha: '6614bf2cf954688c21ebcb24904178f03f263608',
+      agents: [{
+        ...catalog.agents[0],
+        id: 'game-development/game-asset-sprite-forge',
+        division: 'game-development',
+        role: 'game-asset-sprite-forge',
+        path: 'prompts/game_asset_sprite_forge.txt',
+        sourceUrl: 'https://raw.githubusercontent.com/ai-boost/awesome-prompts/6614bf2cf954688c21ebcb24904178f03f263608/prompts/game_asset_sprite_forge.txt',
+      }],
+    };
+    await writeCatalog(multiSource, dir);
+
+    const read = await readCatalog(dir);
+    expect(read?.agents[0].sourceUrl).toBe(multiSource.agents[0].sourceUrl);
+    expect(read?.agents[0].sourceUrl).toContain('ai-boost/awesome-prompts');
+    expect(read?.agents[0].sourceUrl).not.toContain('msitarzewski');
   });
 
   it('旧缓存里的过期派生名会在读回时按当前规则重算', async () => {
@@ -84,7 +107,18 @@ describe('agency-agents 清单缓存', () => {
 
     const read = await readCatalog(dir);
     expect(read?.agents[0].nameFromPath).toBe('Code Reviewer');
-    expect(read?.agents[0].sourceUrl).toContain(`/${catalog.commitSha}/engineering/engineering-code-reviewer.md`);
+    // 合法 https 地址保留原样（多来源兼容）；非法/缺失时才回退重算
+    expect(read?.agents[0].sourceUrl).toBe('https://example.test/stale.md');
+  });
+
+  it('缺失 sourceUrl 的老缓存读回时回退派生为 commitSha 固定的地址', async () => {
+    const dir = await tmpDir();
+    const legacy = JSON.parse(JSON.stringify(catalog));
+    delete legacy.agents[0].sourceUrl;
+    await fsp.writeFile(catalogFilePath(dir), JSON.stringify(legacy), 'utf8');
+
+    const read = await readCatalog(dir);
+    expect(read?.agents[0].sourceUrl).toContain(`/${catalog.commitSha}/engineering/eng-a.md`);
   });
 
   it('损坏的缓存读回 null，不抛错', async () => {
