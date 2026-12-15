@@ -30,7 +30,13 @@ export const DIVISION_LABELS_ZH: Readonly<Record<string, string>> = {
   specialized: '专项能力',
   support: '客户支持',
   testing: '测试',
+};
 
+/**
+ * 其它来源的分类中文名。与 DIVISION_LABELS_ZH 分开：后者必须与上游
+ * divisions.json 一一对应（有测试守着），新来源的分类不在这个契约里。
+ */
+export const EXTRA_DIVISION_LABELS_ZH: Readonly<Record<string, string>> = {
   // ---- Fabric Patterns：分类由 pattern 名前缀派生（见 prompt-source-adapters） ----
   extraction: '信息抽取',
   summarization: '内容摘要',
@@ -80,9 +86,9 @@ export interface AgencyDivisionGroup<T extends AgencyAgentEntry = AgencyAgentEnt
   agents: T[];
 }
 
-/** 部门中文名；未收录的部门回落上游英文 label */
+/** 部门中文名；先查上游部门表，再查其它来源分类表，都没有则回落英文 label */
 export function divisionLabelZh(id: string, fallback?: string): string {
-  return DIVISION_LABELS_ZH[id] ?? fallback ?? id;
+  return DIVISION_LABELS_ZH[id] ?? EXTRA_DIVISION_LABELS_ZH[id] ?? fallback ?? id;
 }
 
 /**
