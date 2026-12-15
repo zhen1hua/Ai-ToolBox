@@ -9,6 +9,7 @@ import { useAgencyPreTranslate } from '~/composables/useAgencyPreTranslate'
 import { formatAgentSize } from '@shared/agency-agents-group'
 import { displayAgentDescription, displayAgentTitle, type AgencyAgentView } from '@shared/agency-agents-names'
 import AgencyAgentPreviewModal from '~/components/agency/AgencyAgentPreviewModal.vue'
+import PromptSourceBar from '~/components/agency/PromptSourceBar.vue'
 import { useConfirmDialog } from '~/composables/useConfirmDialog'
 
 const { t } = useI18n()
@@ -79,6 +80,13 @@ onMounted(() => {
   // 已导入标记读不到时只是没有标记，不影响浏览
   void loadImported()
 })
+
+/** 来源切换/刷新后：重新加载清单并复位筛选，让新来源的分类立即生效 */
+async function onSourceChanged() {
+  clearFilters()
+  await loadCatalog()
+  void loadImported()
+}
 
 /** 卡片主标题：官方中文名 > 本机 AI 预翻译 > 英文原名 */
 function agentDisplayName(agent: AgencyAgentView): string {
@@ -323,6 +331,9 @@ const MAX_VISIBLE_FAILURES = 5
         </NButton>
       </div>
     </header>
+
+    <!-- 来源切换与管理：切源后重新拉取清单，下游分类/预览/下载/译文自动跟随 -->
+    <PromptSourceBar @changed="onSourceChanged" />
 
     <NAlert v-if="error" class="agency-page__alert" type="error" :bordered="false" closable>
       {{ error }}

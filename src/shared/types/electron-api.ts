@@ -584,6 +584,41 @@ export default interface ElectronApi {
     >
   }
 
+  /** 提示词来源管理：内置源 + 自定义源，按源隔离缓存 */
+  sources: {
+    list: () => Promise<{
+      ok: boolean
+      sources: import('../prompt-sources').PromptSource[]
+      statuses: import('../prompt-sources').PromptSourceStatus[]
+      activeId: string
+      error?: string
+    }>
+    switch: (sourceId: string) => Promise<{ ok: boolean; error?: string; activeId?: string }>
+    setEnabled: (sourceId: string, enabled: boolean) => Promise<{
+      ok: boolean
+      error?: string
+      sources?: import('../prompt-sources').PromptSource[]
+    }>
+    refresh: (sourceId: string, token?: string) => Promise<{ ok: boolean; error?: string; count?: number }>
+    checkUpdate: (sourceId: string, token?: string) => Promise<{
+      hasUpdate: boolean
+      localSha: string
+      remoteSha: string
+      error?: string
+    }>
+    add: (payload: unknown) => Promise<{
+      ok: boolean
+      error?: string
+      sources?: import('../prompt-sources').PromptSource[]
+    }>
+    remove: (sourceId: string) => Promise<{
+      ok: boolean
+      error?: string
+      sources?: import('../prompt-sources').PromptSource[]
+    }>
+    clearCache: (sourceId: string) => Promise<{ ok: boolean; error?: string }>
+  }
+
   github: {
     /** 按链接批量抓取仓库元数据（主进程，无需 Token） */
     fetchDrafts: (inputs: string[]) => Promise<import('./database').GithubDraft[]>

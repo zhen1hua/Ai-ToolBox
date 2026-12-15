@@ -18,9 +18,22 @@ import {
 /** 缓存文件名；避免与技能目录的 catalog.json 混淆 */
 export const AGENCY_CATALOG_FILE = 'agency-agents-catalog.json';
 
-/** 缓存目录（userData 下，卸载时可清理） */
+/**
+ * 活动来源的缓存目录覆盖：切换来源时由来源管理 IPC 设置。
+ * 为空时保持兼容——仍读原来的 userData/agency-agents/ 目录。
+ * 用模块级变量而非同步读注册表，是因为这里的调用者全是同步默认参数；
+ * 注册表的异步读取发生在 IPC 入口（sources:switch / 启动初始化）。
+ */
+let activeCacheDirOverride: string | null = null;
+
+/** 设置活动来源缓存目录；传 null 恢复默认（agency-agents） */
+export function setAgencyCacheDirOverride(dir: string | null): void {
+  activeCacheDirOverride = dir && dir.trim() ? dir : null;
+}
+
+/** 当前生效的缓存目录（userData 下，卸载时可清理） */
 export function agencyCacheDir(): string {
-  return path.join(app.getPath('userData'), 'agency-agents');
+  return activeCacheDirOverride ?? path.join(app.getPath('userData'), 'agency-agents');
 }
 
 /** 清单文件路径；目录参数可注入，便于单测 */

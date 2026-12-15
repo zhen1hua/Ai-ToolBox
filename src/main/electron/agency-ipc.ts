@@ -53,6 +53,8 @@ import {
   type DownloadBatchResult,
 } from './agency-agent-service';
 import { ProjectBackupConfigStore } from '../project-backup/config';
+import { readActiveSourceId } from './prompt-source-store';
+import { ensureActiveSourceApplied } from './sources-ipc';
 
 interface CheckUpdatesResult {
   hasUpdate: boolean;
@@ -99,13 +101,36 @@ async function resolveGithubToken(v: unknown): Promise<string | undefined> {
   }
 }
 
+/** 所有 agency handler 共用：确保活动来源目录已应用后再读缓存 */
+async function readActiveCatalog() {
+  await ensureActiveSourceApplied();
+  return readCatalog();
+}
+
 export function registerAgencyIpcHandlers(): void {
-  ipcMain.handle('agency:listCatalog', async () => readCatalog());
+  ipcMain.handle('agency:listCatalog', async () => readActiveCatalog());
 
   ipcMain.handle('agency:checkUpdates', async (_event, token?: unknown): Promise<CheckUpdatesResult> => {
-    const local = await readCatalog();
+    const local = await readActiveCatalog();
     try {
       const githubToken = await resolveGithubToken(token);
+      const sourceId = await readActiveSourceId();
+      // 非原生源：仓库不同、无 ETag 缓存，直接走多来源检查（只比 SHA）
+      if (sourceId !== 'agency-agents') {
+        const { readSources } = await import('./prompt-source-store');
+        const { checkSourceUpdate } = await import('./prompt-source-service');
+        const source = (await readSources()).find((s) => s.id === sourceId);
+        if (!source) return { hasUpdate: false, localSha: local?.commitSha ?? null, remoteSha: '', error: '当前来源不存在' };
+        const result = await checkSourceUpdate(
+          source,
+          (url, opts) => fetchRemoteContent(url, { maxBytes: opts?.maxBytes, token: githubToken }),
+          githubToken
+        );
+        if (result.error) {
+          return { hasUpdate: false, localSha: result.localSha, remoteSha: '', error: describeRemoteFetchError(new Error(result.error)) };
+        }
+        return { hasUpdate: result.hasUpdate, localSha: result.localSha || null, remoteSha: result.remoteSha };
+      }
       const latest = await fetchLatestCommitSha(local?.commitEtag, githubToken);
       if (!latest.notModified) {
         const remoteSha = latest.sha;
@@ -130,7 +155,26 @@ export function registerAgencyIpcHandlers(): void {
   });
 
   ipcMain.handle('agency:refreshCatalog', async (_event, token?: unknown) => {
+    await ensureActiveSourceApplied();
+    const sourceId = await readActiveSourceId();
     const githubToken = await resolveGithubToken(token);
+
+    // 非原生来源：走多来源刷新服务，缓存落到该源自己的目录
+    if (sourceId !== 'agency-agents') {
+      const { readSources } = await import('./prompt-source-store');
+      const { refreshSource } = await import('./prompt-source-service');
+      const source = (await readSources()).find((s) => s.id === sourceId);
+      if (!source) throw new Error('当前来源不存在');
+      const result = await refreshSource(
+        source,
+        (url, opts) => fetchRemoteContent(url, { maxBytes: opts?.maxBytes, token: githubToken }),
+        githubToken
+      );
+      if (!result.ok || !result.catalog) throw new Error(result.error ?? '刷新失败');
+      return result.catalog;
+    }
+
+    // 原生来源保留 ETag 条件请求的省配额逻辑
     const [treeRaw, divisionsRaw, latest] = await Promise.all([
       fetchRemoteContent(treeApiUrl(), { token: githubToken }),
       fetchRemoteContent(divisionsRawUrl(), { token: githubToken }),
@@ -152,8 +196,12 @@ export function registerAgencyIpcHandlers(): void {
   ipcMain.handle(
     'agency:listZhNames',
     async (): Promise<{ ok: boolean; names: AgentZhNames; error?: string }> => {
-      const catalog = await readCatalog();
+      const catalog = await readActiveCatalog();
       if (!catalog) return { ok: false, names: {}, error: '请先刷新清单' };
+      // 新来源没有官方中文名表：直接返回空表且不重试，界面走「本机预翻译」路径
+      if (await readActiveSourceId() !== 'agency-agents') {
+        return { ok: true, names: {} };
+      }
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const names = await loadZhNames(catalog.commitSha, fetchRemoteContent);
         if (Object.keys(names).length > 0) return { ok: true, names };
@@ -168,12 +216,16 @@ export function registerAgencyIpcHandlers(): void {
     'agency:previewAgent',
     async (_event, payload: { agentId?: unknown }): Promise<DownloadedAgent> => {
       const agentId = typeof payload?.agentId === 'string' ? payload.agentId : '';
-      const catalog = await readCatalog();
+      const catalog = await readActiveCatalog();
       if (!catalog) return { agentId, ok: false, error: '请先刷新清单' };
       const entry = findEntry(catalog, agentId);
       if (!entry) return { agentId, ok: false, error: '清单中找不到该角色，请先刷新清单' };
-      const zhNames = await loadZhNames(catalog.commitSha, fetchRemoteContent);
-      return downloadAgentDraft(entry, catalog, zhNames, fetchRemoteContent);
+      const sourceId = await readActiveSourceId();
+      // 只有原生源有官方中文名表；其它源拉 404 纯属浪费配额
+      const zhNames = sourceId === 'agency-agents'
+        ? await loadZhNames(catalog.commitSha, fetchRemoteContent)
+        : {};
+      return downloadAgentDraft(entry, catalog, zhNames, fetchRemoteContent, sourceId);
     }
   );
 
@@ -181,7 +233,7 @@ export function registerAgencyIpcHandlers(): void {
   ipcMain.handle(
     'agency:downloadBatch',
     async (_event, payload: { agentIds?: unknown }): Promise<DownloadBatchResult> => {
-      const catalog = await readCatalog();
+      const catalog = await readActiveCatalog();
       if (!catalog) return { items: [], error: '请先刷新清单' };
       const ids = Array.isArray(payload?.agentIds)
         ? payload.agentIds.filter((id): id is string => typeof id === 'string')
@@ -191,8 +243,11 @@ export function registerAgencyIpcHandlers(): void {
         .map((id) => findEntry(catalog, id))
         .filter((entry): entry is AgencyAgentEntry => entry !== undefined);
       if (entries.length === 0) return { items: [], error: '所选角色不在清单中，请先刷新清单' };
-      const zhNames = await loadZhNames(catalog.commitSha, fetchRemoteContent);
-      const items = await downloadAgentDrafts(entries, catalog, zhNames, fetchRemoteContent);
+      const sourceId = await readActiveSourceId();
+      const zhNames = sourceId === 'agency-agents'
+        ? await loadZhNames(catalog.commitSha, fetchRemoteContent)
+        : {};
+      const items = await downloadAgentDrafts(entries, catalog, zhNames, fetchRemoteContent, 4, sourceId);
       return { items };
     }
   );
@@ -261,7 +316,7 @@ export function registerAgencyIpcHandlers(): void {
  * 拿不到清单就返回空数组——各调用方自己决定空数组是「不允许删」还是「不统计孤儿」。
  */
 async function currentBlobShas(): Promise<string[]> {
-  const catalog = await readCatalog();
+  const catalog = await readActiveCatalog();
   if (!catalog || !Array.isArray(catalog.agents)) return [];
   return catalog.agents.map((agent) => String(agent.blobSha ?? '')).filter((sha) => sha.length > 0);
 }

@@ -471,6 +471,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     pruneTranslations: () => ipcRenderer.invoke('agency:pruneTranslations'),
     clearTranslations: () => ipcRenderer.invoke('agency:clearTranslations'),
   },
+  sources: {
+    list: () => ipcRenderer.invoke('sources:list'),
+    switch: (sourceId: string) => ipcRenderer.invoke('sources:switch', { sourceId }),
+    setEnabled: (sourceId: string, enabled: boolean) =>
+      ipcRenderer.invoke('sources:setEnabled', { sourceId, enabled }),
+    refresh: (sourceId: string, token?: string) =>
+      ipcRenderer.invoke('sources:refresh', { sourceId, token }),
+    checkUpdate: (sourceId: string, token?: string) =>
+      ipcRenderer.invoke('sources:checkUpdate', { sourceId, token }),
+    add: (payload: unknown) => ipcRenderer.invoke('sources:add', payload),
+    remove: (sourceId: string) => ipcRenderer.invoke('sources:remove', { sourceId }),
+    clearCache: (sourceId: string) => ipcRenderer.invoke('sources:clearCache', { sourceId }),
+  },
   github: {
     fetchDrafts: (inputs: string[]) => ipcRenderer.invoke('github:fetchDrafts', { inputs }),
     searchRepos: (query: string, perPage?: number, token?: string, raw?: boolean, page?: number) =>

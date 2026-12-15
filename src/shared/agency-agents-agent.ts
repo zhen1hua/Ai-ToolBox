@@ -170,14 +170,16 @@ export function buildPromptDraft(
   agent: ParsedAgent,
   entry: AgencyAgentEntry,
   catalog: AgencyCatalog,
-  contentSha = ''
+  contentSha = '',
+  /** 来源 id：多来源后写入提示词标签，便于按源追溯/筛选/清理；默认兼容旧调用 */
+  sourceId = 'agency-agents'
 ): AgencyPromptDraft {
   return {
     title: agent.nameZh || agent.frontmatter.name,
     content: agent.content,
     description: agent.descriptionZh || agent.frontmatter.description,
     tags: [
-      'agency-agents',
+      sourceId,
       ...buildProvenanceTags({
         division: entry.division,
         role: entry.role,

@@ -44,7 +44,8 @@ export async function downloadAgentDraft(
   entry: AgencyAgentEntry,
   catalog: AgencyCatalog,
   zhNames: AgentZhNames,
-  fetchFn: RemoteFetcher
+  fetchFn: RemoteFetcher,
+  sourceId = 'agency-agents'
 ): Promise<DownloadedAgent> {
   if (entry.size > AGENCY_AGENT_MAX_BYTES) {
     return {
@@ -67,7 +68,7 @@ export async function downloadAgentDraft(
   }
   // 入库正文的指纹：之后拿库里正文重算一次，不等就说明本机改过这条提示词
   const sha = contentSha(parsed.agent.content);
-  return { agentId: entry.id, ok: true, draft: buildPromptDraft(parsed.agent, entry, catalog, sha) };
+  return { agentId: entry.id, ok: true, draft: buildPromptDraft(parsed.agent, entry, catalog, sha, sourceId) };
 }
 
 /**
@@ -79,7 +80,8 @@ export async function downloadAgentDrafts(
   catalog: AgencyCatalog,
   zhNames: AgentZhNames,
   fetchFn: RemoteFetcher,
-  concurrency = 4
+  concurrency = 4,
+  sourceId = 'agency-agents'
 ): Promise<DownloadedAgent[]> {
   const results = new Array<DownloadedAgent>(entries.length);
   let cursor = 0;
@@ -89,7 +91,7 @@ export async function downloadAgentDrafts(
       const index = cursor;
       cursor += 1;
       if (index >= entries.length) return;
-      results[index] = await downloadAgentDraft(entries[index], catalog, zhNames, fetchFn);
+      results[index] = await downloadAgentDraft(entries[index], catalog, zhNames, fetchFn, sourceId);
     }
   });
   await Promise.all(workers);

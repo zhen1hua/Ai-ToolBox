@@ -34,6 +34,7 @@ import { withVaultCredentials } from "../ai/vault-credentials";
 import { registerAppLockIpcHandlers } from "./app-lock-ipc";
 import { registerDiagnosticLogIpcHandlers } from "../logging/diagnostic-log-ipc";
 import { registerAgencyIpcHandlers } from "./agency-ipc";
+import { registerSourceIpcHandlers, applyActiveSourceOnStartup } from "./sources-ipc";
 import { projectBackupService } from "../project-backup/service";
 
 /**
@@ -77,6 +78,9 @@ class IpcHandlers {
     registerAppLockIpcHandlers();
     registerDiagnosticLogIpcHandlers();
     registerAgencyIpcHandlers();
+    registerSourceIpcHandlers();
+    // 活动来源目录必须在 agency 链路被使用前恢复，否则重启后会读到默认来源
+    void applyActiveSourceOnStartup();
   }
 
   /**
