@@ -2,6 +2,7 @@ import { createApp, defineComponent, h, nextTick } from 'vue';
 import { NConfigProvider } from 'naive-ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AgencyAgentPreviewModal from '../../src/renderer/components/agency/AgencyAgentPreviewModal.vue';
+import i18n from '../../src/renderer/i18n';
 import { getThemeOverrides } from '../../src/renderer/theme';
 import type { AgencyAgentEntry } from '../../src/shared/agency-agents-catalog';
 import type { AgencyPromptDraft } from '../../src/shared/agency-agents-agent';
@@ -82,6 +83,8 @@ async function mountModal(options: MountOptions = {}): Promise<void> {
       }),
     }),
   }));
+  app.use(i18n);
+  i18n.global.locale.value = 'zh-CN';
   app.mount(container);
   unmount = () => {
     app.unmount();
@@ -165,6 +168,8 @@ describe('角色预览弹窗', () => {
         onRetry: retry,
       }),
     }));
+    app.use(i18n);
+    i18n.global.locale.value = 'zh-CN';
     app.mount(container);
     await nextTick();
     await nextTick();

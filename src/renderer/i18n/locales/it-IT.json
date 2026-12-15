@@ -2313,5 +2313,119 @@
       "recoveryNote": "Questa app non raccoglie numeri di telefono o email: una password dimenticata si recupera solo con il codice. Se anche quello è perso, resta solo il ripristino del blocco, che cancella le chiavi.",
       "passwordChangedSyncHint": "Password di blocco app modificata. Gli altri dispositivi devono usare la stessa nuova password per decrittare i dati sincronizzati in seguito; i dati locali non sono influenzati."
     }
+  },
+  "agency": {
+    "page": {
+      "title": "Libreria ruoli",
+      "subtitle": "Prompt di ruolo open source da agency-agents (MIT) · Scaricati su richiesta, mai inclusi nel pacchetto"
+    },
+    "actions": {
+      "checkUpdates": "Controlla aggiornamenti",
+      "refresh": "Aggiorna elenco",
+      "translationCache": "Cache traduzioni",
+      "retry": "Riprova",
+      "continueTranslate": "Continua a tradurre"
+    },
+    "batch": {
+      "failures": "{count} ruoli non importati",
+      "more": "e altri {count}"
+    },
+    "nav": {
+      "department": "Divisione",
+      "all": "Tutti",
+      "filterAria": "Filtra per divisione"
+    },
+    "search": {
+      "placeholder": "Cerca per nome ruolo (cinese o inglese) o percorso"
+    },
+    "toolbar": {
+      "batchSelect": "Selezione multipla",
+      "selectAll": "Seleziona tutti i visibili ({count})",
+      "clearSelection": "Deseleziona",
+      "importSelected": "Importa selezionati ({count})",
+      "clearFilters": "Rimuovi filtri",
+      "filtered": "{matched} su {total} ruoli corrispondono",
+      "total": "{total} ruoli"
+    },
+    "zhNames": {
+      "loading": "Caricamento nomi cinesi…",
+      "retry": "Elenco nomi cinesi non disponibile, clicca per riprovare",
+      "coverage": "{label} · Nomi cinesi upstream {zh}/{total}",
+      "hint": "Nomi cinesi upstream {zh}/{total}; gli altri mostrano il nome inglese"
+    },
+    "pretranslate": {
+      "switch": "Traduzione in background",
+      "label": "Traduzione {done}/{total}",
+      "budgetHint": "Tradotti {done} in questo giro, ne restano {rest}",
+      "stoppedNoModel": "Nessun modello AI configurato: i titoli restano non tradotti",
+      "stoppedFailures": "{count} traduzioni fallite di seguito; traduzione in background sospesa"
+    },
+    "empty": {
+      "noCatalog": "Nessun elenco ruoli su questo dispositivo. Premi \"Aggiorna elenco\" per scaricare divisioni e ruoli.",
+      "noMatch": "Nessun ruolo corrispondente. Prova un'altra parola chiave o divisione."
+    },
+    "card": {
+      "meta": "Prompt Markdown",
+      "imported": "Importato",
+      "previewAria": "Anteprima {name}",
+      "selectAria": "Seleziona {name}"
+    },
+    "cache": {
+      "title": "Cache traduzioni",
+      "count": "{count} traduzioni in cache, {size} occupati",
+      "orphans": "{count} riguardano ruoli aggiornati o rimossi upstream ({size}) e possono essere ripulite.",
+      "noOrphans": "Nessuna traduzione obsoleta.",
+      "loading": "Caricamento…",
+      "note": "Le traduzioni servono solo alla lettura e non vengono mai riscritte. Dopo la pulizia, riaprire quei ruoli li ritradurrà consumando quota del modello.",
+      "prune": "Rimuovi obsolete",
+      "clearAll": "Cancella tutto",
+      "close": "Chiudi",
+      "confirmClear": "Cancellare tutte le traduzioni? I ruoli già tradotti verranno ritradotti alla prossima apertura.",
+      "unsupported": "Questa versione non può leggere la cache delle traduzioni",
+      "readFailed": "Lettura della cache traduzioni non riuscita",
+      "pruneFailed": "Pulizia non riuscita, riprova più tardi",
+      "pruned": "Rimosse {count} traduzioni obsolete, liberati {size}",
+      "clearFailed": "Cancellazione non riuscita, riprova più tardi",
+      "cleared": "Cancellate {count} traduzioni, liberati {size}"
+    },
+    "preview": {
+      "titleTranslating": "Traduzione del titolo…",
+      "alreadyImported": "Questo ruolo è già nella tua libreria (forse da un elenco precedente). Importarlo di nuovo crea un prompt duplicato.",
+      "importFailed": "Salvataggio nella libreria non riuscito: {error}",
+      "downloading": "Download del testo…",
+      "tabsAria": "Originale e traduzione",
+      "original": "Originale inglese",
+      "zh": "Traduzione cinese",
+      "note": "Le traduzioni servono solo a leggere e modificare. Importazione e invio all'AI usano sempre l'originale inglese; nulla viene riscritto.",
+      "generating": "{progress} · generazione…",
+      "generatingFallback": "Generazione della traduzione",
+      "failedChunks": "Il paragrafo {chunks} non ha superato la verifica e resta in inglese; fai riferimento all'originale.",
+      "generate": "Genera traduzione cinese (AI)",
+      "retranslate": "Rigenera traduzione",
+      "importNote": "Resta solo nella libreria locale; il testo è conservato così com'è e non viene caricato.",
+      "cancel": "Annulla",
+      "importAnyway": "Importa comunque",
+      "import": "Importa nella libreria",
+      "fallbackTitle": "Prompt di ruolo",
+      "langPending": "Lingua da determinare",
+      "langZh": "Originale cinese (nessuna traduzione)"
+    },
+    "notice": {
+      "downloadFailed": "Download del testo non riuscito",
+      "imported": "\"{title}\" importato nella libreria dei prompt",
+      "importFailed": "Salvataggio nella libreria non riuscito",
+      "downloading": "Download di {done}/{total}",
+      "importing": "Salvataggio di {done}/{total} nella libreria",
+      "noSelection": "Seleziona prima i ruoli da importare",
+      "batchFailed": "Importazione multipla non riuscita",
+      "unsupported": "La libreria dei ruoli non è disponibile in questo ambiente",
+      "noCatalog": "Nessun elenco locale. Aggiorna per sfogliare.",
+      "readFailed": "Lettura dell'elenco locale non riuscita",
+      "refreshed": "Elenco aggiornato: {count} ruoli",
+      "refreshFailed": "Aggiornamento dell'elenco non riuscito",
+      "hasUpdate": "Ci sono aggiornamenti upstream. Premi \"Aggiorna elenco\" per i ruoli più recenti.",
+      "upToDate": "Già aggiornato",
+      "checkFailed": "Controllo aggiornamenti non riuscito"
+    }
   }
 }

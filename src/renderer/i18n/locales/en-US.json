@@ -2313,5 +2313,119 @@
       "recoveryNote": "This app collects no phone number or email, so a forgotten password can only be recovered with the recovery code. If that is lost too, the only option is resetting the lock, which clears the keys.",
       "passwordChangedSyncHint": "App-lock password changed. Other devices must use the same new password to decrypt data synced afterwards; local data is unaffected."
     }
+  },
+  "agency": {
+    "page": {
+      "title": "Role library",
+      "subtitle": "Open-source role prompts from agency-agents (MIT) · Downloaded on demand, never bundled"
+    },
+    "actions": {
+      "checkUpdates": "Check for updates",
+      "refresh": "Refresh list",
+      "translationCache": "Translation cache",
+      "retry": "Retry",
+      "continueTranslate": "Translate more"
+    },
+    "batch": {
+      "failures": "{count} roles could not be imported",
+      "more": "and {count} more"
+    },
+    "nav": {
+      "department": "Division",
+      "all": "All",
+      "filterAria": "Filter by division"
+    },
+    "search": {
+      "placeholder": "Search by role name (Chinese or English) or path"
+    },
+    "toolbar": {
+      "batchSelect": "Select multiple",
+      "selectAll": "Select all shown ({count})",
+      "clearSelection": "Clear",
+      "importSelected": "Import selected ({count})",
+      "clearFilters": "Clear filters",
+      "filtered": "{matched} of {total} roles match",
+      "total": "{total} roles"
+    },
+    "zhNames": {
+      "loading": "Loading Chinese names…",
+      "retry": "Chinese name list unavailable, click to retry",
+      "coverage": "{label} · Upstream Chinese names {zh}/{total}",
+      "hint": "Upstream Chinese names {zh}/{total}; the rest show English names"
+    },
+    "pretranslate": {
+      "switch": "Background translation",
+      "label": "Translating {done}/{total}",
+      "budgetHint": "Translated {done} this round, {rest} left",
+      "stoppedNoModel": "No AI model configured; card titles stay untranslated",
+      "stoppedFailures": "{count} translations failed in a row; background translation paused"
+    },
+    "empty": {
+      "noCatalog": "No role list on this device yet. Click \"Refresh list\" to fetch divisions and roles.",
+      "noMatch": "No matching roles. Try another keyword or division."
+    },
+    "card": {
+      "meta": "Markdown prompt",
+      "imported": "Imported",
+      "previewAria": "Preview {name}",
+      "selectAria": "Select {name}"
+    },
+    "cache": {
+      "title": "Translation cache",
+      "count": "{count} translations cached, {size} used",
+      "orphans": "{count} of them belong to roles that were updated or removed upstream ({size}) and can be cleaned up.",
+      "noOrphans": "No outdated translations.",
+      "loading": "Loading…",
+      "note": "Translations are for reading only and are never written back. After clearing, opening those roles again will translate them and spend model quota.",
+      "prune": "Clean outdated",
+      "clearAll": "Clear all",
+      "close": "Close",
+      "confirmClear": "Clear all translations? Roles already translated will be translated again next time.",
+      "unsupported": "This version cannot read the translation cache",
+      "readFailed": "Failed to read the translation cache",
+      "pruneFailed": "Cleanup failed, please try again later",
+      "pruned": "Cleaned {count} outdated translations, freed {size}",
+      "clearFailed": "Failed to clear, please try again later",
+      "cleared": "Cleared {count} translations, freed {size}"
+    },
+    "preview": {
+      "titleTranslating": "Translating title…",
+      "alreadyImported": "This role is already in your prompt library (possibly from an older list). Importing again adds a duplicate prompt.",
+      "importFailed": "Failed to save to the prompt library: {error}",
+      "downloading": "Downloading the role text…",
+      "tabsAria": "Original and translation",
+      "original": "English original",
+      "zh": "Chinese translation",
+      "note": "Translations are for reading and editing only. Importing and feeding the AI still use the English original; nothing is written back.",
+      "generating": "{progress} · generating…",
+      "generatingFallback": "Generating translation",
+      "failedChunks": "Paragraph {chunks} failed validation and keeps the English original; trust the original.",
+      "generate": "Generate Chinese translation (AI)",
+      "retranslate": "Regenerate translation",
+      "importNote": "Kept only in your local prompt library; the text is stored as-is and never uploaded.",
+      "cancel": "Cancel",
+      "importAnyway": "Import anyway",
+      "import": "Import to prompt library",
+      "fallbackTitle": "Role prompt",
+      "langPending": "Language not detected",
+      "langZh": "Chinese original (no translation)"
+    },
+    "notice": {
+      "downloadFailed": "Failed to download the role text",
+      "imported": "Imported \"{title}\" to the prompt library",
+      "importFailed": "Failed to save to the prompt library",
+      "downloading": "Downloading {done}/{total}",
+      "importing": "Saving {done}/{total} to the prompt library",
+      "noSelection": "Select the roles to import first",
+      "batchFailed": "Batch import failed",
+      "unsupported": "The role library is not available in this environment",
+      "noCatalog": "No local role list yet. Refresh to browse.",
+      "readFailed": "Failed to read the local role list",
+      "refreshed": "List updated: {count} roles",
+      "refreshFailed": "Failed to refresh the list",
+      "hasUpdate": "Upstream has updates. Click \"Refresh list\" to get the newest roles.",
+      "upToDate": "Already up to date",
+      "checkFailed": "Failed to check for updates"
+    }
   }
 }

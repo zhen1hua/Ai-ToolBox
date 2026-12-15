@@ -20,7 +20,7 @@
           <span class="preview-head__title" :title="displayTitle">{{ displayTitle }}</span>
           <span v-if="displaySubtitle" class="preview-head__subtitle">{{ displaySubtitle }}</span>
         </div>
-        <span v-if="translatingTitle" class="preview-head__hint">标题翻译中…</span>
+        <span v-if="translatingTitle" class="preview-head__hint">{{ t('agency.preview.titleTranslating') }}</span>
         <span v-if="agent" class="preview-head__division">{{ divisionName }}</span>
       </div>
     </template>
@@ -42,24 +42,24 @@
       type="warning"
       :bordered="false"
     >
-      这套角色已经在提示词库里（可能来自更早的清单版本）。继续导入会新增一条重复提示词。
+      {{ t('agency.preview.alreadyImported') }}
     </NAlert>
     <NAlert v-if="importError" class="preview-alert" type="error" :bordered="false">
-      写入提示词库失败：{{ importError }}
+      {{ t('agency.preview.importFailed', { error: importError }) }}
     </NAlert>
 
     <div class="preview-body">
       <div v-if="loading" class="preview-state">
         <NSpin size="small" />
-        <span class="ui-help">正在下载正文…</span>
+        <span class="ui-help">{{ t('agency.preview.downloading') }}</span>
       </div>
       <div v-else-if="error" class="preview-state preview-state--error">
         <p class="preview-state__text">{{ error }}</p>
-        <NButton size="small" @click="emit('retry')">重试</NButton>
+        <NButton size="small" @click="emit('retry')">{{ t('agency.actions.retry') }}</NButton>
       </div>
       <template v-else-if="draft">
         <!-- 英文源才提供译文视图；中文源不做无谓的二次翻译 -->
-        <div v-if="translatable" class="preview-switch" role="tablist" aria-label="原文与译文">
+        <div v-if="translatable" class="preview-switch" role="tablist" :aria-label="t('agency.preview.tabsAria')">
           <button
             type="button"
             role="tab"
@@ -68,7 +68,7 @@
             :aria-selected="tab === 'source'"
             @click="tab = 'source'"
           >
-            英文原文
+            {{ t('agency.preview.original') }}
           </button>
           <button
             type="button"
@@ -78,19 +78,19 @@
             :aria-selected="tab === 'zh'"
             @click="tab = 'zh'"
           >
-            中文译文
+            {{ t('agency.preview.zh') }}
           </button>
         </div>
 
         <pre v-if="tab === 'source'" class="preview-content ui-mono">{{ draft.content }}</pre>
         <div v-else class="preview-zh">
           <p class="preview-zh__hint">
-            译文只用于阅读与修改。导入提示词库、喂给 AI 仍然使用英文原文，译文不会写回。
+            {{ t('agency.preview.note') }}
           </p>
 
           <div v-if="translating" class="preview-zh__progress">
             <NSpin size="small" />
-            <span class="ui-help">{{ translateProgress || '正在生成译文' }} · 生成中…</span>
+            <span class="ui-help">{{ t('agency.preview.generating', { progress: translateProgress || t('agency.preview.generatingFallback') }) }}</span>
           </div>
 
           <NAlert v-if="translateError" class="preview-alert" type="error" :bordered="false">
@@ -102,7 +102,7 @@
             type="warning"
             :bordered="false"
           >
-            第 {{ failedChunkList }} 段没通过校验，已保留英文原文，请以原文为准。
+            {{ t('agency.preview.failedChunks', { chunks: failedChunkList }) }}
           </NAlert>
 
           <NButton
@@ -111,7 +111,7 @@
             type="primary"
             @click="emit('translate')"
           >
-            生成中文译文（AI）
+            {{ t('agency.preview.generate') }}
           </NButton>
           <!-- 失败或部分段落没译好时给一次重试入口，不用关掉弹窗重来 -->
           <NButton
@@ -119,7 +119,7 @@
             size="small"
             @click="emit('translate')"
           >
-            重新生成译文
+            {{ t('agency.preview.retranslate') }}
           </NButton>
 
           <pre v-if="contentZh" class="preview-content preview-content--zh">{{ contentZh }}</pre>
@@ -130,10 +130,10 @@
     <template #footer>
       <div class="preview-foot">
         <span class="ui-help">
-          导入后只保存在本机提示词库，正文原样保留，不上传。
+          {{ t('agency.preview.importNote') }}
         </span>
         <div class="preview-foot__actions">
-          <NButton size="small" :disabled="importing" @click="emit('update:show', false)">取消</NButton>
+          <NButton size="small" :disabled="importing" @click="emit('update:show', false)">{{ t('agency.preview.cancel') }}</NButton>
           <NButton
             size="small"
             type="primary"
@@ -141,7 +141,7 @@
             :disabled="!draft || loading"
             @click="emit('confirm')"
           >
-            {{ alreadyImported ? '仍然导入' : '导入到提示词库' }}
+            {{ alreadyImported ? t('agency.preview.importAnyway') : t('agency.preview.import') }}
           </NButton>
         </div>
       </div>
@@ -151,10 +151,13 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { NAlert, NButton, NModal, NSpin } from 'naive-ui';
 import type { AgencyAgentEntry } from '@shared/agency-agents-catalog';
 import type { AgencyPromptDraft } from '@shared/agency-agents-agent';
 import { divisionLabelZh, formatAgentSize } from '@shared/agency-agents-group';
+
+const { t } = useI18n();
 
 const props = withDefaults(defineProps<{
   show: boolean;
@@ -218,7 +221,7 @@ const failedChunkList = computed(() => (
 // 标题三档：本机/官方中文译文 > 草稿标题（已是中文名优先）> 清单文件名兜底。
 // 副标题保留英文原名，方便对照上游。
 const displayTitle = computed(
-  () => props.titleZh || props.draft?.title || props.agent?.nameFromPath || '角色提示词'
+  () => props.titleZh || props.draft?.title || props.agent?.nameFromPath || t('agency.preview.fallbackTitle')
 );
 const displaySubtitle = computed(() => {
   const english = props.agent?.nameFromPath ?? '';
@@ -235,8 +238,10 @@ const divisionName = computed(() => {
 });
 // 中文源保持中文、不翻译；英文源只入库原文，译文视图留给后续阶段
 const languageLabel = computed(() => {
-  if (!props.draft) return '语言待判定';
-  return props.draft.sourceLanguage === 'zh' ? '中文原文（不翻译）' : '英文原文';
+  if (!props.draft) return t('agency.preview.langPending');
+  return props.draft.sourceLanguage === 'zh'
+    ? t('agency.preview.langZh')
+    : t('agency.preview.original');
 });
 </script>
 

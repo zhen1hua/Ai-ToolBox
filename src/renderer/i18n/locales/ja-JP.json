@@ -2313,5 +2313,119 @@
       "recoveryNote": "本アプリは電話番号やメールアドレスを収集しません。パスワードを忘れた場合は回復コードでのみ復旧できます。コードも失った場合はアプリロックをリセットするしかなく、キーは消去されます。",
       "passwordChangedSyncHint": "アプリロックのパスワードを変更しました。以降に同期されるデータを復号するには、他の端末も同じ新しいパスワードに変更する必要があります。ローカルデータは影響を受けません。"
     }
+  },
+  "agency": {
+    "page": {
+      "title": "ロールライブラリ",
+      "subtitle": "agency-agents のオープンソースなロールプロンプト集（MIT）· 必要時に取得し、インストーラには同梱しません"
+    },
+    "actions": {
+      "checkUpdates": "更新を確認",
+      "refresh": "リストを更新",
+      "translationCache": "翻訳キャッシュ",
+      "retry": "再試行",
+      "continueTranslate": "翻訳を続ける"
+    },
+    "batch": {
+      "failures": "{count} 件のロールをインポートできませんでした",
+      "more": "ほか {count} 件"
+    },
+    "nav": {
+      "department": "部門",
+      "all": "すべて",
+      "filterAria": "部門で絞り込む"
+    },
+    "search": {
+      "placeholder": "ロール名（英語・中国語）またはパスで検索"
+    },
+    "toolbar": {
+      "batchSelect": "複数選択",
+      "selectAll": "表示中を全選択（{count}）",
+      "clearSelection": "クリア",
+      "importSelected": "選択をインポート（{count}）",
+      "clearFilters": "絞り込みを解除",
+      "filtered": "{matched} / 全 {total} 件が一致",
+      "total": "全 {total} 件のロール"
+    },
+    "zhNames": {
+      "loading": "中国語名を読み込み中…",
+      "retry": "中国語名リストを取得できませんでした。クリックで再試行",
+      "coverage": "{label} · 上流の中国語名 {zh}/{total}",
+      "hint": "上流の中国語名 {zh}/{total}、残りは英語名で表示"
+    },
+    "pretranslate": {
+      "switch": "バックグラウンド翻訳",
+      "label": "翻訳中 {done}/{total}",
+      "budgetHint": "今回 {done} 件を翻訳、残り {rest} 件",
+      "stoppedNoModel": "AI モデルが未設定のため、カードは翻訳されません",
+      "stoppedFailures": "{count} 件連続で翻訳に失敗したため、バックグラウンド翻訳を停止しました"
+    },
+    "empty": {
+      "noCatalog": "この端末にはまだロールリストがありません。「リストを更新」から部門とロールを取得してください。",
+      "noMatch": "一致するロールがありません。キーワードか部門を変えてください。"
+    },
+    "card": {
+      "meta": "Markdown プロンプト",
+      "imported": "インポート済み",
+      "previewAria": "{name} をプレビュー",
+      "selectAria": "{name} を選択"
+    },
+    "cache": {
+      "title": "翻訳キャッシュ",
+      "count": "{count} 件の翻訳をキャッシュ中、{size} 使用",
+      "orphans": "うち {count} 件は上流で更新・削除されたロールのもので（{size}）、削除できます。",
+      "noOrphans": "古い翻訳はありません。",
+      "loading": "読み込み中…",
+      "note": "翻訳は閲覧専用で、本文には書き戻しません。削除すると次回そのロールを開いた際に再翻訳し、モデル枠を消費します。",
+      "prune": "古い翻訳を削除",
+      "clearAll": "すべて削除",
+      "close": "閉じる",
+      "confirmClear": "翻訳をすべて削除しますか？ 翻訳済みのロールは次回開く際に再翻訳されます。",
+      "unsupported": "このバージョンでは翻訳キャッシュを読み取れません",
+      "readFailed": "翻訳キャッシュの読み取りに失敗しました",
+      "pruneFailed": "削除に失敗しました。後でもう一度お試しください",
+      "pruned": "古い翻訳を {count} 件削除し、{size} を解放しました",
+      "clearFailed": "削除に失敗しました。後でもう一度お試しください",
+      "cleared": "翻訳を {count} 件削除し、{size} を解放しました"
+    },
+    "preview": {
+      "titleTranslating": "タイトルを翻訳中…",
+      "alreadyImported": "このロールはすでにプロンプトライブラリにあります（古いリスト由来の可能性）。再インポートすると重複したプロンプトが増えます。",
+      "importFailed": "プロンプトライブラリへの保存に失敗：{error}",
+      "downloading": "本文をダウンロード中…",
+      "tabsAria": "原文と翻訳",
+      "original": "英語原文",
+      "zh": "中国語訳",
+      "note": "翻訳は閲覧と編集のためだけのものです。インポートや AI への入力には英語原文を使い、翻訳は書き戻されません。",
+      "generating": "{progress} · 生成中…",
+      "generatingFallback": "翻訳を生成中",
+      "failedChunks": "{chunks} 番目の段落は検証を通らず英語原文のままです。原文を正としてください。",
+      "generate": "中国語訳を生成（AI）",
+      "retranslate": "翻訳を再生成",
+      "importNote": "ローカルのプロンプトライブラリにのみ保存され、本文はそのまま保持されアップロードされません。",
+      "cancel": "キャンセル",
+      "importAnyway": "それでもインポート",
+      "import": "プロンプトライブラリへインポート",
+      "fallbackTitle": "ロールプロンプト",
+      "langPending": "言語を判定中",
+      "langZh": "中国語原文（翻訳しない）"
+    },
+    "notice": {
+      "downloadFailed": "本文をダウンロードできませんでした",
+      "imported": "「{title}」をプロンプトライブラリにインポートしました",
+      "importFailed": "プロンプトライブラリへの保存に失敗しました",
+      "downloading": "本文をダウンロード中 {done}/{total}",
+      "importing": "プロンプトライブラリへ保存中 {done}/{total}",
+      "noSelection": "インポートするロールを選んでください",
+      "batchFailed": "一括インポートに失敗しました",
+      "unsupported": "この環境ではロールライブラリを利用できません",
+      "noCatalog": "ローカルにリストがありません。更新してから閲覧してください。",
+      "readFailed": "ローカルのリストを読み込めませんでした",
+      "refreshed": "リストを更新しました：{count} 件のロール",
+      "refreshFailed": "リストの更新に失敗しました",
+      "hasUpdate": "上流に更新があります。「リストを更新」で最新のロールを取得できます。",
+      "upToDate": "すでに最新のリストです",
+      "checkFailed": "更新の確認に失敗しました"
+    }
   }
 }

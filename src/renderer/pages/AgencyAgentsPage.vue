@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NModal, NPopconfirm, NSpin, NSwitch, NTag } from 'naive-ui'
 import { Check, CloudDownload, Refresh, Search, Trash } from '@vicons/tabler'
 import { AGENCY_ALL_DIVISIONS, useAgencyAgents } from '~/composables/useAgencyAgents'
@@ -8,6 +9,8 @@ import { useAgencyPreTranslate } from '~/composables/useAgencyPreTranslate'
 import { formatAgentSize } from '@shared/agency-agents-group'
 import { displayAgentDescription, displayAgentTitle, type AgencyAgentView } from '@shared/agency-agents-names'
 import AgencyAgentPreviewModal from '~/components/agency/AgencyAgentPreviewModal.vue'
+
+const { t } = useI18n()
 
 const {
   groups,
@@ -111,7 +114,12 @@ const preTranslateEnabled = computed({
   set: (value: boolean) => preTranslate.setEnabled(value),
 })
 /** 停因（没配模型 / 连续失败）要显示出来，否则用户只看到进度条消失 */
-const preTranslateStopped = preTranslate.stoppedReason
+const preTranslateStopped = computed(() => {
+  if (preTranslate.stopCode.value === 'noModel') return t('agency.pretranslate.stoppedNoModel')
+  if (preTranslate.stopCode.value === 'failures')
+    return t('agency.pretranslate.stoppedFailures', { count: preTranslate.stopFailures.value })
+  return ''
+})
 function retryPreTranslate(): void {
   preTranslate.retry()
 }
@@ -123,7 +131,10 @@ function retryPreTranslate(): void {
  */
 const preTranslateBudgetHint = computed(() => {
   if (!preTranslate.budgetReached.value) return ''
-  return `本轮已翻译 ${preTranslate.done.value} 条，还有 ${preTranslate.budgetRest.value} 条待续`
+  return t('agency.pretranslate.budgetHint', {
+    done: preTranslate.done.value,
+    rest: preTranslate.budgetRest.value,
+  })
 })
 function continuePreTranslate(): void {
   preTranslate.continueBatch()
@@ -148,13 +159,13 @@ async function openTranslationCache(): Promise<void> {
   cacheStats.value = null
   const agency = window.electronAPI?.agency
   if (!agency?.translationStats) {
-    cacheMessage.value = '当前版本不支持读取译文缓存'
+    cacheMessage.value = t('agency.cache.unsupported')
     return
   }
   try {
     cacheStats.value = await agency.translationStats()
   } catch {
-    cacheMessage.value = '读取译文缓存失败'
+    cacheMessage.value = t('agency.cache.readFailed')
   }
 }
 
@@ -166,10 +177,14 @@ async function pruneTranslationCache(): Promise<void> {
   try {
     const res = await agency.pruneTranslations()
     if (res.error) cacheMessage.value = res.error
-    else cacheMessage.value = `已清理 ${res.removed} 篇过期译文，回收 ${formatAgentSize(res.bytes)}`
+    else
+      cacheMessage.value = t('agency.cache.pruned', {
+        count: res.removed,
+        size: formatAgentSize(res.bytes),
+      })
     cacheStats.value = await agency.translationStats()
   } catch {
-    cacheMessage.value = '清理失败，请稍后重试'
+    cacheMessage.value = t('agency.cache.pruneFailed')
   } finally {
     isCacheBusy.value = false
   }
@@ -184,10 +199,10 @@ async function clearTranslationCache(): Promise<void> {
     const res = await agency.clearTranslations()
     cacheMessage.value = res.error
       ? res.error
-      : `已清除 ${res.removed} 篇译文，释放 ${formatAgentSize(res.bytes)}`
+      : t('agency.cache.cleared', { count: res.removed, size: formatAgentSize(res.bytes) })
     cacheStats.value = await agency.translationStats()
   } catch {
-    cacheMessage.value = '清除失败，请稍后重试'
+    cacheMessage.value = t('agency.cache.clearFailed')
   } finally {
     isCacheBusy.value = false
   }
@@ -204,7 +219,10 @@ watch(
 /** 关闭或失败时不要留下上一轮的队列状态 */
 const preTranslateLabel = computed(() => {
   if (!preTranslate.isRunning.value) return ''
-  return `后台翻译 ${preTranslate.done.value}/${preTranslate.total.value}`
+  return t('agency.pretranslate.label', {
+    done: preTranslate.done.value,
+    total: preTranslate.total.value,
+  })
 })
 
 function handleOpenPreview(agent: AgencyAgentView): void {
@@ -248,28 +266,28 @@ const MAX_VISIBLE_FAILURES = 5
   <div class="agency-page">
     <header class="agency-page__head">
       <div class="agency-page__title-group">
-        <h2 class="agency-page__title">角色库</h2>
+        <h2 class="agency-page__title">{{ t('agency.page.title') }}</h2>
         <p class="agency-page__subtitle">
-          来自 agency-agents 开源角色提示词库（MIT）· 按需下载，不随安装包分发
+          {{ t('agency.page.subtitle') }}
         </p>
       </div>
       <div class="agency-page__actions">
         <NButton
           size="small"
           quaternary
-          title="译文缓存"
-          aria-label="译文缓存"
+          :title="t('agency.actions.translationCache')"
+          :aria-label="t('agency.actions.translationCache')"
           @click="openTranslationCache"
         >
           <template #icon><NIcon :component="Trash" /></template>
         </NButton>
         <NButton size="small" :loading="isChecking" :disabled="isRefreshing" @click="checkUpdates">
           <template #icon><NIcon :component="CloudDownload" /></template>
-          检查更新
+          {{ t('agency.actions.checkUpdates') }}
         </NButton>
         <NButton size="small" type="primary" :loading="isRefreshing" @click="refreshCatalog">
           <template #icon><NIcon :component="Refresh" /></template>
-          刷新清单
+          {{ t('agency.actions.refresh') }}
         </NButton>
       </div>
     </header>
@@ -289,7 +307,7 @@ const MAX_VISIBLE_FAILURES = 5
       :bordered="false"
     >
       {{ preTranslateStopped }}
-      <NButton size="tiny" quaternary @click="retryPreTranslate">重试</NButton>
+      <NButton size="tiny" quaternary @click="retryPreTranslate">{{ t('agency.actions.retry') }}</NButton>
     </NAlert>
 
     <!-- 预算用完：告诉用户还剩多少，要不要继续花额度由用户决定 -->
@@ -300,7 +318,7 @@ const MAX_VISIBLE_FAILURES = 5
       :bordered="false"
     >
       {{ preTranslateBudgetHint }}
-      <NButton size="tiny" quaternary @click="continuePreTranslate">继续翻译</NButton>
+      <NButton size="tiny" quaternary @click="continuePreTranslate">{{ t('agency.actions.continueTranslate') }}</NButton>
     </NAlert>
 
     <!-- 批量导入的失败明细：逐条给出角色与原因，不只报一个数字 -->
@@ -313,7 +331,7 @@ const MAX_VISIBLE_FAILURES = 5
       @close="clearBatchReport"
     >
       <div class="batch-report">
-        <div class="batch-report__title">{{ batchFailures.length }} 个角色没能导入</div>
+        <div class="batch-report__title">{{ t('agency.batch.failures', { count: batchFailures.length }) }}</div>
         <ul class="batch-report__list">
           <li v-for="(item, index) in batchFailures.slice(0, MAX_VISIBLE_FAILURES)" :key="index">
             <span class="batch-report__name">{{ item.title }}</span>
@@ -321,14 +339,14 @@ const MAX_VISIBLE_FAILURES = 5
           </li>
         </ul>
         <div v-if="batchFailures.length > MAX_VISIBLE_FAILURES" class="batch-report__more">
-          等 {{ batchFailures.length }} 个
+          {{ t('agency.batch.more', { count: batchFailures.length }) }}
         </div>
       </div>
     </NAlert>
 
     <div class="agency-page__body">
-      <aside class="division-nav" aria-label="部门筛选">
-        <div class="division-nav__heading">部门</div>
+      <aside class="division-nav" :aria-label="t('agency.nav.filterAria')">
+        <div class="division-nav__heading">{{ t('agency.nav.department') }}</div>
         <button
           type="button"
           class="division-nav__item"
@@ -336,7 +354,7 @@ const MAX_VISIBLE_FAILURES = 5
           @click="setActiveDivision(AGENCY_ALL_DIVISIONS)"
         >
           <span class="division-nav__dot is-all" />
-          <span class="division-nav__name">全部</span>
+          <span class="division-nav__name">{{ t('agency.nav.all') }}</span>
           <span class="division-nav__badge">{{ totalCount }}</span>
         </button>
         <button
@@ -359,7 +377,7 @@ const MAX_VISIBLE_FAILURES = 5
           <NInput
             v-model:value="searchText"
             clearable
-            placeholder="搜索角色名（中英均可）或路径"
+            :placeholder="t('agency.search.placeholder')"
             style="width: 260px"
           >
             <template #prefix><NIcon :component="Search" /></template>
@@ -369,16 +387,16 @@ const MAX_VISIBLE_FAILURES = 5
             :disabled="isBatchImporting"
             @update:checked="toggleSelectMode"
           >
-            批量选择
+            {{ t('agency.toolbar.batchSelect') }}
           </NCheckbox>
           <span class="agency-page__stats">
             <template v-if="batchProgressLabel">{{ batchProgressLabel }}</template>
-            <template v-else-if="isFiltering">匹配 {{ filteredCount }} / 共 {{ totalCount }} 个角色</template>
-            <template v-else>共 {{ totalCount }} 个角色</template>
+            <template v-else-if="isFiltering">{{ t('agency.toolbar.filtered', { matched: filteredCount, total: totalCount }) }}</template>
+            <template v-else>{{ t('agency.toolbar.total', { total: totalCount }) }}</template>
           </span>
           <template v-if="isSelectMode">
             <NButton v-if="isFiltering" size="tiny" quaternary :disabled="isBatchImporting" @click="clearFilters">
-              清除筛选
+              {{ t('agency.toolbar.clearFilters') }}
             </NButton>
             <NButton
               size="tiny"
@@ -386,7 +404,7 @@ const MAX_VISIBLE_FAILURES = 5
               :disabled="isBatchImporting || filteredCount === 0"
               @click="selectAllVisible"
             >
-              全选当前（{{ filteredCount }}）
+              {{ t('agency.toolbar.selectAll', { count: filteredCount }) }}
             </NButton>
             <NButton
               size="tiny"
@@ -394,7 +412,7 @@ const MAX_VISIBLE_FAILURES = 5
               :disabled="isBatchImporting || selectedCount === 0"
               @click="clearSelection"
             >
-              清空
+              {{ t('agency.toolbar.clearSelection') }}
             </NButton>
             <NButton
               size="tiny"
@@ -403,41 +421,41 @@ const MAX_VISIBLE_FAILURES = 5
               :disabled="selectedCount === 0"
               @click="runBatchImport"
             >
-              导入选中（{{ selectedCount }}）
+              {{ t('agency.toolbar.importSelected', { count: selectedCount }) }}
             </NButton>
           </template>
-          <NButton v-else-if="isFiltering" size="tiny" quaternary @click="clearFilters">清除筛选</NButton>
+          <NButton v-else-if="isFiltering" size="tiny" quaternary @click="clearFilters">{{ t('agency.toolbar.clearFilters') }}</NButton>
           <span v-else-if="hasCatalog" class="agency-page__zh-hint">
-            <template v-if="zhNamesLoading">中文名加载中…</template>
+            <template v-if="zhNamesLoading">{{ t('agency.zhNames.loading') }}</template>
             <NButton
               v-else-if="zhNamesFailed"
               size="tiny"
               quaternary
               @click="loadZhNames"
             >
-              中文名表未获取，点此重试
+              {{ t('agency.zhNames.retry') }}
             </NButton>
             <template v-else-if="preTranslateLabel">
-              {{ preTranslateLabel }} · 上游中文名 {{ zhNameCount }}/{{ totalCount }}
+              {{ t('agency.zhNames.coverage', { label: preTranslateLabel, zh: zhNameCount, total: totalCount }) }}
             </template>
-            <template v-else>上游中文名 {{ zhNameCount }}/{{ totalCount }}，其余显示英文名</template>
+            <template v-else>{{ t('agency.zhNames.hint', { zh: zhNameCount, total: totalCount }) }}</template>
           </span>
           <label v-if="hasCatalog" class="agency-page__switch">
             <NSwitch v-model:value="preTranslateEnabled" size="small" />
-            <span class="agency-page__switch-label">后台翻译</span>
+            <span class="agency-page__switch-label">{{ t('agency.pretranslate.switch') }}</span>
           </label>
         </div>
 
         <NSpin :show="isLoading">
           <div v-if="!hasCatalog" class="agency-page__empty">
-            <NEmpty description="本地还没有角色清单，点「刷新清单」从上游获取部门与角色列表">
+            <NEmpty :description="t('agency.empty.noCatalog')">
               <template #extra>
-                <NButton size="small" :loading="isRefreshing" @click="refreshCatalog">刷新清单</NButton>
+                <NButton size="small" :loading="isRefreshing" @click="refreshCatalog">{{ t('agency.actions.refresh') }}</NButton>
               </template>
             </NEmpty>
           </div>
           <div v-else-if="visibleGroups.length === 0" class="agency-page__empty">
-            <NEmpty description="没有匹配的角色，换个关键词或部门试试" />
+            <NEmpty :description="t('agency.empty.noMatch')" />
           </div>
           <div v-else class="agency-page__groups">
             <section v-for="group in visibleGroups" :key="group.id" class="division-block">
@@ -458,7 +476,11 @@ const MAX_VISIBLE_FAILURES = 5
                   }"
                   :role="isSelectMode ? 'checkbox' : 'button'"
                   :aria-checked="isSelectMode ? isSelected(agent.id) : undefined"
-                  :aria-label="isSelectMode ? `选择 ${agentDisplayName(agent)}` : `预览 ${agentDisplayName(agent)}`"
+                  :aria-label="
+                      isSelectMode
+                        ? t('agency.card.selectAria', { name: agentDisplayName(agent) })
+                        : t('agency.card.previewAria', { name: agentDisplayName(agent) })
+                    "
                   tabindex="0"
                   @click="handleCardActivate(agent)"
                   @keydown.enter.prevent="handleCardActivate(agent)"
@@ -484,9 +506,9 @@ const MAX_VISIBLE_FAILURES = 5
                     <div class="ui-card__clamp">{{ displayAgentDescription(agent) }}</div>
                   </div>
                   <div class="ui-card__foot">
-                    <span class="ui-card__meta">Markdown 提示词</span>
+                    <span class="ui-card__meta">{{ t('agency.card.meta') }}</span>
                     <span class="ui-card__trailing agent-card__trailing">
-                      <NTag v-if="isAgentImported(agent)" size="tiny" type="success">已导入</NTag>
+                      <NTag v-if="isAgentImported(agent)" size="tiny" type="success">{{ t('agency.card.imported') }}</NTag>
                       <span>{{ formatAgentSize(agent.size) }}</span>
                     </span>
                   </div>
@@ -526,26 +548,34 @@ const MAX_VISIBLE_FAILURES = 5
     <NModal
       v-model:show="isCacheOpen"
       preset="card"
-      title="译文缓存"
+      :title="t('agency.cache.title')"
       class="cache-modal"
       style="width: 460px"
     >
       <div class="cache-panel">
         <template v-if="cacheStats">
           <p class="cache-panel__line">
-            已缓存 {{ cacheStats.count }} 篇译文，占用 {{ formatAgentSize(cacheStats.bytes) }}
+            {{
+              t('agency.cache.count', {
+                count: cacheStats.count,
+                size: formatAgentSize(cacheStats.bytes),
+              })
+            }}
           </p>
           <p v-if="cacheStats.orphanCount" class="cache-panel__hint">
-            其中 {{ cacheStats.orphanCount }} 篇对应上游已更新或删除的角色（{{
-              formatAgentSize(cacheStats.orphanBytes)
-            }}），可以清理。
+            {{
+              t('agency.cache.orphans', {
+                count: cacheStats.orphanCount,
+                size: formatAgentSize(cacheStats.orphanBytes),
+              })
+            }}
           </p>
-          <p v-else class="cache-panel__hint">没有过期译文。</p>
+          <p v-else class="cache-panel__hint">{{ t('agency.cache.noOrphans') }}</p>
         </template>
-        <p v-else-if="!cacheMessage" class="cache-panel__hint">读取中…</p>
+        <p v-else-if="!cacheMessage" class="cache-panel__hint">{{ t('agency.cache.loading') }}</p>
         <p v-if="cacheMessage" class="cache-panel__msg">{{ cacheMessage }}</p>
         <p class="cache-panel__note">
-          译文只用于阅读，不写回正文。清除后再次打开对应角色会重新翻译，会再消耗一次模型额度。
+          {{ t('agency.cache.note') }}
         </p>
       </div>
       <template #footer>
@@ -556,15 +586,15 @@ const MAX_VISIBLE_FAILURES = 5
             :disabled="!cacheStats?.orphanCount"
             @click="pruneTranslationCache"
           >
-            清理过期
+            {{ t('agency.cache.prune') }}
           </NButton>
           <NPopconfirm @positive-click="clearTranslationCache">
             <template #trigger>
-              <NButton size="small" type="error" ghost :disabled="!cacheStats?.count">全部清除</NButton>
+              <NButton size="small" type="error" ghost :disabled="!cacheStats?.count">{{ t('agency.cache.clearAll') }}</NButton>
             </template>
-            清除全部译文？已翻好的角色下次打开要重新翻译。
+            {{ t('agency.cache.confirmClear') }}
           </NPopconfirm>
-          <NButton size="small" quaternary @click="isCacheOpen = false">关闭</NButton>
+          <NButton size="small" quaternary @click="isCacheOpen = false">{{ t('agency.cache.close') }}</NButton>
         </div>
       </template>
     </NModal>

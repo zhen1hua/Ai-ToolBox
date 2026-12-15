@@ -2313,5 +2313,119 @@
       "recoveryNote": "本應用不收集手機號或電子郵件，忘記密碼只能用恢復碼找回；恢復碼也遺失時，只能重設應用鎖（會清空密鑰）。",
       "passwordChangedSyncHint": "存取密碼已變更。其他裝置需改成同一新密碼，才能解密之後同步的資料；本機資料不受影響。"
     }
+  },
+  "agency": {
+    "page": {
+      "title": "角色庫",
+      "subtitle": "來自 agency-agents 開源角色提示詞庫（MIT）· 按需下載，不隨安裝包分發"
+    },
+    "actions": {
+      "checkUpdates": "檢查更新",
+      "refresh": "刷新清單",
+      "translationCache": "譯文快取",
+      "retry": "重試",
+      "continueTranslate": "繼續翻譯"
+    },
+    "batch": {
+      "failures": "{count} 個角色沒能匯入",
+      "more": "等 {count} 個"
+    },
+    "nav": {
+      "department": "部門",
+      "all": "全部",
+      "filterAria": "部門篩選"
+    },
+    "search": {
+      "placeholder": "搜尋角色名（中英皆可）或路徑"
+    },
+    "toolbar": {
+      "batchSelect": "批次選擇",
+      "selectAll": "全選目前（{count}）",
+      "clearSelection": "清空",
+      "importSelected": "匯入選取（{count}）",
+      "clearFilters": "清除篩選",
+      "filtered": "符合 {matched} / 共 {total} 個角色",
+      "total": "共 {total} 個角色"
+    },
+    "zhNames": {
+      "loading": "中文名載入中…",
+      "retry": "中文名表未取得，點此重試",
+      "coverage": "{label} · 上游中文名 {zh}/{total}",
+      "hint": "上游中文名 {zh}/{total}，其餘顯示英文名"
+    },
+    "pretranslate": {
+      "switch": "背景翻譯",
+      "label": "背景翻譯 {done}/{total}",
+      "budgetHint": "本輪已翻譯 {done} 條，還有 {rest} 條待續",
+      "stoppedNoModel": "未設定 AI 模型，卡片暫不預先翻譯",
+      "stoppedFailures": "連續 {count} 條翻譯失敗，已暫停背景翻譯"
+    },
+    "empty": {
+      "noCatalog": "本機還沒有角色清單，點「刷新清單」從上游取得部門與角色列表",
+      "noMatch": "沒有符合的角色，換個關鍵字或部門試試"
+    },
+    "card": {
+      "meta": "Markdown 提示詞",
+      "imported": "已匯入",
+      "previewAria": "預覽 {name}",
+      "selectAria": "選擇 {name}"
+    },
+    "cache": {
+      "title": "譯文快取",
+      "count": "已快取 {count} 篇譯文，佔用 {size}",
+      "orphans": "其中 {count} 篇對應上游已更新或刪除的角色（{size}），可以清理。",
+      "noOrphans": "沒有過期譯文。",
+      "loading": "讀取中…",
+      "note": "譯文僅供閱讀，不寫回正文。清除後再次開啟對應角色會重新翻譯，會再消耗一次模型額度。",
+      "prune": "清理過期",
+      "clearAll": "全部清除",
+      "close": "關閉",
+      "confirmClear": "清除全部譯文？已翻好的角色下次開啟要重新翻譯。",
+      "unsupported": "目前版本不支援讀取譯文快取",
+      "readFailed": "讀取譯文快取失敗",
+      "pruneFailed": "清理失敗，請稍後重試",
+      "pruned": "已清理 {count} 篇過期譯文，回收 {size}",
+      "clearFailed": "清除失敗，請稍後重試",
+      "cleared": "已清除 {count} 篇譯文，釋放 {size}"
+    },
+    "preview": {
+      "titleTranslating": "標題翻譯中…",
+      "alreadyImported": "這套角色已經在提示詞庫裡（可能來自更早的清單版本）。繼續匯入會新增一條重複提示詞。",
+      "importFailed": "寫入提示詞庫失敗：{error}",
+      "downloading": "正在下載正文…",
+      "tabsAria": "原文與譯文",
+      "original": "英文原文",
+      "zh": "中文譯文",
+      "note": "譯文僅供閱讀與修改。匯入提示詞庫、餵給 AI 仍然使用英文原文，譯文不會寫回。",
+      "generating": "{progress} · 產生中…",
+      "generatingFallback": "正在產生譯文",
+      "failedChunks": "第 {chunks} 段沒通過校驗，已保留英文原文，請以原文為準。",
+      "generate": "產生中文譯文（AI）",
+      "retranslate": "重新產生譯文",
+      "importNote": "匯入後只保存在本機提示詞庫，正文原樣保留，不上傳。",
+      "cancel": "取消",
+      "importAnyway": "仍然匯入",
+      "import": "匯入到提示詞庫",
+      "fallbackTitle": "角色提示詞",
+      "langPending": "語言待判定",
+      "langZh": "中文原文（不翻譯）"
+    },
+    "notice": {
+      "downloadFailed": "下載正文失敗",
+      "imported": "已匯入「{title}」到提示詞庫",
+      "importFailed": "寫入提示詞庫失敗",
+      "downloading": "正在下載正文 {done}/{total}",
+      "importing": "正在寫入提示詞庫 {done}/{total}",
+      "noSelection": "請先選擇要匯入的角色",
+      "batchFailed": "批次匯入失敗",
+      "unsupported": "目前環境不支援角色庫",
+      "noCatalog": "本機還沒有清單，請刷新後瀏覽",
+      "readFailed": "讀取本機清單失敗",
+      "refreshed": "清單已更新，共 {count} 個角色",
+      "refreshFailed": "刷新清單失敗",
+      "hasUpdate": "上游有更新，可點「刷新清單」取得最新角色",
+      "upToDate": "已是最新清單",
+      "checkFailed": "檢查更新失敗"
+    }
   }
 }

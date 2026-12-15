@@ -7,6 +7,7 @@
  * 是渲染层唯一的持久化动作，且必须先经过用户预览确认。
  */
 import { computed, ref } from 'vue';
+import i18n from '~/i18n';
 import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
 import type { AgencyPromptDraft, AgentZhNames } from '@shared/agency-agents-agent';
 import { agencyRoleKey, roleKeyOfDraft } from '@shared/agency-agents-import';
@@ -28,11 +29,20 @@ import {
   type AgencyAgentView,
 } from '@shared/agency-agents-names';
 import type { AgencyTranslationIndex } from '@shared/agency-agents-translation';
+
 import {
   importAgencyDraft,
   importAgencyDrafts,
   listImportedRoleKeys,
 } from '~/lib/services/agency-import.service';
+
+/**
+ * 提示条文案走 i18n。
+ * composable 不在组件上下文里，用全局实例；语言随界面切换。
+ */
+function t(key: string, named?: Record<string, unknown>): string {
+  return (i18n.global.t as (k: string, n?: Record<string, unknown>) => string)(key, named ?? {});
+}
 
 /** 侧栏「全部」用固定值，避免和真实部门 id 冲突 */
 export const AGENCY_ALL_DIVISIONS = 'all';
@@ -166,11 +176,11 @@ export function useAgencyAgents() {
       if (result.ok && result.draft) {
         previewDraft.value = result.draft;
       } else {
-        previewError.value = result.error || '下载正文失败';
+        previewError.value = result.error || t('agency.notice.downloadFailed');
       }
     } catch (e) {
       if (token !== previewToken) return;
-      previewError.value = e instanceof Error ? e.message : '下载正文失败';
+      previewError.value = e instanceof Error ? e.message : t('agency.notice.downloadFailed');
     } finally {
       if (token === previewToken) isPreviewLoading.value = false;
     }
@@ -200,11 +210,11 @@ export function useAgencyAgents() {
         // 换新 Set 触发响应式更新，卡片上的「已导入」立即生效
         importedKeys.value = new Set(importedKeys.value).add(key);
       }
-      notice.value = `已导入「${draft.title}」到提示词库`;
+      notice.value = t('agency.notice.imported', { title: draft.title });
       closePreview();
       return true;
     } catch (e) {
-      importError.value = e instanceof Error ? e.message : '写入提示词库失败';
+      importError.value = e instanceof Error ? e.message : t('agency.notice.importFailed');
       return false;
     } finally {
       isImporting.value = false;
@@ -230,10 +240,10 @@ export function useAgencyAgents() {
   /** 批量进度文案；页面直接展示，避免界面自己算阶段 */
   const batchProgressLabel = computed(() => {
     if (batchPhase.value === 'downloading') {
-      return `正在下载正文 ${batchDone.value}/${batchTotal.value}`;
+      return t('agency.notice.downloading', { done: batchDone.value, total: batchTotal.value });
     }
     if (batchPhase.value === 'importing') {
-      return `正在写入提示词库 ${batchDone.value}/${batchTotal.value}`;
+      return t('agency.notice.importing', { done: batchDone.value, total: batchTotal.value });
     }
     return '';
   });
@@ -289,7 +299,7 @@ export function useAgencyAgents() {
     const ids = [...selectedIds.value];
     if (!api?.downloadBatch || isBatchImporting.value) return;
     if (ids.length === 0) {
-      notice.value = '请先选择要导入的角色';
+      notice.value = t('agency.notice.noSelection');
       return;
     }
     isBatchImporting.value = true;
@@ -344,7 +354,7 @@ export function useAgencyAgents() {
         selectedIds.value = new Set();
       }
     } catch (e) {
-      error.value = e instanceof Error ? e.message : '批量导入失败';
+      error.value = e instanceof Error ? e.message : t('agency.notice.batchFailed');
     } finally {
       isBatchImporting.value = false;
       resetBatchProgress();
@@ -403,19 +413,19 @@ export function useAgencyAgents() {
   async function loadCatalog(): Promise<void> {
     const api = window.electronAPI?.agency;
     if (!api) {
-      error.value = '当前环境不支持角色库';
+      error.value = t('agency.notice.unsupported');
       return;
     }
     isLoading.value = true;
     error.value = '';
     try {
       catalog.value = await api.listCatalog();
-      if (!catalog.value) notice.value = '本地还没有清单，请刷新后浏览';
+      if (!catalog.value) notice.value = t('agency.notice.noCatalog');
       // 不 await：中文名与已落盘译文晚到就让卡片先显示英文名，到了自动换成中文
       void loadZhNames();
       void loadTranslationIndex();
     } catch (e) {
-      error.value = e instanceof Error ? e.message : '读取本地清单失败';
+      error.value = e instanceof Error ? e.message : t('agency.notice.readFailed');
     } finally {
       isLoading.value = false;
     }
@@ -434,7 +444,7 @@ export function useAgencyAgents() {
       catalog.value = await api.refreshCatalog();
       void loadZhNames();
       void loadTranslationIndex();
-      notice.value = `清单已更新，共 ${catalog.value.agents.length} 个角色`;
+      notice.value = t('agency.notice.refreshed', { count: catalog.value.agents.length });
       if (
         activeDivision.value !== AGENCY_ALL_DIVISIONS
         && !catalog.value.divisions.some((division) => division.id === activeDivision.value)
@@ -442,7 +452,7 @@ export function useAgencyAgents() {
         activeDivision.value = AGENCY_ALL_DIVISIONS;
       }
     } catch (e) {
-      error.value = e instanceof Error ? e.message : '刷新清单失败';
+      error.value = e instanceof Error ? e.message : t('agency.notice.refreshFailed');
     } finally {
       isRefreshing.value = false;
     }
@@ -458,10 +468,10 @@ export function useAgencyAgents() {
     try {
       const result = await api.checkUpdates();
       notice.value = result.hasUpdate
-        ? '上游有更新，可点「刷新清单」获取最新角色'
-        : '已是最新清单';
+        ? t('agency.notice.hasUpdate')
+        : t('agency.notice.upToDate');
     } catch (e) {
-      error.value = e instanceof Error ? e.message : '检查更新失败';
+      error.value = e instanceof Error ? e.message : t('agency.notice.checkFailed');
     } finally {
       isChecking.value = false;
     }

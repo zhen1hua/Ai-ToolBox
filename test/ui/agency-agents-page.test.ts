@@ -2,6 +2,7 @@ import { createApp, defineComponent, h, nextTick } from 'vue';
 import { NConfigProvider } from 'naive-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AgencyAgentsPage from '../../src/renderer/pages/AgencyAgentsPage.vue';
+import i18n from '../../src/renderer/i18n';
 import { getThemeOverrides } from '../../src/renderer/theme';
 import type { AgencyAgentEntry, AgencyCatalog, AgencyDivision } from '../../src/shared/agency-agents-catalog';
 
@@ -92,6 +93,9 @@ async function mountPage(
       default: () => h(AgencyAgentsPage),
     }),
   }));
+  // 页面文案走 i18n：断言按 zh-CN 的文案写，必须把语言固定住
+  app.use(i18n);
+  i18n.global.locale.value = 'zh-CN';
   app.mount(container);
   mounted = { container, unmount: () => app.unmount() };
 
@@ -120,6 +124,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // 语言是全局单例：用例切过语言必须复位，否则后面的中文断言会挂
+  i18n.global.locale.value = 'zh-CN';
   mounted?.unmount();
   mounted?.container.remove();
   mounted = undefined;
@@ -533,6 +539,25 @@ describe('角色库页面 - 后台翻译停因', () => {
 
     // 覆盖说明仍留在工具栏：停因不该抢占它
     expect(root.textContent).toContain('上游中文名 0/4');
+  });
+});
+
+describe('角色库页面 - 多语言', () => {
+  it('切到英文后标题、按钮、空态都走英文文案', async () => {
+    const root = await mountPage(async () => CATALOG);
+    i18n.global.locale.value = 'en-US';
+    await flush();
+    await flush();
+
+    const text = root.textContent ?? '';
+    expect(text).toContain('Role library');
+    expect(text).toContain('Check for updates');
+    expect(text).toContain('Refresh list');
+    expect(text).toContain('Select multiple');
+    expect(text).toContain('roles');
+    // 硬编码中文不能漏出来
+    expect(text).not.toContain('角色库');
+    expect(text).not.toContain('检查更新');
   });
 });
 

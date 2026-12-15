@@ -37,7 +37,7 @@ describe('database error classification', () => {
 
     i18n.global.locale.value = 'en-US'
     expect(describeDatabaseError(classifyDatabaseError(new Error(OPEN_FAILED)), translate))
-      .toBe("Click “Retry”. If that doesn't help, restart 小马过河Ai-ToolBox.")
+      .toBe("Click “Retry”. If that doesn't help, restart XiaomaGuohe Ai-ToolBox.")
     i18n.global.locale.value = 'zh-CN'
   })
 })
