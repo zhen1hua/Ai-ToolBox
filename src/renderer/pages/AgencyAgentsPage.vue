@@ -663,6 +663,19 @@ const MAX_VISIBLE_FAILURES = 5
   min-height: 0;
 }
 
+/* NSpin 包的两层 div 默认是 block，会把 .agency-page__content 的高度约束截断：
+   分组容器因此长到内容高度（实测 18000+px），外层 app-shell__content 又是
+   overflow:hidden，直接裁掉下半截，滚轮找不到任何可滚动的祖先 —— 表现为列表
+   完全滚不动、看不到底下的角色。让两层都继承高度并成为列 flex 后，
+   .agency-page__groups 的 flex:1 + min-height:0 才真正生效。 */
+.agency-page__content :deep(.n-spin-container),
+.agency-page__content :deep(.n-spin-content) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .agency-page__toolbar {
   display: flex;
   align-items: center;

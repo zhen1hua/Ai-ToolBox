@@ -641,4 +641,16 @@ describe('角色库页面 - 卡片窗口化渲染', () => {
     expect(cardRule).toContain('content-visibility: auto');
     expect(cardRule).toContain('contain-intrinsic-size');
   });
+
+describe('角色库页面 - 列表滚动', () => {
+  it('分组容器是真正的滚动容器，且 NSpin 两层不截断高度约束', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/renderer/pages/AgencyAgentsPage.vue'), 'utf8');
+    // 分组容器自己滚
+    const groups = source.match(/\.agency-page__groups\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(groups).toContain('overflow-y: auto');
+    expect(groups).toContain('min-height: 0');
+    // NSpin 渲染的两层 div 默认 block，会把高度约束截断 → 容器长到内容高度、滚轮无祖先可滚
+    expect(source).toMatch(/\.agency-page__content :deep\(\.n-spin-container\),\s*\n?\.agency-page__content :deep\(\.n-spin-content\)/);
+  });
+});
 });
