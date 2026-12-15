@@ -132,7 +132,7 @@ describe('iCloud availability', () => {
 
     i18n.global.locale.value = 'en-US'
     expect(localizeICloudAvailability({ available: false, reasonCode: 'icloud-for-windows-missing' }, t).reason)
-      .toBe("iCloud Drive wasn't found. Install iCloud for Windows, turn on iCloud Drive, then restart 小马过河Ai-ToolBox.")
+      .toBe("iCloud Drive wasn't found. Install iCloud for Windows, turn on iCloud Drive, then restart XiaomaGuohe Ai-ToolBox.")
     expect(localizeICloudAvailability({ available: false, reasonCode: 'icloud-drive-off' }, t).reason)
       .toContain('turn on iCloud Drive')
 

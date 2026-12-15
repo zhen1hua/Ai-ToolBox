@@ -1,0 +1,5 @@
+# 语言包一律存 LF。
+# test/settings/user-facing-copy-locales.test.ts 直接拿 JSON.stringify(messages, null, 2) + '\n'
+# 和文件原文逐字节比对，检出成 CRLF 就会整片失败。
+# 本机 core.autocrlf=true 时，没有这条规则会把它们转回 CRLF。
+src/renderer/i18n/locales/*.json text eol=lf

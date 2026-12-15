@@ -393,7 +393,7 @@ describe('device names (#489)', () => {
     expect(getPlatformDeviceName({ platform: 'web', userAgent: 'Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15', maxTouchPoints: 0 })).toBe('Safari 上的 小马过河Ai-ToolBox')
     expect(getPlatformDeviceName({ platform: 'web', userAgent: 'jsdom', maxTouchPoints: 0 })).toBe('网页版 小马过河Ai-ToolBox')
     i18n.global.locale.value = 'en-US'
-    expect(getPlatformDeviceName({ platform: 'electron', userAgent: MAC_ELECTRON, maxTouchPoints: 0 })).toBe('小马过河Ai-ToolBox on Mac')
+    expect(getPlatformDeviceName({ platform: 'electron', userAgent: MAC_ELECTRON, maxTouchPoints: 0 })).toBe('XiaomaGuohe Ai-ToolBox on Mac')
   })
 
   it('cleans up host names', () => {

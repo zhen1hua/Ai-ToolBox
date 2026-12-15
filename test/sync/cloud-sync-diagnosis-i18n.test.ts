@@ -52,7 +52,7 @@ describe('cloud sync error diagnosis i18n (#418)', () => {
 
     expect(diagnosis.title).toBe('Cloud storage sign-in failed')
     expect(diagnosis.suggestedActions).toHaveLength(3)
-    expect(diagnosis.copyText).toContain('小马过河Ai-ToolBox cloud sync error report')
+    expect(diagnosis.copyText).toContain('XiaomaGuohe Ai-ToolBox cloud sync error report')
     expect(diagnosis.copyText).toContain('Storage configuration ID: cfg-1')
     expect(diagnosis.copyText).toContain('Consecutive failures: 2')
     expect(diagnosis.copyText).toContain('Retries automatically: No')
