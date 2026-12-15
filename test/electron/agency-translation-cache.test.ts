@@ -19,6 +19,7 @@ import {
   inspectTranslations,
   pruneTranslations,
   readTranslation,
+  readTranslationByPrefix,
   readTranslationIndex,
   saveTranslation,
   translationFilePath,
@@ -101,6 +102,34 @@ describe('译文读写', () => {
     const dir = await tmpDir();
     await saveTranslation({ contentHash: HASH_A.toUpperCase(), titleZh: '学术人类学家' }, dir);
     expect(await readTranslation(HASH_A, dir)).toMatchObject({ titleZh: '学术人类学家' });
+  });
+});
+
+describe('按前缀读译文（提示词库只有 12 位锚点）', () => {
+  const BLOB = `${'f'.repeat(11)}8${'0'.repeat(28)}`; // 完整 40 位
+
+  it('12 位前缀能命中完整 SHA 的缓存', async () => {
+    const dir = await tmpDir();
+    await saveTranslation({ contentHash: BLOB, contentZh: '译文正文' }, dir);
+    expect(await readTranslationByPrefix(BLOB.slice(0, 12), dir)).toMatchObject({ contentZh: '译文正文' });
+    // 混合大小写也要命中：锚点统一小写，但调用方传什么样都兜住
+    expect(await readTranslationByPrefix(BLOB.slice(0, 12).toUpperCase(), dir)).toMatchObject({ contentZh: '译文正文' });
+  });
+
+  it('没有命中返回 null；非法前缀（非十六进制/过长）同样返回 null', async () => {
+    const dir = await tmpDir();
+    await saveTranslation({ contentHash: BLOB, contentZh: '译文正文' }, dir);
+    expect(await readTranslationByPrefix('deadbeefcafe', dir)).toBeNull();
+    expect(await readTranslationByPrefix('', dir)).toBeNull();
+    expect(await readTranslationByPrefix('zzzzzz', dir)).toBeNull();
+    // 超过 40 位、带路径符号的一律拒绝，不进目录扫描
+    expect(await readTranslationByPrefix(`${BLOB}${'0'.repeat(24)}`, dir)).toBeNull();
+    expect(await readTranslationByPrefix('../evil', dir)).toBeNull();
+  });
+
+  it('目录不存在时返回 null，不抛错', async () => {
+    const dir = await tmpDir();
+    expect(await readTranslationByPrefix('deadbeefcafe', dir)).toBeNull();
   });
 });
 

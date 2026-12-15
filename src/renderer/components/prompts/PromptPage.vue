@@ -202,6 +202,11 @@
               :aria-selected="sideTab === 'ai'" @click="sideTab = 'ai'">
               <NIcon :size="14"><Stars /></NIcon>AI
             </button>
+            <button v-if="hasAgencyTranslation" type="button" role="tab" class="prompt-page__tab"
+              :class="{ 'is-active': sideTab === 'translation' }" :aria-selected="sideTab === 'translation'"
+              @click="sideTab = 'translation'">
+              {{ t('promptPage.translationTab') }}
+            </button>
           </div>
           <PromptSideActions :kind="sideTab !== 'variables' ? 'model' : showDefinitions ? 'definitions' : 'fill'"
             :show-usage="Boolean(prompt?.id)" :can-clear="variableCount > 0"
@@ -226,6 +231,7 @@
         <PromptAIPanel v-else-if="sideTab === 'ai'" :session="ai" :quick-configs="quickConfigs" :can-run="canRun" :run-hint="runHint"
           :can-edit="Boolean(form.content.trim())" :summarizing="summarizing" @run="tryRun" @summarize="summarize"
           @open-optimization-config="emit('open-quick-optimization-config')" @connect-model="emit('navigate-to-ai-config')" />
+        <PromptTranslationPanel v-else-if="sideTab === 'translation'" :prompt="prompt" />
         <PromptGeneratePanel v-else ref="generatePanelRef" :generation="generation" :variable-names="variableNames"
           :initial-description="initialDescription" @generate="generateFromDescription" @use-history="useGenerationHistory"
           :revertable="incompleteContent" @revert="revertGeneration" @connect-model="emit('navigate-to-ai-config')" />
@@ -288,6 +294,8 @@ import PromptGeneratePanel from './PromptGeneratePanel.vue'
 import PromptHeader from './PromptHeader.vue'
 import PromptHistoryPanel from './PromptHistoryPanel.vue'
 import PromptSideActions from './PromptSideActions.vue'
+import PromptTranslationPanel from './PromptTranslationPanel.vue'
+import { readProvenance } from '@shared/agency-agents-update'
 import UsageHistoryDrawer from './UsageHistoryDrawer.vue'
 import VariableDefinitionList from './VariableDefinitionList.vue'
 import VariableFieldList from './VariableFieldList.vue'
@@ -394,8 +402,10 @@ const closeSideOverlay = () => {
 
 const mode = ref<PromptBodyMode>(isNew.value ? 'edit' : props.initialMode)
 const jinjaView = ref<'source' | 'rendered' | 'edit'>(isNew.value ? 'edit' : 'source')
-const sideTab = ref<'variables' | 'ai' | 'generate'>(isNew.value ? 'generate' : 'variables')
+const sideTab = ref<'variables' | 'ai' | 'generate' | 'translation'>(isNew.value ? 'generate' : 'variables')
 const sideView = ref<'tabs' | 'history'>('tabs')
+// 角色库导入的提示词带 `blob:` 锚点，才找得到译文缓存，才显示译文页签
+const hasAgencyTranslation = computed(() => readProvenance(props.prompt?.tags).upstreamSha !== '')
 const activeVariable = ref('')
 const expandedVariable = ref('')
 const revealedMissing = ref(new Set<string>())

@@ -556,6 +556,10 @@ export default interface ElectronApi {
     getTranslation: (payload: { contentHash: string }) => Promise<
       import('../agency-agents-translation').AgencyTranslationRecord | null
     >
+    /** 按 blob 前缀读译文：提示词库只存了 12 位锚点，按前缀命中缓存文件 */
+    getTranslationByPrefix: (payload: { shaPrefix: string }) => Promise<
+      import('../agency-agents-translation').AgencyTranslationRecord | null
+    >
     /** 增量写译文：非空字段才覆盖，标题与正文的先后顺序不影响结果 */
     saveTranslation: (payload: {
       record: Partial<import('../agency-agents-translation').AgencyTranslationRecord> & { contentHash: string }

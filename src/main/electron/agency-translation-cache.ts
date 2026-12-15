@@ -63,6 +63,28 @@ export async function readTranslation(
 }
 
 /**
+ * 按前缀读译文：提示词库里的记录只存了 blob 前 12 位锚点（`blob:` 标签），拿不到完整 40 位 SHA。
+ * 文件名以该前缀开头即命中。12 位前缀的碰撞概率可忽略，最坏后果只是显示了一篇
+ * 邻近版本的译文，不会写坏任何数据，所以不做进一步确认。
+ */
+export async function readTranslationByPrefix(
+  prefix: string,
+  dir?: string
+): Promise<AgencyTranslationRecord | null> {
+  const sha = String(prefix ?? '').trim().toLowerCase();
+  if (!/^[0-9a-f]{7,40}$/.test(sha)) return null;
+  let files: string[];
+  try {
+    files = await fsp.readdir(translationsDir(dir));
+  } catch {
+    return null;
+  }
+  const hit = files.find((file) => file.endsWith('.json') && file.slice(0, -'.json'.length).startsWith(sha));
+  if (!hit) return null;
+  return readTranslation(hit.slice(0, -'.json'.length), dir);
+}
+
+/**
  * 写入译文（增量合并后原子写）。
  * 标题/简介与正文是两次独立请求，这里读旧再合并，避免后一次把前一次的字段清空。
  */

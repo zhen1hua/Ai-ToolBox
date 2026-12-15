@@ -462,6 +462,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     previewAgent: (payload: { agentId: string }) => ipcRenderer.invoke('agency:previewAgent', payload),
     downloadBatch: (payload: { agentIds: string[] }) => ipcRenderer.invoke('agency:downloadBatch', payload),
     getTranslation: (payload: { contentHash: string }) => ipcRenderer.invoke('agency:getTranslation', payload),
+    getTranslationByPrefix: (payload: { shaPrefix: string }) =>
+      ipcRenderer.invoke('agency:getTranslationByPrefix', payload),
     saveTranslation: (payload: { record: { contentHash: string } & Record<string, unknown> }) =>
       ipcRenderer.invoke('agency:saveTranslation', payload),
     listTranslationIndex: () => ipcRenderer.invoke('agency:listTranslationIndex'),

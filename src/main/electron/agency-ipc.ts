@@ -36,6 +36,7 @@ import {
   inspectTranslations,
   pruneTranslations,
   readTranslation,
+  readTranslationByPrefix,
   readTranslationIndex,
   saveTranslation,
 } from './agency-translation-cache';
@@ -146,6 +147,16 @@ export function registerAgencyIpcHandlers(): void {
       const contentHash = typeof payload?.contentHash === 'string' ? payload.contentHash : '';
       if (!contentHash) return null;
       return readTranslation(contentHash);
+    }
+  );
+
+  // 提示词库的编辑页按 `blob:` 锚点前缀读译文：库里只存了 12 位前缀，没有完整 SHA
+  ipcMain.handle(
+    'agency:getTranslationByPrefix',
+    async (_event, payload: { shaPrefix?: unknown }): Promise<AgencyTranslationRecord | null> => {
+      const shaPrefix = typeof payload?.shaPrefix === 'string' ? payload.shaPrefix : '';
+      if (!shaPrefix) return null;
+      return readTranslationByPrefix(shaPrefix);
     }
   );
 
