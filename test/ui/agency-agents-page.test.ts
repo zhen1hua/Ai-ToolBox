@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { NConfigProvider } from 'naive-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -629,5 +631,14 @@ describe('角色库页面 - 译文缓存清理', () => {
     );
     expect(pruneBtn).toBeTruthy();
     expect(pruneBtn!.disabled).toBe(true);
+  });
+});
+
+describe('角色库页面 - 卡片窗口化渲染', () => {
+  it('卡片声明了 content-visibility，屏幕外卡片跳过布局绘制', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/renderer/pages/AgencyAgentsPage.vue'), 'utf8');
+    const cardRule = source.match(/\.agent-card\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(cardRule).toContain('content-visibility: auto');
+    expect(cardRule).toContain('contain-intrinsic-size');
   });
 });

@@ -844,6 +844,11 @@ const MAX_VISIBLE_FAILURES = 5
 /* 勾选圈要浮在卡片右上角，外壳本身没有定位上下文 */
 .agent-card {
   position: relative;
+  /* 268 张卡片分部门成组、多列网格，分组高度不等，换成列表式虚拟滚动会破坏
+     分组结构、选中态与键盘顺序。这里交给 Chromium 的渲染窗口化：屏幕外的卡片
+     跳过布局与绘制，DOM 与交互语义完全不变；auto 会记住已渲染过的真实高度。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
 }
 
 /* 批量模式下标题给勾选圈让位，否则长标题会钻到圈底下 */
