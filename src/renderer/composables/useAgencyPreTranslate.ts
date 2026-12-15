@@ -216,7 +216,8 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
         });
         if (stopped) return;
 
-        const parsed = parseAgentMetaTranslation(res.generatedPrompt || '');
+        const rawText = res.generatedPrompt || '';
+        const parsed = parseAgentMetaTranslation(rawText);
         if (parsed.ok && parsed.titleZh) {
           failures = 0;
           try {
@@ -229,8 +230,9 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
                 translatedAt: new Date().toISOString(),
               },
             });
-          } catch {
-            // 落盘失败仍先更新界面；下次打开会重新翻这一条
+          } catch (e) {
+            // 落盘失败仍先更新界面；下次打开会重新翻这一条，但要留痕以便排查
+            console.warn('[预翻译] 译文落盘失败', agent.nameFromPath, e instanceof Error ? e.message : e);
           }
           options.onTranslated(agent.blobSha, {
             titleZh: parsed.titleZh,
@@ -238,13 +240,29 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
           });
           done.value += 1;
         } else {
-          failures += 1;
-          // 模型把英文抄回来之类：不算成功，但也不重试同一条，直接跳过
+          // 生成成功但译文不合格：多数是模型把 AI / API Agent 这类缩写或术语
+          // 原样吐回（cjkRatio=0）。这属于「无需翻译」，不是接口故障，不能计入
+          // 连续失败而停掉整个队列——否则几十条术语类型就会误报成「翻译失败」。
+          failures = 0;
+          // 必须带原文与原因留痕：否则界面只有「连续失败」、日志全是「生成成功」，
+          // 报障时无法定性是哪一类判定。
+          console.warn(
+            '[预翻译] 译文不合格已跳过',
+            JSON.stringify({
+              name: agent.nameFromPath,
+              reason: parsed.reason || '标题为空',
+              model: ai.model,
+              raw: rawText.slice(0, 200),
+            })
+          );
+          // 保留英文原名，本轮继续；不重试同一条，下次进页面仍会再试
           done.value += 1;
         }
-      } catch {
+      } catch (e) {
         if (stopped) return;
         failures += 1;
+        // 请求层异常（网络/中断/接口报错）单独留痕，与「译文不合格」区分
+        console.warn('[预翻译] 请求失败', agent.nameFromPath, e instanceof Error ? e.message : e);
       }
 
       // 不论成功失败都记下来：失败的那条不在本轮反复重试，交给下次进页面

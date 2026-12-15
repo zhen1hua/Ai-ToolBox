@@ -215,6 +215,31 @@ describe('useAgencyPreTranslate - 后台预翻译', () => {
     expect(pre.isRunning.value).toBe(false);
   });
 
+  it('模型把英文原样回吐不算故障，不触发连续失败停队列', async () => {
+    // 生成成功但译文不合格：AI / API Agent 这类缩写被原样返回（cjkRatio=0）。
+    // 这属于「无需翻译」，不该让整个队列误报「连续失败」而停摆。
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"title":"AI Agent","description":""}',
+    });
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => Array.from({ length: 5 }, (_, i) =>
+        view({ id: `a${i}`, blobSha: `${i}`.repeat(40).slice(0, 40), nameFromPath: `AI Agent ${i}` })
+      ),
+      getIndex: () => ({}),
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(30);
+
+    expect(pre.stoppedReason.value).toBe('');
+    expect(pre.stopCode.value).toBe('');
+    expect(mocks.streamGeneration.mock.calls.length).toBe(5);
+    expect(mocks.saveTranslation).not.toHaveBeenCalled();
+    expect(pre.isRunning.value).toBe(false);
+  });
+
   it('没配模型时直接停下并说明原因', async () => {
     mocks.getAgencyAIModel.mockResolvedValue(null);
 
