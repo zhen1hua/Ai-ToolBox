@@ -224,17 +224,23 @@ class IpcHandlers {
     });
 
     // 流式生成 Prompt
-    ipcMain.handle('ai:generate-prompt-stream', async (event, request: AIGenerationRequest, config: any) => {
-      return await aiServiceManager.processGeneratePromptWithStream(
-        request,
-        await resolveAICredentials(config),
-        (charCount: number, partialContent?: string) => {
-          // 发送进度更新到渲染进程，包括字符数和部分内容
-          event.sender.send('ai:stream-progress', charCount, partialContent);
-          return true; // 继续生成
-        }
-      );
-    });
+    // requestId 用于区分并发请求：进度事件是全局频道，两个流同时跑时
+    // （例如角色预览里标题翻译与正文翻译并行）不隔离就会互相串台——
+    // 正文区会短暂显示标题那条流的 JSON。
+    ipcMain.handle(
+      'ai:generate-prompt-stream',
+      async (event, request: AIGenerationRequest, config: any, requestId?: string) => {
+        return await aiServiceManager.processGeneratePromptWithStream(
+          request,
+          await resolveAICredentials(config),
+          (charCount: number, partialContent?: string) => {
+            // 发送进度更新到渲染进程，包括字符数和部分内容
+            event.sender.send('ai:stream-progress', charCount, partialContent, requestId);
+            return true; // 继续生成
+          }
+        );
+      }
+    );
 
     // 停止生成
     ipcMain.handle('ai:stop-generation', async () => {

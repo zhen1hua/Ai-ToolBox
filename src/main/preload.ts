@@ -126,8 +126,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getModels: (config: any) => ipcRenderer.invoke('ai:get-models', config),
     generatePrompt: (request: any, config: any) => ipcRenderer.invoke('ai:generate-prompt', request, config),
     generatePromptStream: (request: any, config: any, onProgress: (charCount: number, partialContent?: string) => boolean) => {
+      // 每个流式请求带自己的 id：进度事件是全局频道，并发时（标题翻译 + 正文翻译）
+      // 不过滤就会把别人的片段当自己的内容显示出来
+      const requestId = `ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       // 监听流式进度，接收字符数和部分内容
-      const progressListener = (_: any, charCount: number, partialContent?: string) => {
+      const progressListener = (_: any, charCount: number, partialContent?: string, id?: string) => {
+        if (id && id !== requestId) return;
         const shouldContinue = onProgress(charCount, partialContent);
         // 如果前端返回false，表示要停止生成
         if (shouldContinue === false) {
@@ -138,7 +142,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('ai:stream-progress', progressListener);
       
       // 调用流式生成
-      const promise = ipcRenderer.invoke('ai:generate-prompt-stream', request, config);
+      const promise = ipcRenderer.invoke('ai:generate-prompt-stream', request, config, requestId);
       
       // 清理监听器
       promise.finally(() => {
