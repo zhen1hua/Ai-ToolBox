@@ -43,6 +43,31 @@ export interface RemoteFetchOptions {
   maxBytes?: number;
 }
 
+/**
+ * 选择抓取实现。
+ *
+ * 必须优先用 Electron 的 `net.fetch`：它走 Chromium 网络栈，继承系统与应用内配置的代理；
+ * 而主进程里的全局 `fetch`（undici）是直连，在需要代理的网络环境下，
+ * `raw.githubusercontent.com` 会一直连不上，20 秒后报「请求超时」——
+ * 表现为「点开角色预览一直转圈，最后提示请求超时」。
+ *
+ * 非 Electron 环境（单测、CLI 脚本）拿不到 `net`，回落到全局 fetch。
+ */
+async function resolveFetch(): Promise<typeof fetch> {
+  try {
+    const electron = (await import('electron')) as unknown as {
+      net?: { fetch?: typeof fetch };
+    };
+    const netFetch = electron.net?.fetch;
+    if (typeof netFetch === 'function') {
+      return netFetch.bind(electron.net) as typeof fetch;
+    }
+  } catch {
+    // 非 Electron 运行环境
+  }
+  return fetch;
+}
+
 /** 远端文本抓取：20 秒超时，白名单域名，统一 UA；可选字节上限 */
 export async function fetchRemoteContent(
   raw: string,
@@ -52,7 +77,8 @@ export async function fetchRemoteContent(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
-    const resp = await fetch(url.toString(), {
+    const doFetch = await resolveFetch();
+    const resp = await doFetch(url.toString(), {
       signal: controller.signal,
       headers: {
         'User-Agent': appUserAgent(),
