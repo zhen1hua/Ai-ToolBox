@@ -51,6 +51,11 @@ interface MountOptions {
   translateFailedChunks?: number[];
   hasTranslation?: boolean;
   onTranslate?: () => void;
+  updateStatus?: 'unknown' | 'current' | 'upstream-changed' | 'local-edited' | 'both-changed';
+  updating?: boolean;
+  updateError?: string;
+  onOverwrite?: () => void;
+  onBaseline?: () => void;
 }
 
 let unmount: (() => void) | undefined;
@@ -72,6 +77,11 @@ async function mountModal(options: MountOptions = {}): Promise<void> {
     translateFailedChunks: options.translateFailedChunks ?? [],
     hasTranslation: options.hasTranslation ?? false,
     onTranslate: options.onTranslate ?? (() => undefined),
+    updateStatus: options.updateStatus ?? 'unknown',
+    updating: options.updating ?? false,
+    updateError: options.updateError ?? '',
+    onOverwrite: options.onOverwrite ?? (() => undefined),
+    onBaseline: options.onBaseline ?? (() => undefined),
   };
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -255,5 +265,62 @@ describe('角色预览弹窗', () => {
 
     expect(bodyText()).toContain('未配置 AI 模型');
     expect(document.querySelector('.preview-content--zh')).toBeNull();
+  });
+});
+
+describe('角色预览弹窗 - 与上游的版本关系', () => {
+  // 覆盖按钮只在上游真的变了时才出现：上游没变时点覆盖，等于拿库里这份正文重写一遍，
+  // 白白冲掉用户改过的内容与变量
+  it('上游变了才给「用上游覆盖」，点击触发一次覆盖', async () => {
+    const onOverwrite = vi.fn();
+    await mountModal({ alreadyImported: true, updateStatus: 'upstream-changed', onOverwrite });
+
+    expect(bodyText()).toContain('上游正文已更新');
+    const overwrite = buttonByText('用上游覆盖');
+    expect(overwrite).toBeTruthy();
+    expect(buttonByText('以当前版本为基准')).toBeUndefined();
+
+    overwrite!.click();
+    expect(onOverwrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('两边都变了仍然给覆盖入口，确认交给页面层', async () => {
+    await mountModal({ alreadyImported: true, updateStatus: 'both-changed' });
+
+    expect(bodyText()).toContain('本机这条也被改过');
+    expect(buttonByText('用上游覆盖')).toBeTruthy();
+  });
+
+  it('上游没变时不给覆盖入口，避免白冲掉本机正文', async () => {
+    await mountModal({ alreadyImported: true, updateStatus: 'current' });
+
+    expect(bodyText()).toContain('与上游当前版本一致');
+    expect(buttonByText('用上游覆盖')).toBeUndefined();
+  });
+
+  it('早期导入没有锚点时，只提供「以当前版本为基准」', async () => {
+    const onBaseline = vi.fn();
+    await mountModal({ alreadyImported: true, updateStatus: 'unknown', onBaseline });
+
+    expect(bodyText()).toContain('无法判断有没有更新');
+    expect(buttonByText('用上游覆盖')).toBeUndefined();
+    const baseline = buttonByText('以当前版本为基准');
+    expect(baseline).toBeTruthy();
+
+    baseline!.click();
+    expect(onBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it('未导入的角色不显示版本提示条', async () => {
+    await mountModal({ alreadyImported: false, updateStatus: 'unknown' });
+
+    expect(bodyText()).not.toContain('无法判断有没有更新');
+    expect(buttonByText('以当前版本为基准')).toBeUndefined();
+  });
+
+  it('覆盖失败时把原因显示出来，不静默吞掉', async () => {
+    await mountModal({ alreadyImported: true, updateStatus: 'upstream-changed', updateError: '数据库被占用' });
+
+    expect(bodyText()).toContain('操作失败：数据库被占用');
   });
 });
