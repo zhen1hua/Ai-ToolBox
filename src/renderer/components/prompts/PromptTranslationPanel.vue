@@ -28,6 +28,7 @@ import { useI18n } from 'vue-i18n'
 import type { PromptWithRelations } from '@shared/types/database'
 import type { AgencyTranslationRecord } from '@shared/agency-agents-translation'
 import { contentSha, readProvenance } from '@shared/agency-agents-update'
+import { SOURCE_ID_RE } from '@shared/prompt-sources'
 
 const props = defineProps<{
     /** 已保存的提示词；新建时为 null（新建没有 `blob:` 锚点，页签根本不出现） */
@@ -50,8 +51,13 @@ watch(
         loading.value = true
         try {
             const agency = window.electronAPI?.agency
+            // 入库草稿的 tags 首位是来源 id：显式绑定来源目录读译文，切源后也能读对
+            const sourceTag = Array.isArray(props.prompt?.tags) ? props.prompt.tags[0] : ''
+            const sourceId = typeof sourceTag === 'string' && SOURCE_ID_RE.test(sourceTag) ? sourceTag : undefined
             const cached = agency?.getTranslationByPrefix
-                ? await agency.getTranslationByPrefix({ shaPrefix: prov.upstreamSha })
+                ? await agency.getTranslationByPrefix(
+                    sourceId ? { shaPrefix: prov.upstreamSha, sourceId } : { shaPrefix: prov.upstreamSha }
+                )
                 : null
             // 只有真正翻过正文才算有译文：只翻过标题/简介的记录不足以展示
             record.value = cached && cached.contentZh ? cached : null

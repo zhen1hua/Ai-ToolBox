@@ -226,3 +226,18 @@ describe('本机 AI 译文（titleZhAuto）', () => {
     expect(zhNameCoverage(views)).toBe(0);
   });
 });
+
+describe('官方只有中文名、没写简介时的 AI 简介', () => {
+  it('AI 补齐的简介仍应显示，官方没写的简介不能被清空', () => {
+    const namesWithoutDesc = { 'Code Reviewer': { name: '代码审查工程师', description: '' } };
+    const views = mergeAgentZhNames(
+      [entry('engineering', 'engineering-code-reviewer', 'Code Reviewer')],
+      namesWithoutDesc,
+      { 'engineering-code-reviewer-sha': { titleZh: '机器名', descriptionZh: '审查代码质量与安全。' } }
+    );
+    expect(views[0].nameZh).toBe('代码审查工程师');
+    expect(views[0].titleZhAuto).toBe('');
+    expect(views[0].descriptionZhAuto).toBe('审查代码质量与安全。');
+    expect(displayAgentDescription(views[0])).toBe('审查代码质量与安全。');
+  });
+});

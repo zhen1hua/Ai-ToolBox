@@ -12,6 +12,7 @@
  */
 import { ref } from 'vue';
 import type { AgencyPromptDraft } from '@shared/agency-agents-agent';
+import { SOURCE_ID_RE } from '@shared/prompt-sources';
 import {
   assembleTranslation,
   buildAgentTranslatePrompt,
@@ -54,12 +55,24 @@ function previewText(
   return parts.join('\n');
 }
 
+/**
+ * 草稿所属来源：入库草稿的 tags 首位就是来源 id（buildPromptDraft 写入）。
+ * 拿不到或非法返回 undefined，主进程回落到活动来源目录。
+ */
+function sourceIdOfDraft(draft: AgencyPromptDraft): string | undefined {
+  const tag = Array.isArray(draft.tags) ? draft.tags[0] : '';
+  return typeof tag === 'string' && SOURCE_ID_RE.test(tag) ? tag : undefined;
+}
+
 /** 读落盘译文；主进程不可用时按「没有缓存」处理，不影响继续翻译 */
-async function readCachedRecord(contentHash: string): Promise<AgencyTranslationRecord | null> {
+async function readCachedRecord(
+  contentHash: string,
+  sourceId?: string
+): Promise<AgencyTranslationRecord | null> {
   const agency = window.electronAPI?.agency;
   if (!agency?.getTranslation || !contentHash) return null;
   try {
-    return await agency.getTranslation({ contentHash });
+    return await agency.getTranslation(sourceId ? { contentHash, sourceId } : { contentHash });
   } catch {
     return null;
   }
@@ -68,12 +81,14 @@ async function readCachedRecord(contentHash: string): Promise<AgencyTranslationR
 /** 写落盘译文；失败只丢缓存，不影响本次阅读 */
 async function saveRecord(
   contentHash: string,
-  patch: Partial<AgencyTranslationRecord>
+  patch: Partial<AgencyTranslationRecord>,
+  sourceId?: string
 ): Promise<void> {
   const agency = window.electronAPI?.agency;
   if (!agency?.saveTranslation || !contentHash) return;
   try {
-    await agency.saveTranslation({ record: { ...patch, contentHash } });
+    const record = { ...patch, contentHash };
+    await agency.saveTranslation(sourceId ? { record, sourceId } : { record });
   } catch {
     // 落盘失败：本次仍用内存里的译文，下次打开再尝试
   }
@@ -137,9 +152,13 @@ export function useAgencyTranslation() {
       return;
     }
 
+    const sourceId = sourceIdOfDraft(draft);
+    const hasSourceDescription = Boolean(draft.description.trim());
+    const hasSourceText = hasSourceDescription || Boolean(draft.content.trim());
     const nameIsChinese = isChineseText(draft.title);
     const needTitle = !titleZh.value && !nameIsChinese;
-    const needDescription = !descriptionZh.value && Boolean(draft.description.trim());
+    // 简介缺失：原文有简介就翻译；只有正文没有简介时，让模型从正文摘录提炼一句
+    const needDescription = !descriptionZh.value && hasSourceText;
     if (!needTitle && !needDescription) return;
 
     const ai = await getAgencyAIModel();
@@ -149,16 +168,20 @@ export function useAgencyTranslation() {
       const res = await streamGeneration({
         config: ai.config as never,
         model: ai.model,
-        prompt: buildAgentMetaTranslatePrompt(draft.title, draft.description),
+        prompt: buildAgentMetaTranslatePrompt(
+          draft.title,
+          draft.description,
+          hasSourceDescription ? '' : draft.content
+        ),
         topic: '角色标题中文译文',
         shouldStop: () => stopped,
       });
       const parsed = parseAgentMetaTranslation(res.generatedPrompt || '');
-      if (!parsed.ok) return;
 
-      // 只补缺的那一格：已有的官方/预翻译不被覆盖
-      const nextTitle = needTitle ? parsed.titleZh : '';
-      const nextDescription = needDescription ? parsed.descriptionZh : '';
+      // 只补缺的那一格：已有的官方/预翻译不被覆盖。
+      // 标题被判「无需翻译」时简介仍可能是有效的补齐结果，两部分分开取用。
+      const nextTitle = needTitle ? (parsed.ok ? parsed.titleZh : '') : '';
+      const nextDescription = needDescription ? (parsed.descriptionZh || '') : '';
       if (nextTitle) titleZh.value = nextTitle;
       if (nextDescription) descriptionZh.value = nextDescription;
       if (!nextTitle && !nextDescription) return;
@@ -167,7 +190,7 @@ export function useAgencyTranslation() {
         descriptionZh: nextDescription,
         model: ai.model,
         translatedAt: new Date().toISOString(),
-      });
+      }, sourceId);
     } catch {
       // 标题翻不出来就继续显示英文原名，不打扰正文翻译
     } finally {
@@ -192,7 +215,7 @@ export function useAgencyTranslation() {
     titleZh.value = '';
     descriptionZh.value = '';
 
-    const cachedRecord = await readCachedRecord(draft.contentHash);
+    const cachedRecord = await readCachedRecord(draft.contentHash, sourceIdOfDraft(draft));
     if (myToken !== token) return;
     applyRecord(cachedRecord);
 
@@ -219,6 +242,7 @@ export function useAgencyTranslation() {
       translateError.value = '上游原文就是中文，无需翻译';
       return;
     }
+    const sourceId = sourceIdOfDraft(draft);
 
     if (!force) {
       const cached = cache.get(draft.contentHash);
@@ -229,7 +253,7 @@ export function useAgencyTranslation() {
         translateError.value = '';
         return;
       }
-      const record = await readCachedRecord(draft.contentHash);
+      const record = await readCachedRecord(draft.contentHash, sourceId);
       if (record?.contentZh) {
         cache.set(draft.contentHash, { text: record.contentZh, failed: record.failedChunks });
         contentZh.value = record.contentZh;
@@ -306,7 +330,7 @@ export function useAgencyTranslation() {
           failedChunks: [],
           model: ai.model,
           translatedAt: new Date().toISOString(),
-        });
+        }, sourceId);
       }
     } finally {
       if (myToken === token) {

@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPromptDraft,
   detectSourceLanguage,
+  extractAgentSourceSummary,
   parseAgentDocument,
   parseAgentFrontmatter,
   splitAgentDocument,
@@ -169,5 +170,45 @@ description: 中文代码审查专家
   it('utf8ByteLength 按字节而非字符计数（中文 3 字节）', () => {
     expect(utf8ByteLength('abc')).toBe(3);
     expect(utf8ByteLength('你')).toBe(3);
+  });
+});
+
+describe('缺失简介的原文素材提取', () => {
+  it('有 frontmatter 简介时只给简介，不再拼摘录', () => {
+    const summary = extractAgentSourceSummary(EN_DOC);
+    expect(summary.description).toBe('Expert code reviewer focused on correctness');
+    expect(summary.excerpt).toBe('');
+  });
+
+  it('没有 frontmatter 简介时从正文首段摘录，去掉标题、代码块与标记符号', () => {
+    const raw = `# IDENTITY
+
+Extract the key **claims** from an article.
+
+\`\`\`txt
+code block should be ignored
+\`\`\`
+
+See [the guide](https://example.com) for details.
+`;
+    const summary = extractAgentSourceSummary(raw);
+    expect(summary.description).toBe('');
+    expect(summary.excerpt).toContain('Extract the key claims from an article.');
+    expect(summary.excerpt).toContain('See the guide for details.');
+    expect(summary.excerpt).not.toContain('code block should be ignored');
+    expect(summary.excerpt).not.toContain('# IDENTITY');
+    expect(summary.excerpt).not.toContain('https://example.com');
+  });
+
+  it('摘录按上限截断并加省略号', () => {
+    const raw = `---\nname: Planner\n---\n${'Long paragraph sentence. '.repeat(80)}`;
+    const summary = extractAgentSourceSummary(raw, 80);
+    expect(summary.description).toBe('');
+    expect(summary.excerpt.length).toBeLessThanOrEqual(81);
+    expect(summary.excerpt.endsWith('…')).toBe(true);
+  });
+
+  it('空内容返回空素材，不编造', () => {
+    expect(extractAgentSourceSummary('')).toEqual({ description: '', excerpt: '' });
   });
 });

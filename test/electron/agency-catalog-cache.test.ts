@@ -163,3 +163,40 @@ describe('远端抓取域名白名单', () => {
     expect(() => assertAllowedUrl('not a url')).toThrow(/无效的 URL/);
   });
 });
+
+describe('多来源派生显示名', () => {
+  it('下划线 slug（Fabric）保留适配器算好的名字，不拼分类前缀', async () => {
+    const dir = await tmpDir();
+    const fabricCatalog: AgencyCatalog = {
+      ...catalog,
+      agents: [{
+        ...catalog.agents[0],
+        id: 'analysis/analyze_answers',
+        division: 'analysis',
+        role: 'analyze_answers',
+        path: 'data/patterns/analyze_answers/system.md',
+        nameFromPath: 'Analyze Answers',
+        sourceUrl: 'https://raw.githubusercontent.com/danielmiessler/fabric/abc/data/patterns/analyze_answers/system.md',
+      }],
+    };
+    await writeCatalog(fabricCatalog, dir);
+
+    const read = await readCatalog(dir);
+    expect(read?.agents[0].nameFromPath).toBe('Analyze Answers');
+  });
+
+  it('缺失名字的老缓存按 slug 规则补算（下划线同样不拼前缀）', async () => {
+    const dir = await tmpDir();
+    const legacy = JSON.parse(JSON.stringify(catalog)) as AgencyCatalog;
+    legacy.agents[0] = {
+      ...legacy.agents[0],
+      division: 'analysis',
+      role: 'analyze_answers',
+      nameFromPath: '',
+    };
+    await writeCatalog(legacy, dir);
+
+    const read = await readCatalog(dir);
+    expect(read?.agents[0].nameFromPath).toBe('Analyze Answers');
+  });
+});

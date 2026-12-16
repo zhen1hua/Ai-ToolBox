@@ -461,15 +461,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
     listZhNames: () => ipcRenderer.invoke('agency:listZhNames'),
     previewAgent: (payload: { agentId: string }) => ipcRenderer.invoke('agency:previewAgent', payload),
     downloadBatch: (payload: { agentIds: string[] }) => ipcRenderer.invoke('agency:downloadBatch', payload),
-    getTranslation: (payload: { contentHash: string }) => ipcRenderer.invoke('agency:getTranslation', payload),
-    getTranslationByPrefix: (payload: { shaPrefix: string }) =>
+    getTranslation: (payload: { contentHash: string; sourceId?: string }) =>
+      ipcRenderer.invoke('agency:getTranslation', payload),
+    getTranslationByPrefix: (payload: { shaPrefix: string; sourceId?: string }) =>
       ipcRenderer.invoke('agency:getTranslationByPrefix', payload),
-    saveTranslation: (payload: { record: { contentHash: string } & Record<string, unknown> }) =>
-      ipcRenderer.invoke('agency:saveTranslation', payload),
-    listTranslationIndex: () => ipcRenderer.invoke('agency:listTranslationIndex'),
-    translationStats: () => ipcRenderer.invoke('agency:translationStats'),
-    pruneTranslations: () => ipcRenderer.invoke('agency:pruneTranslations'),
-    clearTranslations: () => ipcRenderer.invoke('agency:clearTranslations'),
+    saveTranslation: (payload: {
+      record: { contentHash: string } & Record<string, unknown>;
+      sourceId?: string;
+    }) => ipcRenderer.invoke('agency:saveTranslation', payload),
+    listTranslationIndex: (payload?: { sourceId?: string }) =>
+      ipcRenderer.invoke('agency:listTranslationIndex', payload),
+    translationStats: (payload?: { sourceId?: string }) =>
+      ipcRenderer.invoke('agency:translationStats', payload),
+    pruneTranslations: (payload?: { sourceId?: string }) =>
+      ipcRenderer.invoke('agency:pruneTranslations', payload),
+    clearTranslations: (payload?: { sourceId?: string }) =>
+      ipcRenderer.invoke('agency:clearTranslations', payload),
+    getAgentSourceSummary: (payload: { agentId: string; sourceId?: string }) =>
+      ipcRenderer.invoke('agency:getAgentSourceSummary', payload),
     readOverride: (payload: { agentId: string }) => ipcRenderer.invoke('agency:readOverride', payload),
     saveOverride: (payload: { agentId: string; content: string; description?: string }) =>
       ipcRenderer.invoke('agency:saveOverride', payload),

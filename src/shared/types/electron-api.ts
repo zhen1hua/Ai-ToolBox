@@ -554,34 +554,44 @@ export default interface ElectronApi {
       items: { agentId: string; ok: boolean; draft?: AgencyPromptDraft; error?: string }[]
       error?: string
     }>
-    /** 读已落盘的译文（按上游正文 blob SHA）；没有或损坏返回 null */
-    getTranslation: (payload: { contentHash: string }) => Promise<
+    /** 读已落盘的译文（按上游正文 blob SHA）；没有或损坏返回 null。
+     *  sourceId 可选：显式绑定来源目录，切源瞬间的在途请求不会读错目录 */
+    getTranslation: (payload: { contentHash: string; sourceId?: string }) => Promise<
       import('../agency-agents-translation').AgencyTranslationRecord | null
     >
     /** 按 blob 前缀读译文：提示词库只存了 12 位锚点，按前缀命中缓存文件 */
-    getTranslationByPrefix: (payload: { shaPrefix: string }) => Promise<
+    getTranslationByPrefix: (payload: { shaPrefix: string; sourceId?: string }) => Promise<
       import('../agency-agents-translation').AgencyTranslationRecord | null
     >
-    /** 增量写译文：非空字段才覆盖，标题与正文的先后顺序不影响结果 */
+    /** 增量写译文：非空字段才覆盖，标题与正文的先后顺序不影响结果。
+     *  sourceId 可选：落盘到发起请求时那份清单所属的来源目录 */
     saveTranslation: (payload: {
       record: Partial<import('../agency-agents-translation').AgencyTranslationRecord> & { contentHash: string }
+      sourceId?: string
     }) => Promise<import('../agency-agents-translation').AgencyTranslationRecord | null>
     /** 标题/简介索引：列表用，避免把全部正文读进内存 */
-    listTranslationIndex: () => Promise<
+    listTranslationIndex: (payload?: { sourceId?: string }) => Promise<
       import('../agency-agents-translation').AgencyTranslationIndex
     >
     /** 译文缓存占用与孤儿篇数（清单未加载时孤儿按 0 报） */
-    translationStats: () => Promise<
+    translationStats: (payload?: { sourceId?: string }) => Promise<
       import('../agency-agents-translation').AgencyTranslationCacheStats
     >
     /** 回收当前清单之外的译文；拿不到清单时返回 error 而不执行 */
-    pruneTranslations: () => Promise<
+    pruneTranslations: (payload?: { sourceId?: string }) => Promise<
       import('../agency-agents-translation').AgencyTranslationCleanupResult
     >
     /** 清空全部译文 */
-    clearTranslations: () => Promise<
+    clearTranslations: (payload?: { sourceId?: string }) => Promise<
       import('../agency-agents-translation').AgencyTranslationCleanupResult
     >
+    /** 简介缺失时的原文素材：有 frontmatter 简介给 description，没有给正文摘录 excerpt */
+    getAgentSourceSummary: (payload: { agentId: string; sourceId?: string }) => Promise<{
+      ok: boolean
+      description: string
+      excerpt: string
+      error?: string
+    }>
     /** 读某角色的本地副本（含版本历史）；没有或损坏返回 null */
     readOverride: (payload: { agentId: string }) => Promise<
       import('../agency-agents-override').AgencyOverrideRecord | null

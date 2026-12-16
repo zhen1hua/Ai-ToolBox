@@ -200,3 +200,53 @@ describe('「无需翻译」的跳过标记', () => {
     expect(mergeTranslationRecord(null, { contentHash: HASH, skippedAt: at }).skippedAt).toBe(at);
   });
 });
+
+describe('缺失简介：从原文摘录提炼', () => {
+  it('原文没有简介时，指令要求根据摘录写一两句且不编造', () => {
+    const prompt = buildAgentMetaTranslatePrompt('Analyze Answers', '', '# IDENTITY\nExtract key claims.');
+    expect(prompt).toContain('原文摘录');
+    expect(prompt).toContain('Extract key claims.');
+    expect(prompt).toContain('不编造');
+    expect(prompt).not.toContain('（空）');
+  });
+
+  it('原文有简介时仍按翻译处理，不进入摘录模式', () => {
+    const prompt = buildAgentMetaTranslatePrompt('Code Reviewer', 'Expert reviewer', 'irrelevant excerpt');
+    expect(prompt).toContain('逐句对应翻译');
+    expect(prompt).not.toContain('irrelevant excerpt');
+  });
+
+  it('标题被判无需翻译时，合格的中文简介仍然返回', () => {
+    const result = parseAgentMetaTranslation('{"title":"Academic Anthropologist","description":"田野观察。"}');
+    expect(result.ok).toBe(false);
+    expect(result.titleZh).toBe('');
+    expect(result.descriptionZh).toBe('田野观察。');
+  });
+
+  it('标题失败时，不含中文的简介也要丢掉', () => {
+    const result = parseAgentMetaTranslation('{"title":"Academic Anthropologist","description":"Field only."}');
+    expect(result.ok).toBe(false);
+    expect(result.descriptionZh).toBe('');
+  });
+
+  it('显式传入跳过标记时，即使同一次译出了标题也不清掉', () => {
+    const at = '2026-12-15T10:00:00.000Z';
+    const merged = mergeTranslationRecord(null, {
+      contentHash: HASH,
+      titleZh: '代码审查员',
+      descriptionZh: '',
+      skippedAt: at,
+    });
+    expect(merged.titleZh).toBe('代码审查员');
+    expect(merged.skippedAt).toBe(at);
+  });
+
+  it('简介译出（无标题）也会清掉旧跳过标记', () => {
+    const merged = mergeTranslationRecord(record({ skippedAt: '2026-12-15T10:00:00.000Z' }), {
+      contentHash: HASH,
+      descriptionZh: '田野观察。',
+    });
+    expect(merged.descriptionZh).toBe('田野观察。');
+    expect(merged.skippedAt).toBe('');
+  });
+});

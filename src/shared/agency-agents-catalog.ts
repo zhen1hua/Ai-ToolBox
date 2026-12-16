@@ -52,6 +52,11 @@ export interface AgencyCatalog {
   divisions: AgencyDivision[];
   agents: AgencyAgentEntry[];
   fetchedAt: string;
+  /**
+   * 这份清单属于哪个来源。仅 IPC 返回给渲染层时附带（方便译文按来源落盘），
+   * 不写进缓存文件：目录本身就决定了来源，落盘再存一份只会产生不一致。
+   */
+  sourceId?: string;
 }
 
 interface RawTreeEntry {

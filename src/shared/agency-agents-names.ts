@@ -129,9 +129,10 @@ export function mergeAgentZhNames(
       ...agent,
       nameZh: zh?.name ?? '',
       descriptionZh: zh?.description ?? '',
-      // 官方译名已经有时不再挂机器译文，避免界面上出现两个中文名
+      // 官方译名已经有时不再挂机器译文，避免界面上出现两个中文名；
+      // 简介分开判断：官方只有名字、没写简介时，AI 补齐的简介仍应显示
       titleZhAuto: zh?.name ? '' : (auto?.titleZh ?? ''),
-      descriptionZhAuto: zh?.name ? '' : (auto?.descriptionZh ?? ''),
+      descriptionZhAuto: zh?.description ? '' : (auto?.descriptionZh ?? ''),
     };
   });
 }

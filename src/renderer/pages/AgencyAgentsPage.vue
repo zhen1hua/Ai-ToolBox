@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NModal, NPopconfirm, NSpin, NSwitch, NTag } from 'naive-ui'
 import { Check, CloudDownload, Refresh, Search, Trash } from '@vicons/tabler'
@@ -24,6 +24,8 @@ const {
   zhNamesFailed,
   zhNamesLoading,
   translationIndex,
+  translationIndexLoading,
+  activeSourceId,
   applyTranslation,
   agentViews,
   hasCatalog,
@@ -101,6 +103,9 @@ onMounted(() => {
 
 /** 来源切换/刷新后：重新加载清单并复位筛选，让新来源的分类立即生效 */
 async function onSourceChanged() {
+  // 旧来源的后台队列与预览翻译立即停手：它们的在途响应不能回填到新来源的列表
+  preTranslate.stop()
+  resetTranslation()
   clearFilters()
   await loadCatalog()
   void loadImported()
@@ -157,11 +162,21 @@ const {
 const preTranslate = useAgencyPreTranslate({
   getCandidates: () => agentViews.value,
   getIndex: () => translationIndex.value,
+  // 保存固定写到清单所属来源目录；切源后旧队列立即停手
+  getSourceId: () => activeSourceId.value,
   onTranslated: (contentHash, patch) => applyTranslation(contentHash, patch),
 })
 
-/** 清单与官方中文名都就绪后再排队，避免拿英文名白翻一遍官方已收录的 */
-const canPreTranslate = computed(() => hasCatalog.value && !zhNamesLoading.value)
+/** 离开页面：停掉后台队列，避免切走标签后仍在旧来源目录上继续花钱、写串来源 */
+onUnmounted(() => {
+  preTranslate.stop()
+})
+
+/** 清单、官方中文名与已落盘译文都就绪后再排队，避免拿英文名白翻一遍官方已收录的，
+ *  也避免译文索引还没读到就把已翻过的当成没翻过重新请求 */
+const canPreTranslate = computed(
+  () => hasCatalog.value && !zhNamesLoading.value && !translationIndexLoading.value
+)
 watch(
   canPreTranslate,
   (ready) => { if (ready) preTranslate.start() },
@@ -223,7 +238,7 @@ async function openTranslationCache(): Promise<void> {
     return
   }
   try {
-    cacheStats.value = await agency.translationStats()
+    cacheStats.value = await agency.translationStats({ sourceId: activeSourceId.value })
   } catch {
     cacheMessage.value = t('agency.cache.readFailed')
   }
@@ -235,14 +250,14 @@ async function pruneTranslationCache(): Promise<void> {
   isCacheBusy.value = true
   cacheMessage.value = ''
   try {
-    const res = await agency.pruneTranslations()
+    const res = await agency.pruneTranslations({ sourceId: activeSourceId.value })
     if (res.error) cacheMessage.value = res.error
     else
       cacheMessage.value = t('agency.cache.pruned', {
         count: res.removed,
         size: formatAgentSize(res.bytes),
       })
-    cacheStats.value = await agency.translationStats()
+    cacheStats.value = await agency.translationStats({ sourceId: activeSourceId.value })
   } catch {
     cacheMessage.value = t('agency.cache.pruneFailed')
   } finally {
@@ -256,11 +271,11 @@ async function clearTranslationCache(): Promise<void> {
   isCacheBusy.value = true
   cacheMessage.value = ''
   try {
-    const res = await agency.clearTranslations()
+    const res = await agency.clearTranslations({ sourceId: activeSourceId.value })
     cacheMessage.value = res.error
       ? res.error
       : t('agency.cache.cleared', { count: res.removed, size: formatAgentSize(res.bytes) })
-    cacheStats.value = await agency.translationStats()
+    cacheStats.value = await agency.translationStats({ sourceId: activeSourceId.value })
   } catch {
     cacheMessage.value = t('agency.cache.clearFailed')
   } finally {

@@ -126,8 +126,11 @@ export function mergeTranslationRecord(
       : (patch.failedChunks ?? base.failedChunks),
     model: pick(patch.model, base.model),
     translatedAt: patch.translatedAt || base.translatedAt,
-    // 真的译出了标题就把跳过标记清掉；只有仍然没译出时才沿用跳过时间
-    skippedAt: patch.titleZh?.trim() ? '' : (patch.skippedAt ?? base.skippedAt),
+    // 显式传入的跳过标记优先（例如标题已译出、但简介仍没提炼出来）；
+    // 否则只要这次真的译出了标题或简介，旧跳过标记就作废；两者都没有时沿用旧值
+    skippedAt: patch.skippedAt !== undefined
+      ? String(patch.skippedAt ?? '')
+      : ((patch.titleZh?.trim() || patch.descriptionZh?.trim()) ? '' : base.skippedAt),
   };
 }
 
@@ -140,18 +143,42 @@ export function hasTranslationContent(record: AgencyTranslationRecord | null): b
 /**
  * 标题 + 简介的翻译指令。
  * 与正文分开请求的原因：标题要在弹窗打开时立刻显示，不能等几千字的正文译完。
+ *
+ * 简介有三种情况：
+ * - 原文有简介（如 agency-agents 的 frontmatter）：逐句翻译，不增不删；
+ * - 原文没有简介但给了摘录（如 Fabric / awesome-prompts）：让模型从摘录里提炼
+ *   一两句中文简介——这是「原本缺失的简介用 AI 补齐」，不是凭空编造；
+ * - 两者都没有：明确要求输出空串，避免模型自己发挥。
  */
-export function buildAgentMetaTranslatePrompt(name: string, description: string): string {
+export function buildAgentMetaTranslatePrompt(name: string, description: string, excerpt = ''): string {
   const desc = String(description ?? '').trim();
+  const source = String(excerpt ?? '').trim();
+  const nameLine = `名称：${String(name ?? '').trim()}`;
+  if (!desc && source) {
+    return `你是技术文档译者。把下面这个 AI 角色提示词的名称翻译成简体中文，并为其提炼一句中文简介。
+
+必须遵守：
+1. 只输出 JSON，形如 {"title":"...","description":"..."}，不要代码围栏、不要任何解释；
+2. title 是角色名称，简短、术语保持原文（如 API、LLM、React、CSS 不翻译）；
+3. 原文没有现成简介：请根据下面的原文摘录，用简体中文写一两句简介（不超过 60 字），只写摘录里明确体现的用途与能力，不编造摘录里没有的功能；
+4. 摘录里看不出用途时，description 输出空字符串。
+
+${nameLine}
+原文摘录：
+${source}`;
+  }
+  const descRule = desc
+    ? '3. description 逐句对应翻译原文简介，不增、不删、不概括；'
+    : '3. description 原样留空——原文没有任何可参考的简介，不要自行补写；';
   return `你是技术文档译者。把下面这个 AI 角色提示词的名称与简介翻译成简体中文。
 
 必须遵守：
 1. 只输出 JSON，形如 {"title":"...","description":"..."}，不要代码围栏、不要任何解释；
 2. title 是角色名称，简短、术语保持原文（如 API、LLM、React、CSS 不翻译）；
-3. description 逐句对应翻译，不增、不删、不概括；
+${descRule}
 4. 简介为空时，description 输出空字符串。
 
-名称：${String(name ?? '').trim()}
+${nameLine}
 简介：${desc || '（空）'}`;
 }
 
@@ -183,7 +210,10 @@ export function parseAgentMetaTranslation(raw: string): AgentMetaTranslation {
   }
 
   const titleZh = String(parsed.title ?? '').trim();
-  const descriptionZh = String(parsed.description ?? '').trim();
+  const rawDescription = String(parsed.description ?? '').trim();
+  // 简介先独立校验：标题被判「无需翻译」时，简介仍可能是有效的补齐结果，
+  // 必须原样保留给调用方落盘，不能因为标题不合格连带丢掉。
+  const descriptionZh = rawDescription && containsCjk(rawDescription) ? rawDescription : '';
 
   if (!titleZh) return { ok: false, titleZh: '', descriptionZh, reason: '标题为空' };
   // 判据是「标题里有没有中文」，而不是中文占比。
@@ -192,11 +222,6 @@ export function parseAgentMetaTranslation(raw: string): AgentMetaTranslation {
   if (!containsCjk(titleZh)) {
     return { ok: false, titleZh: '', descriptionZh, reason: '标题不含中文（疑似原样回吐）' };
   }
-  // 简介允许为空（上游本来就没写），写了就必须含中文且不夹带解释
-  if (descriptionZh && !containsCjk(descriptionZh)) {
-    return { ok: true, titleZh, descriptionZh: '', reason: '简介不含中文，已忽略' };
-  }
-
   return { ok: true, titleZh, descriptionZh };
 }
 

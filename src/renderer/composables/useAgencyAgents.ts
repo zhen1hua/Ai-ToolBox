@@ -90,7 +90,19 @@ export function useAgencyAgents() {
 
   // ─── 已落盘的 AI 译文索引（标题/简介） ─────────────────────────────────────
   // 按上游正文 blob SHA 索引，正文没改就一直命中；只读展示，不写回清单。
-  const translationIndex = ref<AgencyTranslationIndex>({});
+  const translationIndex = ref<AgencyTranslationIndex>({})
+  /**
+   * 当前清单所属的来源 id（由 listCatalog 附带返回）。
+   * 译文读写一律带上它：切源瞬间在途请求仍写回旧来源目录，不会串到新来源。
+   */
+  const activeSourceId = ref('agency-agents')
+  /** 译文索引是否仍在读取：没读到就开班会把已有译文当「没翻过」重翻一遍 */
+  const translationIndexLoading = ref(false)
+  /** 并发加载令牌：切源后旧请求的晚到响应直接丢弃，避免覆盖新来源状态 */
+  let catalogToken = 0
+  let zhNamesToken = 0
+  let translationIndexToken = 0
+  let overrideIndexToken = 0;
 
   /** 清单条目 + 官方中文名 + 本机 AI 译文 */
   const agentViews = computed<AgencyAgentView[]>(() => (
@@ -416,9 +428,13 @@ export function useAgencyAgents() {
   async function loadOverrideIndex(): Promise<void> {
     const api = window.electronAPI?.agency;
     if (!api?.listOverrideIndex) return;
+    const myToken = ++overrideIndexToken;
     try {
-      overrideIndex.value = await api.listOverrideIndex();
+      const index = await api.listOverrideIndex();
+      if (myToken !== overrideIndexToken) return;
+      overrideIndex.value = index ?? {};
     } catch {
+      if (myToken !== overrideIndexToken) return;
       overrideIndex.value = {};
     }
   }
@@ -688,27 +704,41 @@ export function useAgencyAgents() {
   async function loadZhNames(): Promise<void> {
     const api = window.electronAPI?.agency;
     if (!api?.listZhNames) return;
+    const myToken = ++zhNamesToken;
     zhNamesLoading.value = true;
     try {
       const res = await api.listZhNames();
+      if (myToken !== zhNamesToken) return;
       zhNames.value = res?.names ?? {};
       zhNamesFailed.value = !res?.ok;
     } catch {
+      if (myToken !== zhNamesToken) return;
       zhNames.value = {};
       zhNamesFailed.value = true;
     } finally {
-      zhNamesLoading.value = false;
+      if (myToken === zhNamesToken) zhNamesLoading.value = false;
     }
   }
 
-  /** 读已落盘的标题/简介译文；失败只是没有 AI 译名，不影响浏览 */
-  async function loadTranslationIndex(): Promise<void> {
+  /**
+   * 读已落盘的标题/简介译文；失败只是没有 AI 译名，不影响浏览。
+   * sourceId 显式指定来源目录：切源后旧请求的响应由令牌丢弃，
+   * 不会拿旧来源的索引覆盖新来源（那会让所有卡片瞬间变回英文）。
+   */
+  async function loadTranslationIndex(sourceId?: string): Promise<void> {
     const api = window.electronAPI?.agency;
     if (!api?.listTranslationIndex) return;
+    const myToken = ++translationIndexToken;
+    translationIndexLoading.value = true;
     try {
-      translationIndex.value = await api.listTranslationIndex();
+      const index = await api.listTranslationIndex(sourceId ? { sourceId } : undefined);
+      if (myToken !== translationIndexToken) return;
+      translationIndex.value = index ?? {};
     } catch {
+      if (myToken !== translationIndexToken) return;
       translationIndex.value = {};
+    } finally {
+      if (myToken === translationIndexToken) translationIndexLoading.value = false;
     }
   }
 
@@ -722,12 +752,18 @@ export function useAgencyAgents() {
   ): void {
     const hash = contentHash.toLowerCase();
     const previous = translationIndex.value[hash];
+    // 与主进程 mergeTranslationRecord 同一套语义：显式传了 skippedAt 以它为准；
+    // 否则这次真的译出了标题或简介就清掉旧跳过标记，两者都没有才沿用
+    const produced = Boolean(patch.titleZh || patch.descriptionZh);
+    const skippedAt = patch.skippedAt !== undefined
+      ? patch.skippedAt
+      : (produced ? '' : (previous?.skippedAt ?? ''));
     translationIndex.value = {
       ...translationIndex.value,
       [hash]: {
         titleZh: patch.titleZh || previous?.titleZh || '',
         descriptionZh: patch.descriptionZh || previous?.descriptionZh || '',
-        skippedAt: patch.skippedAt ?? previous?.skippedAt ?? '',
+        skippedAt,
       },
     };
   }
@@ -739,20 +775,27 @@ export function useAgencyAgents() {
       error.value = t('agency.notice.unsupported');
       return;
     }
+    const myToken = ++catalogToken;
     isLoading.value = true;
     error.value = '';
     try {
-      catalog.value = await api.listCatalog();
-      if (!catalog.value) notice.value = t('agency.notice.noCatalog');
-      // 不 await：中文名与已落盘译文晚到就让卡片先显示英文名，到了自动换成中文
+      const loaded = await api.listCatalog();
+      // 切源竞态：旧请求晚到直接丢弃，不能覆盖新来源的清单与来源 id
+      if (myToken !== catalogToken) return;
+      catalog.value = loaded;
+      if (loaded?.sourceId) activeSourceId.value = loaded.sourceId;
+      if (!loaded) notice.value = t('agency.notice.noCatalog');
+      // 不 await：中文名与已落盘译文晚到就让卡片先显示英文名，到了自动换成中文。
+      // 每次加载都带令牌：旧响应不会把新来源的索引/中文名盖掉
       void loadZhNames();
-      void loadTranslationIndex();
+      void loadTranslationIndex(activeSourceId.value);
       // 本地副本的「已改」角标同理，晚到不影响先浏览
       void loadOverrideIndex();
     } catch (e) {
+      if (myToken !== catalogToken) return;
       error.value = e instanceof Error ? e.message : t('agency.notice.readFailed');
     } finally {
-      isLoading.value = false;
+      if (myToken === catalogToken) isLoading.value = false;
     }
   }
 
@@ -760,6 +803,7 @@ export function useAgencyAgents() {
   async function refreshCatalog(): Promise<void> {
     const api = window.electronAPI?.agency;
     if (!api) return;
+    const myToken = ++catalogToken;
     const token = await readGithubToken();
     isRefreshing.value = true;
     error.value = '';
@@ -767,9 +811,12 @@ export function useAgencyAgents() {
     try {
       // 新清单对应新的 commitSha，旧中文名表可能对不上新文件名，先清空再重拉
       zhNames.value = {};
-      catalog.value = await api.refreshCatalog(token || undefined);
+      const refreshed = await api.refreshCatalog(token || undefined);
+      if (myToken !== catalogToken) return;
+      catalog.value = refreshed;
+      if (refreshed?.sourceId) activeSourceId.value = refreshed.sourceId;
       void loadZhNames();
-      void loadTranslationIndex();
+      void loadTranslationIndex(activeSourceId.value);
       void loadOverrideIndex();
       notice.value = t('agency.notice.refreshed', { count: catalog.value.agents.length });
       if (
@@ -779,9 +826,10 @@ export function useAgencyAgents() {
         activeDivision.value = AGENCY_ALL_DIVISIONS;
       }
     } catch (e) {
+      if (myToken !== catalogToken) return;
       error.value = e instanceof Error ? e.message : t('agency.notice.refreshFailed');
     } finally {
-      isRefreshing.value = false;
+      if (myToken === catalogToken) isRefreshing.value = false;
     }
   }
 
@@ -817,6 +865,8 @@ export function useAgencyAgents() {
     zhNamesFailed,
     zhNamesLoading,
     translationIndex,
+    translationIndexLoading,
+    activeSourceId,
     loadTranslationIndex,
     applyTranslation,
     groups,

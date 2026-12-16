@@ -12,8 +12,10 @@ import { zhNamesRawUrl } from '@shared/agency-agents-catalog';
 import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
 import {
   buildPromptDraft,
+  extractAgentSourceSummary,
   parseAgentDocument,
   type AgencyPromptDraft,
+  type AgentSourceSummary,
   type AgentZhNames,
 } from '@shared/agency-agents-agent';
 import { AGENCY_AGENT_MAX_BYTES } from '@shared/agency-agents-source';
@@ -129,4 +131,60 @@ export async function loadZhNames(
 /** 仅供单测：清空中文名缓存，避免用例间互相污染 */
 export function resetZhNamesCacheForTest(): void {
   zhCache = null;
+}
+
+/** 原文摘要下载结果：ok=false 时 error 说明原因，不抛异常给 IPC 层 */
+export interface DownloadedSourceSummary extends AgentSourceSummary {
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * 摘要缓存：卡片后台补简介时对同一条只下载一次正文（列表滚动/重开页面不重复抓）。
+ * 走内存即可——进程重启重抓一次的成本远小于落盘维护一套失效逻辑。
+ */
+const SUMMARY_CACHE_LIMIT = 512;
+const summaryCache = new Map<string, AgentSourceSummary>();
+
+/** 仅供单测：清空摘要缓存 */
+export function resetAgentSummaryCacheForTest(): void {
+  summaryCache.clear();
+}
+
+/**
+ * 下载单篇正文并提取简介素材（不解析成草稿、不入库）。
+ * 用途：列表卡片的简介原本缺失时，先拿到原文（frontmatter 简介或首段摘录）再交给模型。
+ */
+export async function downloadAgentSourceSummary(
+  entry: AgencyAgentEntry,
+  fetchFn: RemoteFetcher
+): Promise<DownloadedSourceSummary> {
+  const key = String(entry.blobSha ?? '').toLowerCase();
+  if (key) {
+    const cached = summaryCache.get(key);
+    if (cached) return { ok: true, ...cached };
+  }
+  if (Number(entry.size) > AGENCY_AGENT_MAX_BYTES) {
+    return {
+      ok: false,
+      description: '',
+      excerpt: '',
+      error: `正文超过 ${AGENCY_AGENT_MAX_BYTES} 字节上限，跳过`,
+    };
+  }
+  let raw: string;
+  try {
+    raw = await fetchFn(entry.sourceUrl, { maxBytes: AGENCY_AGENT_MAX_BYTES });
+  } catch (e) {
+    return { ok: false, description: '', excerpt: '', error: e instanceof Error ? e.message : '下载失败' };
+  }
+  const summary = extractAgentSourceSummary(raw);
+  if (key) {
+    if (summaryCache.size >= SUMMARY_CACHE_LIMIT) {
+      const oldest = summaryCache.keys().next().value;
+      if (oldest !== undefined) summaryCache.delete(oldest);
+    }
+    summaryCache.set(key, summary);
+  }
+  return { ok: true, ...summary };
 }

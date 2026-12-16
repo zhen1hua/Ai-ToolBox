@@ -9,7 +9,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   downloadAgentDraft,
   downloadAgentDrafts,
+  downloadAgentSourceSummary,
   loadZhNames,
+  resetAgentSummaryCacheForTest,
   resetZhNamesCacheForTest,
   type RemoteFetcher,
 } from '@main/electron/agency-agent-service';
@@ -136,5 +138,41 @@ describe('agency-agents 下载编排', () => {
     };
     const failed = await loadZhNames(COMMIT_SHA, badFetcher);
     expect(failed).toEqual({});
+  });
+});
+
+describe('缺失简介的原文素材下载', () => {
+  beforeEach(() => resetAgentSummaryCacheForTest());
+
+  it('有 frontmatter 简介时返回简介，同一条只下载一次', async () => {
+    let calls = 0;
+    const fetcher: RemoteFetcher = async () => {
+      calls += 1;
+      return EN_DOC;
+    };
+    const first = await downloadAgentSourceSummary(entry(), fetcher);
+    expect(first.ok).toBe(true);
+    expect(first.description).toBe('Expert code reviewer');
+    expect(first.excerpt).toBe('');
+    const second = await downloadAgentSourceSummary(entry(), fetcher);
+    expect(second.ok).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  it('没有 frontmatter 简介时返回正文摘录', async () => {
+    const raw = '# IDENTITY\n\nReview pull requests for security issues.\n';
+    const res = await downloadAgentSourceSummary(entry({ blobSha: 'e'.repeat(40) }), async () => raw);
+    expect(res.ok).toBe(true);
+    expect(res.description).toBe('');
+    expect(res.excerpt).toContain('Review pull requests for security issues.');
+    expect(res.excerpt).not.toContain('# IDENTITY');
+  });
+
+  it('下载失败返回 ok=false，不抛异常', async () => {
+    const res = await downloadAgentSourceSummary(entry({ blobSha: 'f'.repeat(40) }), async () => {
+      throw new Error('HTTP 404：/x');
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('404');
   });
 });

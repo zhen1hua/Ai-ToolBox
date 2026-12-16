@@ -159,6 +159,55 @@ export function parseAgentDocument(
 }
 
 /**
+ * 原文摘要（给「缺失简介用 AI 补齐」用）：
+ * - description 是 frontmatter 里写好的英文简介，原文有就直接翻译它；
+ * - excerpt 是原文没有简介时喂给模型的摘录，让模型据此提炼中文简介，避免凭空编造。
+ */
+export interface AgentSourceSummary {
+  description: string;
+  excerpt: string;
+}
+
+/** 摘录字符上限：够模型概括用途，又不至于把整篇正文塞进一次短请求 */
+export const AGENT_SOURCE_EXCERPT_MAX_CHARS = 600;
+
+/** 把 Markdown 正文压成一段纯文本摘录：去标题、代码块、注释、链接与强调符号 */
+function buildSourceExcerpt(content: string, maxChars: number): string {
+  const text = String(content ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s.*$/gm, ' ')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/^\s*[-=*_]{3,}\s*$/gm, ' ')
+    .replace(/[*`~]+/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
+    .trim();
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars).trim()}…`;
+}
+
+/**
+ * 从原文（含 frontmatter）提取简介素材。
+ * 有 frontmatter 简介就只给简介；没有才从正文首段摘录。
+ */
+export function extractAgentSourceSummary(
+  raw: string,
+  maxChars: number = AGENT_SOURCE_EXCERPT_MAX_CHARS
+): AgentSourceSummary {
+  const { frontmatter: fmRaw, content } = splitAgentDocument(raw);
+  const description = parseAgentFrontmatter(fmRaw).description.trim();
+  return {
+    description,
+    excerpt: description ? '' : buildSourceExcerpt(content, maxChars),
+  };
+}
+
+/**
  * 由解析结果构造入库草稿。
  * - 标题/描述取中文展示字段（未命中回落英文），只影响展示；
  * - content 永远是权威正文；

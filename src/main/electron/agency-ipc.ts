@@ -8,12 +8,13 @@
  * - agency:listZhNames     拉取上游中文名表（按清单 commitSha 缓存于内存），失败返回空表
  * - agency:previewAgent    按 blob 下载单篇并返回草稿，**不入库**（单篇预览后由用户确认）
  * - agency:downloadBatch   批量下载并返回草稿，**不入库**（批量导入跳过预览）
- * - agency:getTranslation     读某篇已落盘的译文（标题/简介/正文）
- * - agency:saveTranslation    增量写译文（标题与正文分开请求，非空才覆盖）
+ * - agency:getTranslation     读某篇落盘的译文（标题/简介/正文）；支持显式 sourceId 固定来源目录
+ * - agency:saveTranslation    增量写译文（标题与正文分开请求，非空才覆盖）；同样支持 sourceId
  * - agency:listTranslationIndex  只读标题/简介索引，供列表把所有卡片铺成中文
  * - agency:translationStats   译文缓存占用与孤儿篇数
  * - agency:pruneTranslations  回收当前清单之外的译文（清单为空时拒绝执行）
  * - agency:clearTranslations  清空全部译文
+ * - agency:getAgentSourceSummary  读原文素材（frontmatter 简介或正文摘录），用于补齐缺失简介
  * - agency:readOverride / saveOverride / restoreOverride / clearOverride / listOverrideIndex
  *   本地副本：角色正文的本机修改与版本历史，上游原文不动
  *
@@ -47,16 +48,18 @@ import {
   readTranslationIndex,
   saveTranslation,
 } from './agency-translation-cache';
+import { ProjectBackupConfigStore } from '../project-backup/config';
+import { readActiveSourceId, readSources, sourceCacheDir } from './prompt-source-store';
+import { ensureActiveSourceApplied } from './sources-ipc';
+import { SOURCE_ID_RE } from '@shared/prompt-sources';
 import {
   downloadAgentDraft,
   downloadAgentDrafts,
+  downloadAgentSourceSummary,
   loadZhNames,
   type DownloadedAgent,
   type DownloadBatchResult,
 } from './agency-agent-service';
-import { ProjectBackupConfigStore } from '../project-backup/config';
-import { readActiveSourceId } from './prompt-source-store';
-import { ensureActiveSourceApplied } from './sources-ipc';
 import {
   clearOverride,
   listOverrideIndex,
@@ -112,26 +115,76 @@ async function resolveGithubToken(v: unknown): Promise<string | undefined> {
 }
 
 /** 所有 agency handler 共用：确保活动来源目录已应用后再读缓存 */
-async function readActiveCatalog() {
+async function readActiveCatalogWithSource(): Promise<{ catalog: AgencyCatalog; sourceId: string } | null> {
   await ensureActiveSourceApplied();
-  const catalog = await readCatalog();
-  if (catalog) return catalog;
+  const sourceId = await readActiveSourceId();
+  // 按刚读到的 sourceId 固定目录：两次 await 之间用户可能切源，
+  // 若用默认目录（跟随覆盖）会拿到「新来源的清单 + 旧来源的 id」这种错配
+  const catalog = await readCatalog(sourceCacheDir(sourceId));
+  if (catalog) return { catalog, sourceId };
   // 旧版多来源包把清单写成 catalog.json；读到后回写为新文件名，
   // 用户升级后无需重新刷新就能看到之前拉取的列表。
-  const sourceId = await readActiveSourceId();
   if (sourceId === 'agency-agents') return null;
   try {
     const { readSourceCatalog, writeSourceCatalog } = await import('./prompt-source-store');
     const legacy = await readSourceCatalog(sourceId);
     if (legacy) await writeSourceCatalog(sourceId, legacy);
-    return legacy;
+    return legacy ? { catalog: legacy, sourceId } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readActiveCatalog(): Promise<AgencyCatalog | null> {
+  return (await readActiveCatalogWithSource())?.catalog ?? null;
+}
+
+/**
+ * 渲染层显式传入的 sourceId → 该来源的缓存目录。
+ * 合法性校验挡掉路径穿越；缺省或非法返回 undefined，调用方沿用「活动来源」目录。
+ */
+function cacheDirOf(sourceId: unknown): string | undefined {
+  if (typeof sourceId !== 'string' || !SOURCE_ID_RE.test(sourceId)) return undefined;
+  try {
+    return sourceCacheDir(sourceId);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 译文链路统一入口：返回一个**确定的**目录（不留在后续 await 里再读默认值）。
+ * 显式 sourceId 优先；缺省才解析活动来源，并在入口一次取定——
+ * 切源瞬间在途的读写因此不会中途换目录。
+ */
+async function resolveCacheDir(sourceId: unknown): Promise<string> {
+  const explicit = cacheDirOf(sourceId);
+  if (explicit) return explicit;
+  await ensureActiveSourceApplied();
+  return sourceCacheDir(await readActiveSourceId());
+}
+
+/** 按来源取清单：显式传了 sourceId 就固定读那个源，避免切源竞态读错目录 */
+async function catalogForSourceId(sourceId: unknown): Promise<AgencyCatalog | null> {
+  const dir = cacheDirOf(sourceId);
+  if (!dir) return readActiveCatalog();
+  const catalog = await readCatalog(dir);
+  if (catalog) return catalog;
+  try {
+    const { readSourceCatalog } = await import('./prompt-source-store');
+    return await readSourceCatalog(String(sourceId));
   } catch {
     return null;
   }
 }
 
 export function registerAgencyIpcHandlers(): void {
-  ipcMain.handle('agency:listCatalog', async () => readActiveCatalog());
+  // 附带 sourceId：渲染层据此把译文读写固定到这份清单所属的来源目录，
+  // 切源时在途请求不会把译文写进新来源目录（旧实现靠「当前活动来源」推断，必错）
+  ipcMain.handle('agency:listCatalog', async () => {
+    const snapshot = await readActiveCatalogWithSource();
+    return snapshot ? { ...snapshot.catalog, sourceId: snapshot.sourceId } : null;
+  });
 
   ipcMain.handle('agency:checkUpdates', async (_event, token?: unknown): Promise<CheckUpdatesResult> => {
     const local = await readActiveCatalog();
@@ -194,7 +247,7 @@ export function registerAgencyIpcHandlers(): void {
         githubToken
       );
       if (!result.ok || !result.catalog) throw new Error(result.error ?? '刷新失败');
-      return result.catalog;
+      return { ...result.catalog, sourceId };
     }
 
     // 原生来源保留 ETag 条件请求的省配额逻辑
@@ -207,8 +260,10 @@ export function registerAgencyIpcHandlers(): void {
       ...buildCatalog(treeRaw, divisionsRaw, latest.sha),
       commitEtag: latest.etag || undefined,
     };
-    await writeCatalog(catalog);
-    return catalog;
+    // 写回时固定 agency-agents 自己的目录：刷新期间用户切源的话，
+    // 默认目录会跟着覆盖走到新来源，把原生清单写进别的来源目录
+    await writeCatalog(catalog, sourceCacheDir('agency-agents'));
+    return { ...catalog, sourceId: 'agency-agents' };
   });
 
   ipcMain.handle('agency:clearCatalog', async () => clearCatalog());
@@ -275,23 +330,48 @@ export function registerAgencyIpcHandlers(): void {
     }
   );
 
-  // 译文：只存不给网络，渲染层负责调模型、主进程只做落盘与读取
+  // 译文：只存不给网络，渲染层负责调模型、主进程只做落盘与读取。
+  // 所有读写都接受显式 sourceId 并固定到该来源目录：切源瞬间到达的在途请求
+  // 若按「当前活动来源」落盘，就会把旧来源的译文写进新来源目录（表现为切回来译文全丢）。
   ipcMain.handle(
     'agency:getTranslation',
-    async (_event, payload: { contentHash?: unknown }): Promise<AgencyTranslationRecord | null> => {
+    async (
+      _event,
+      payload: { contentHash?: unknown; sourceId?: unknown }
+    ): Promise<AgencyTranslationRecord | null> => {
       const contentHash = typeof payload?.contentHash === 'string' ? payload.contentHash : '';
       if (!contentHash) return null;
-      return readTranslation(contentHash);
+      return readTranslation(contentHash, await resolveCacheDir(payload?.sourceId));
     }
   );
 
   // 提示词库的编辑页按 `blob:` 锚点前缀读译文：库里只存了 12 位前缀，没有完整 SHA
   ipcMain.handle(
     'agency:getTranslationByPrefix',
-    async (_event, payload: { shaPrefix?: unknown }): Promise<AgencyTranslationRecord | null> => {
+    async (
+      _event,
+      payload: { shaPrefix?: unknown; sourceId?: unknown }
+    ): Promise<AgencyTranslationRecord | null> => {
       const shaPrefix = typeof payload?.shaPrefix === 'string' ? payload.shaPrefix : '';
       if (!shaPrefix) return null;
-      return readTranslationByPrefix(shaPrefix);
+      const explicitDir = cacheDirOf(payload?.sourceId);
+      if (explicitDir) return readTranslationByPrefix(shaPrefix, explicitDir);
+      const activeDir = await resolveCacheDir(undefined);
+      const hit = await readTranslationByPrefix(shaPrefix, activeDir);
+      if (hit) return hit;
+      // 旧版本切源竞态会把译文写进别的来源目录；按前缀逐源兜底找回，
+      // 已翻过的正文不会因为当年落错目录就永远显示「没翻过」
+      try {
+        for (const source of await readSources()) {
+          const otherDir = sourceCacheDir(source.id);
+          if (otherDir === activeDir) continue;
+          const found = await readTranslationByPrefix(shaPrefix, otherDir);
+          if (found) return found;
+        }
+      } catch {
+        // 兜底查找失败按未命中处理
+      }
+      return null;
     }
   );
 
@@ -299,16 +379,19 @@ export function registerAgencyIpcHandlers(): void {
     'agency:saveTranslation',
     async (
       _event,
-      payload: { record?: Partial<AgencyTranslationRecord> & { contentHash?: unknown } }
+      payload: {
+        record?: Partial<AgencyTranslationRecord> & { contentHash?: unknown };
+        sourceId?: unknown;
+      }
     ): Promise<AgencyTranslationRecord | null> => {
       const record = payload?.record;
       const contentHash = typeof record?.contentHash === 'string' ? record.contentHash : '';
       if (!record || !contentHash) return null;
       try {
-        // 译文按来源分目录存：必须先落到当前来源目录，
-        // 否则切源后写进旧目录，读取时永远命中不了，表现为「每次打开都重翻」。
-        await ensureActiveSourceApplied();
-        return await saveTranslation({ ...record, contentHash });
+        // 译文按来源分目录存：显式 sourceId 优先，落盘目录由请求发起时那份清单决定，
+        // 与请求到达时用户切到了哪个来源无关。
+        const dir = await resolveCacheDir(payload?.sourceId);
+        return await saveTranslation({ ...record, contentHash }, dir);
       } catch {
         // 落盘失败不该打断阅读：调用方继续用内存里的译文，下次再尝试写
         return null;
@@ -316,30 +399,51 @@ export function registerAgencyIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('agency:listTranslationIndex', async () => {
-    // 同样要等目录就位：首屏早于启动时的来源恢复完成就会读错目录，
-    // 索引读成空 → 界面把所有条目当没翻过，每次打开都重新排一遍。
-    await ensureActiveSourceApplied();
-    return readTranslationIndex();
+  ipcMain.handle('agency:listTranslationIndex', async (_event, payload?: { sourceId?: unknown }) => {
+    // 显式 sourceId 读对应来源目录；缺省才回落活动来源
+    return readTranslationIndex(await resolveCacheDir(payload?.sourceId));
   });
 
-  // 译文缓存回收：清单刷新后旧 blob 的译文再也不会被命中，只会白占磁盘
-  ipcMain.handle('agency:translationStats', async () => {
-    const keep = await currentBlobShas();
-    return inspectTranslations(keep);
+  // 译文缓存回收：清单刷新后旧 blob 的译文再也不会被命中，只会白占磁盘。
+  // 目录与清单都按同一个 sourceId 固定，切源瞬间不会统计/删除到别的来源
+  ipcMain.handle('agency:translationStats', async (_event, payload?: { sourceId?: unknown }) => {
+    const dir = await resolveCacheDir(payload?.sourceId);
+    const keep = await currentBlobShas(payload?.sourceId);
+    return inspectTranslations(keep, dir);
   });
 
-  ipcMain.handle('agency:pruneTranslations', async () => {
-    const keep = await currentBlobShas();
+  ipcMain.handle('agency:pruneTranslations', async (_event, payload?: { sourceId?: unknown }) => {
+    const dir = await resolveCacheDir(payload?.sourceId);
+    const keep = await currentBlobShas(payload?.sourceId);
     if (keep.length === 0) return { removed: 0, bytes: 0, error: '请先刷新角色清单' };
     try {
-      return await pruneTranslations(keep);
+      return await pruneTranslations(keep, dir);
     } catch {
       return { removed: 0, bytes: 0, error: '清理失败，请稍后重试' };
     }
   });
 
-  ipcMain.handle('agency:clearTranslations', async () => clearTranslationsReport());
+  ipcMain.handle('agency:clearTranslations', async (_event, payload?: { sourceId?: unknown }) => (
+    clearTranslationsReport(await resolveCacheDir(payload?.sourceId))
+  ));
+
+  // 列表卡片简介缺失时的原文素材：有 frontmatter 简介给简介，没有给正文首段摘录。
+  // 只读原文、不入库；模型调用仍在渲染层（与后台预翻译同一队列）。
+  ipcMain.handle(
+    'agency:getAgentSourceSummary',
+    async (
+      _event,
+      payload: { agentId?: unknown; sourceId?: unknown }
+    ): Promise<{ ok: boolean; description: string; excerpt: string; error?: string }> => {
+      const agentId = typeof payload?.agentId === 'string' ? payload.agentId : '';
+      if (!agentId) return { ok: false, description: '', excerpt: '', error: '缺少角色 id' };
+      const catalog = await catalogForSourceId(payload?.sourceId);
+      if (!catalog) return { ok: false, description: '', excerpt: '', error: '请先刷新清单' };
+      const entry = findEntry(catalog, agentId);
+      if (!entry) return { ok: false, description: '', excerpt: '', error: '清单中找不到该角色' };
+      return downloadAgentSourceSummary(entry, fetchRemoteContent);
+    }
+  );
 
   // ── 本地副本：角色正文的本机修改与版本历史 ──────────────────────────────
   // 上游清单只读，用户改的是本机一份覆盖副本；所有读写都落在当前来源目录，
@@ -412,8 +516,8 @@ export function registerAgencyIpcHandlers(): void {
  * 当前清单里所有角色正文的 blob SHA。
  * 拿不到清单就返回空数组——各调用方自己决定空数组是「不允许删」还是「不统计孤儿」。
  */
-async function currentBlobShas(): Promise<string[]> {
-  const catalog = await readActiveCatalog();
+async function currentBlobShas(sourceId?: unknown): Promise<string[]> {
+  const catalog = await catalogForSourceId(sourceId);
   if (!catalog || !Array.isArray(catalog.agents)) return [];
   return catalog.agents.map((agent) => String(agent.blobSha ?? '')).filter((sha) => sha.length > 0);
 }
