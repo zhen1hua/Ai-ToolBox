@@ -9,18 +9,22 @@
  * 请求里补一句简介；原文有 frontmatter 简介就翻译它，没有（Fabric / awesome-prompts）
  * 就让主进程取正文首段摘录、模型据此提炼——不编造原文没有的东西。
  *
+ * 后台语义：队列按来源常驻在模块级注册表里，不跟页面实例同生共死——
+ * - 切到其它页面 / 窗口最小化不取消、不暂停，回来看到的是继续后的进度；
+ * - 切来源时旧来源的队列继续按自己的清单快照跑完并写回旧来源目录，
+ *   新来源另起一条队列，互不串台；
+ * - 单轮预算用尽或连续失败停下后，重新进页面不自动从头再翻，等用户点「继续 / 重试」。
+ *
  * 约束：
- * - 严格串行 + 每条之间留间隔，避免同时打几十个请求把模型接口打满；
- * - 只用 requestIdleCallback 起步，用户正在滚动/点击时让路；
+ * - 每个来源内严格串行 + 每条之间留间隔，避免同时打几十个请求把模型接口打满；
+ * - 只用 setTimeout 起步，用户正在滚动/点击时让路；
  * - 连续失败立即停（多半是没配模型或额度用尽），不空转 168 次；
- * - 打开预览时暂停：正文翻译优先级更高，不和它抢带宽；
- * - 窗口不可见时暂停：用户看不见结果，继续跑只是白花额度；
+ * - 打开预览时暂停：正文翻译优先级更高，不和它抢带宽；离开页面自动放开；
  * - 单轮有预算上限：一次最多翻 PRE_TRANSLATE_BUDGET 条，翻满就停等用户点继续，
  *   避免刚打开应用就把整库 268 条一次性请求完；
- * - 绑定来源：每条保存都带上队列启动时的 sourceId，落盘目录由它决定；
- *   切源后旧队列立即停手，不会把旧来源的译文写进新来源目录。
+ * - 绑定来源：每条保存都带队列所属 sourceId，落盘目录由它决定。
  */
-import { computed, getCurrentInstance, onMounted, onUnmounted, ref } from 'vue';
+import { computed, getCurrentInstance, onUnmounted, ref, shallowRef, type Ref } from 'vue';
 import type { AgencyAgentView } from '@shared/agency-agents-names';
 import {
   buildAgentMetaTranslatePrompt,
@@ -73,12 +77,13 @@ interface PreTranslateOptions {
   getIndex: () => AgencyTranslationIndex;
   /**
    * 当前清单所属来源 id。
-   * 保存译文时固定写到这个来源目录；运行中返回值变化（用户切源）则立即停手。
+   * 队列按来源独立注册、保存固定写到该来源目录，不依赖主进程的「当前活动来源」。
    */
   getSourceId?: () => string;
   /**
    * 翻好一条就回调：调用方更新索引，列表立刻变中文。
    * 判为「无需翻译」时带 skippedAt 回调，让内存索引也记住，本轮之后不再排队。
+   * 页面卸载或切来源后该回调自动解绑，不会污染别的来源的视图。
    */
   onTranslated: (
     contentHash: string,
@@ -111,7 +116,14 @@ function alreadyChinese(text: string): boolean {
 }
 
 /** 暂停来源：同一个队列可能被多个来源同时按住，必须都放开才继续 */
-type PauseReason = 'dialog' | 'hidden' | 'manual';
+type PauseReason = 'dialog' | 'manual';
+
+interface TranslatedPatch {
+  titleZh: string;
+  descriptionZh: string;
+  skippedAt?: string;
+}
+type TranslatedListener = (contentHash: string, patch: TranslatedPatch) => void;
 
 /** 译文落盘：带上队列所属来源，主进程据此把文件写进对应来源目录 */
 async function persistTranslation(
@@ -145,11 +157,22 @@ async function readSourceSummary(
   }
 }
 
-export function useAgencyPreTranslate(options: PreTranslateOptions) {
+interface RunInputs {
+  candidates: readonly AgencyAgentView[];
+  index: AgencyTranslationIndex;
+  gapMs: number;
+  budget: number;
+  /** true = 用户点了「继续 / 重试」：忽略上一轮的预算用尽 / 停因；false = 页面进入时的自动排队 */
+  force: boolean;
+}
+
+/**
+ * 单个来源的后台翻译队列。
+ * 状态用 ref 存：页面重新挂载后仍读到同一份进行中的进度，而不是从 0 重来。
+ */
+function createTask(sourceId: string) {
   const isRunning = ref(false);
   const isPaused = ref(false);
-  /** 用户开关：关掉后不再排新队列，正在跑的立即停 */
-  const enabled = ref(readEnabledPreference());
   /** 本轮排队总数与已完成数，界面用来显示「后台翻译 12/30」 */
   const total = ref(0);
   const done = ref(0);
@@ -163,24 +186,37 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
   const budgetReached = ref(false);
   /** 预算用完时还剩多少条没翻 */
   const budgetRest = ref(0);
+  const remaining = computed(() => Math.max(0, total.value - done.value));
 
   let stopped = true;
   /**
-   * 运行令牌：stop/start 之后旧循环即使从 await 里醒来，
+   * 运行令牌：stop/重开之后旧循环即使从 await 里醒来，
    * 也能凭它与当前令牌不等而认出自己已作废，绝不和新循环并跑或回写状态。
    */
   let runToken = 0;
   /** 暂停中的来源集合，空集合等于没暂停 */
   const pauseReasons = new Set<PauseReason>();
+  /** 暂停等待者：resume/stop 立即唤醒，不靠轮询 */
+  let pauseWaiters: (() => void)[] = [];
+  /** 界面回调集合：页面卸载/切走后解绑，队列本身照常继续 */
+  const listeners = new Set<TranslatedListener>();
   /**
    * 本轮已经处理过的角色（成功或失败都算）。
    * 不能只靠外部索引判断「翻过了」：调用方若不回写，同一角色会被无限重翻。
    */
   let handled = new Set<string>();
+  /** 本轮清单快照：页面卸载后队列仍能靠它跑完，不依赖页面的响应式状态 */
+  let candidates: AgencyAgentView[] = [];
+  /** 本轮本地索引副本：随每条落盘更新，用于判断是否还需要翻 */
+  let index: AgencyTranslationIndex = {};
+  let gapMs = PRE_TRANSLATE_GAP_MS;
+  let budget = PRE_TRANSLATE_BUDGET;
 
-  const remaining = computed(() => Math.max(0, total.value - done.value));
-  /** 实际生效的预算：外层传 0 或负数表示不限 */
-  const budget = options.budget ?? PRE_TRANSLATE_BUDGET;
+  function wakePauseWaiters(): void {
+    const waiters = pauseWaiters;
+    pauseWaiters = [];
+    for (const wake of waiters) wake();
+  }
 
   function pause(reason: PauseReason = 'dialog'): void {
     pauseReasons.add(reason);
@@ -190,15 +226,17 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
   function resume(reason: PauseReason = 'dialog'): void {
     pauseReasons.delete(reason);
     isPaused.value = pauseReasons.size > 0;
+    wakePauseWaiters();
   }
 
   function stop(): void {
     stopped = true;
-    // 令牌自增：在途的那一轮就算已经过了 shouldStop，回来也认得出自己作废了
+    // 令牌自增：在途的那一轮就算已经过了检查，回来也认得出自己作废了
     runToken += 1;
     isRunning.value = false;
     pauseReasons.clear();
     isPaused.value = false;
+    wakePauseWaiters();
   }
 
   /** 清掉停因/预算状态：新一轮开始前调用 */
@@ -212,7 +250,6 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
 
   /** 这条角色的译文索引项（键统一小写，兼容大小写不一致的旧数据） */
   function cachedOf(agent: AgencyAgentView) {
-    const index = options.getIndex();
     return index[agent.blobSha] ?? index[String(agent.blobSha).toLowerCase()];
   }
 
@@ -240,7 +277,7 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
 
   /** 当前还需要处理的条目（缺标题或缺简介）；本轮已处理过的不再排 */
   function pendingCandidates(): AgencyAgentView[] {
-    return options.getCandidates().filter((agent) => {
+    return candidates.filter((agent) => {
       if (handled.has(agent.blobSha)) return false;
       return needsTitle(agent) || needsDescription(agent);
     });
@@ -252,24 +289,32 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
     return pending;
   }
 
-  /**
-   * 从队列里逐条翻；每条成功后立刻落盘并通知调用方。
-   * @param myRun 本轮令牌：与 runToken 不等即表示已 stop/重开，旧循环必须静默退出
-   * @param sourceId 本轮所属来源：保存固定写这个来源目录，来源变了立即停手
-   */
-  async function runQueue(myRun: number, sourceId: string): Promise<void> {
-    /**
-     * 本轮是否已作废：stop/重开，或用户切了来源。
-     * 切源时顺手把运行态收尾，否则页面为新来源调用 start() 时会被「已在运行」挡住。
-     */
-    const aborted = (): boolean => {
-      if (stopped || myRun !== runToken) return true;
-      if (!options.getSourceId) return false;
-      if (options.getSourceId() === sourceId) return false;
-      stopped = true;
-      isRunning.value = false;
-      return true;
+  function applyLocal(contentHash: string, patch: TranslatedPatch): void {
+    const previous = index[contentHash] ?? index[contentHash.toLowerCase()];
+    const produced = Boolean(patch.titleZh || patch.descriptionZh);
+    const skippedAt = patch.skippedAt !== undefined
+      ? patch.skippedAt
+      : (produced ? '' : (previous?.skippedAt ?? ''));
+    index = {
+      ...index,
+      [contentHash]: {
+        titleZh: patch.titleZh || previous?.titleZh || '',
+        descriptionZh: patch.descriptionZh || previous?.descriptionZh || '',
+        skippedAt,
+      },
     };
+  }
+
+  function notify(contentHash: string, patch: TranslatedPatch): void {
+    for (const listener of listeners) listener(contentHash, patch);
+  }
+
+  /**
+   * 从队列里逐条翻；每条成功后立刻落盘并通知已绑定的界面。
+   * @param myRun 本轮令牌：与 runToken 不等即表示已 stop/重开，旧循环必须静默退出
+   */
+  async function runQueue(myRun: number): Promise<void> {
+    const aborted = (): boolean => stopped || myRun !== runToken;
 
     const ai = await getAgencyAIModel();
     if (aborted()) return;
@@ -282,11 +327,13 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
 
     let failures = 0;
     for (;;) {
-      while (pauseReasons.size > 0 && !aborted()) await sleep(300);
+      while (pauseReasons.size > 0 && !aborted()) {
+        await new Promise<void>((resolve) => { pauseWaiters.push(resolve); });
+      }
       if (aborted()) return;
 
       const queue = pendingCandidates();
-      // 每轮重算：翻译过程中清单可能被刷新，索引也在变；进度只增不减
+      // 每轮重算：本地索引随落盘更新；进度只增不减
       if (!queue.length) {
         resetNotices();
         isRunning.value = false;
@@ -322,13 +369,13 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
             sourceExcerpt = summary.excerpt;
           } else {
             // 取原文失败（断网/上游 404）：别把「没取到」当成「无需简介」落盘，
-            // 更不要只翻标题就把这条标记成已处理——下次进页面还能重试
+            // 更不要只翻标题就把这条标记成已处理——下次还能重试
             summaryFailed = true;
           }
         }
 
         // 摘要没取到就不强求简介：本次只翻标题，也不因「没补出简介」落跳过标记，
-        // 下次进页面摘要能取到时还会补（7 天跳过窗口只留给模型真的判为无需翻译的情况）
+        // 7 天跳过窗口只留给模型真的判为无需翻译的情况
         const attemptDescription = wantDescription && !summaryFailed;
         if (summaryFailed && !wantTitle) {
           failures += 1;
@@ -377,11 +424,14 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
               // 落盘失败仍先更新界面；下次打开会重新翻这一条，但要留痕以便排查
               console.warn('[预翻译] 译文落盘失败', agent.nameFromPath, e instanceof Error ? e.message : e);
             }
-            options.onTranslated(agent.blobSha, {
+            if (aborted()) return;
+            const patch: TranslatedPatch = {
               titleZh,
               descriptionZh,
               ...(skippedAt ? { skippedAt } : {}),
-            });
+            };
+            applyLocal(agent.blobSha, patch);
+            notify(agent.blobSha, patch);
             done.value += 1;
           } else {
             // 生成成功但什么都没产出：多数是模型把 AI / Manager 这类缩写或术语
@@ -422,8 +472,10 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
                 e instanceof Error ? e.message : e
               );
             }
-            // 内存索引同步记上，本轮之后的「继续翻译」也不会再排它
-            options.onTranslated(agent.blobSha, { titleZh: '', descriptionZh: '', skippedAt });
+            if (aborted()) return;
+            const patch: TranslatedPatch = { titleZh: '', descriptionZh: '', skippedAt };
+            applyLocal(agent.blobSha, patch);
+            notify(agent.blobSha, patch);
             // 保留英文原名，本轮继续
             done.value += 1;
           }
@@ -435,7 +487,7 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
         console.warn('[预翻译] 请求失败', agent.nameFromPath, e instanceof Error ? e.message : e);
       }
 
-      // 不论成功失败都记下来：失败的那条不在本轮反复重试，交给下次进页面
+      // 不论成功失败都记下来：失败的那条不在本轮反复重试，交给下次
       handled.add(agent.blobSha);
 
       if (failures >= PRE_TRANSLATE_MAX_FAILURES) {
@@ -446,37 +498,186 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
         return;
       }
 
-      await sleep(options.gapMs ?? PRE_TRANSLATE_GAP_MS);
+      await sleep(gapMs);
       if (aborted()) return;
       // 翻完最后一条：下一轮会拿到空队列自然结束
     }
   }
 
-  /** 开始后台预翻译；已在跑、已关闭或不缺条目时什么都不做 */
-  function start(): void {
-    if (!enabled.value) return;
+  /**
+   * 用新的页面快照开始（或续上）本来源的一轮队列。
+   * 已在跑则什么都不做：重新进页面/切回来不能把进度清零重翻；
+   * 上一轮因预算或失败停下时，只有用户显式点「继续 / 重试」(force) 才重开。
+   */
+  function begin(inputs: RunInputs): void {
     if (isRunning.value && !stopped) return;
+    if (!inputs.force && (budgetReached.value || stopCode.value !== '')) return;
+
+    candidates = inputs.candidates.map((agent) => ({ ...agent }));
+    index = { ...inputs.index };
+    gapMs = inputs.gapMs;
+    budget = inputs.budget;
+
     const pending = pendingCandidates();
-    if (!pending.length) return;
+    if (!pending.length) {
+      if (inputs.force) resetNotices();
+      return;
+    }
+
+    resetNotices();
     stopped = false;
     runToken += 1;
     const myRun = runToken;
-    const sourceId = options.getSourceId?.() ?? '';
-    // 不重置 paused：用户在弹窗里暂停、队列此时才启动的场景，暂停意图要保留
-    resetNotices();
     handled = new Set<string>();
     done.value = 0;
     total.value = planSize(pending.length);
-    // 窗口本来就不可见：先按住，等可见再跑
-    if (typeof document !== 'undefined' && document.hidden) pause('hidden');
+    // 不重置 paused：用户在弹窗里暂停、队列此时才启动的场景，暂停意图要保留
     isRunning.value = true;
-    whenIdle(() => { void runQueue(myRun, sourceId); });
+    whenIdle(() => { void runQueue(myRun); });
+  }
+
+  return {
+    sourceId,
+    isRunning,
+    isPaused,
+    total,
+    done,
+    remaining,
+    stoppedReason,
+    stopCode,
+    stopFailures,
+    budgetReached,
+    budgetRest,
+    pause,
+    resume,
+    stop,
+    resetNotices,
+    begin,
+    attachListener: (listener: TranslatedListener) => { listeners.add(listener); },
+    detachListener: (listener: TranslatedListener) => { listeners.delete(listener); },
+  };
+}
+
+type PreTranslateTask = ReturnType<typeof createTask>;
+
+/** 来源 id → 后台队列。模块级常驻，页面卸载/切来源都不销毁 */
+const tasks = new Map<string, PreTranslateTask>();
+
+function getTask(sourceId: string): PreTranslateTask {
+  let task = tasks.get(sourceId);
+  if (!task) {
+    task = createTask(sourceId);
+    tasks.set(sourceId, task);
+  }
+  return task;
+}
+
+/** 关闭全局开关时把所有来源的队列都停下并清掉提示，后台不会继续花钱 */
+function stopAllTasks(): void {
+  for (const task of tasks.values()) {
+    task.stop();
+    task.resetNotices();
+  }
+}
+
+/** 仅供单测：清空模块级队列状态，避免用例间互相污染（也会停掉旧循环） */
+export function resetPreTranslateTasksForTest(): void {
+  for (const task of tasks.values()) task.stop();
+  tasks.clear();
+}
+
+export function useAgencyPreTranslate(options: PreTranslateOptions) {
+  /** 用户开关：关掉后全局停止所有来源的队列，正在跑的立即停 */
+  const enabled = ref(readEnabledPreference());
+  /** 当前页面绑定的来源队列；切来源/卸载只解绑，不影响队列本体继续跑 */
+  const current = shallowRef<PreTranslateTask | null>(null);
+  /** 本页面是否按住了弹窗暂停：离开页面时只放掉自己按的那一个 */
+  let dialogPaused = false;
+
+  const listener: TranslatedListener = (contentHash, patch) => {
+    options.onTranslated(contentHash, patch);
+  };
+
+  function sourceIdNow(): string {
+    return options.getSourceId?.() ?? '';
+  }
+
+  /** 解绑界面回调并放开本页面按的暂停；队列本身照常跑（后台语义） */
+  function unbind(): void {
+    const task = current.value;
+    if (!task) return;
+    task.detachListener(listener);
+    if (dialogPaused) {
+      task.resume('dialog');
+      dialogPaused = false;
+    }
+    current.value = null;
+  }
+
+  function bind(task: PreTranslateTask): void {
+    if (current.value === task) {
+      task.attachListener(listener);
+      return;
+    }
+    unbind();
+    task.attachListener(listener);
+    current.value = task;
+  }
+
+  function detach(): void {
+    unbind();
+  }
+
+  /** 页面进入/来源刷新后排队；同一个来源已在跑就直接续上原进度 */
+  function start(): void {
+    if (!enabled.value) return;
+    const task = getTask(sourceIdNow());
+    bind(task);
+    task.begin({
+      candidates: options.getCandidates(),
+      index: options.getIndex(),
+      gapMs: options.gapMs ?? PRE_TRANSLATE_GAP_MS,
+      budget: options.budget ?? PRE_TRANSLATE_BUDGET,
+      force: false,
+    });
+  }
+
+  /** 用户点「继续 / 重试」：忽略上轮预算用尽 / 停因，用最新快照重开一轮 */
+  function runFresh(): void {
+    if (!enabled.value) return;
+    const task = getTask(sourceIdNow());
+    bind(task);
+    task.begin({
+      candidates: options.getCandidates(),
+      index: options.getIndex(),
+      gapMs: options.gapMs ?? PRE_TRANSLATE_GAP_MS,
+      budget: options.budget ?? PRE_TRANSLATE_BUDGET,
+      force: true,
+    });
+  }
+
+  function pause(reason: PauseReason = 'dialog'): void {
+    const task = current.value ?? getTask(sourceIdNow());
+    if (reason === 'dialog') dialogPaused = true;
+    task.pause(reason);
+  }
+
+  function resume(reason: PauseReason = 'dialog'): void {
+    if (reason === 'dialog') dialogPaused = false;
+    const task = current.value ?? tasks.get(sourceIdNow());
+    task?.resume(reason);
+  }
+
+  function stop(): void {
+    dialogPaused = false;
+    const task = current.value ?? tasks.get(sourceIdNow());
+    task?.stop();
   }
 
   /**
    * 用户拨开关。
-   * 关闭要立刻停并清掉「失败」字样——那是用户的选择，不是出错；
-   * 打开则重新排队，已经落盘的角色仍会被 pendingCandidates 跳过。
+   * 关闭要立刻停掉所有来源并清掉「失败」字样——那是用户的选择，不是出错；
+   * 打开则为本来源重新排队，已经落盘的角色仍会被跳过。
    */
   function setEnabled(value: boolean): void {
     enabled.value = value;
@@ -486,8 +687,8 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
       // 存不住也不影响本次会话的开关效果
     }
     if (!value) {
-      stop();
-      resetNotices();
+      dialogPaused = false;
+      stopAllTasks();
       return;
     }
     start();
@@ -495,36 +696,29 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
 
   /** 界面上的「重试」：清掉失败停因后重新排队（失败的会再试一次，已落盘的跳过） */
   function retry(): void {
-    if (!enabled.value) return;
-    start();
+    runFresh();
   }
 
-  /**
-   * 预算用完后的「继续翻译」。
-   * 语义与 retry 一致，单独暴露只是为了让界面上两个按钮各自表达自己的含义。
-   */
+  /** 预算用完后的「继续翻译」：语义与 retry 一致，单独暴露只是让两个按钮各自表达含义 */
   function continueBatch(): void {
-    if (!enabled.value) return;
-    start();
-  }
-
-  /**
-   * 窗口可见性联动。
-   * 只在有组件上下文时挂监听：这个 composable 也允许在纯逻辑测试里直接调用。
-   */
-  function handleVisibility(): void {
-    if (document.hidden) pause('hidden');
-    else resume('hidden');
+    runFresh();
   }
 
   if (getCurrentInstance()) {
-    onMounted(() => document.addEventListener('visibilitychange', handleVisibility));
-    onUnmounted(() => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      // 页面卸载后队列继续跑，会在切源/离开后把译文写进错误的来源目录
-      stop();
-    });
+    // 离开页面只解绑界面、不取消队列：后台继续跑，回来还看得到进度
+    onUnmounted(() => { detach(); });
   }
+
+  const isRunning = computed(() => current.value?.isRunning.value ?? false);
+  const isPaused = computed(() => current.value?.isPaused.value ?? false);
+  const total = computed(() => current.value?.total.value ?? 0);
+  const done = computed(() => current.value?.done.value ?? 0);
+  const remaining = computed(() => current.value?.remaining.value ?? 0);
+  const stoppedReason = computed(() => current.value?.stoppedReason.value ?? '');
+  const stopCode = computed<PreTranslateStopCode>(() => current.value?.stopCode.value ?? '');
+  const stopFailures = computed(() => current.value?.stopFailures.value ?? 0);
+  const budgetReached = computed(() => current.value?.budgetReached.value ?? false);
+  const budgetRest = computed(() => current.value?.budgetRest.value ?? 0);
 
   return {
     isRunning,
@@ -542,6 +736,7 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
     stop,
     pause,
     resume,
+    detach,
     setEnabled,
     retry,
     continueBatch,

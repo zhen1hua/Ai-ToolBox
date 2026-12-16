@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NCheckbox, NEmpty, NIcon, NInput, NModal, NPopconfirm, NSpin, NSwitch, NTag } from 'naive-ui'
 import { Check, CloudDownload, Refresh, Search, Trash } from '@vicons/tabler'
@@ -103,8 +103,9 @@ onMounted(() => {
 
 /** 来源切换/刷新后：重新加载清单并复位筛选，让新来源的分类立即生效 */
 async function onSourceChanged() {
-  // 旧来源的后台队列与预览翻译立即停手：它们的在途响应不能回填到新来源的列表
-  preTranslate.stop()
+  // 旧来源的后台队列继续在后台跑（写回它自己的来源目录），这里只解绑界面并作废预览翻译，
+  // 避免旧来源的进度/译文回填到新来源的列表与索引里
+  preTranslate.detach()
   resetTranslation()
   clearFilters()
   await loadCatalog()
@@ -162,15 +163,13 @@ const {
 const preTranslate = useAgencyPreTranslate({
   getCandidates: () => agentViews.value,
   getIndex: () => translationIndex.value,
-  // 保存固定写到清单所属来源目录；切源后旧队列立即停手
+  // 队列按来源独立注册：保存固定写到清单所属来源目录，切来源旧队列继续跑完旧来源
   getSourceId: () => activeSourceId.value,
   onTranslated: (contentHash, patch) => applyTranslation(contentHash, patch),
 })
 
-/** 离开页面：停掉后台队列，避免切走标签后仍在旧来源目录上继续花钱、写串来源 */
-onUnmounted(() => {
-  preTranslate.stop()
-})
+// 离开页面只由 composable 解绑界面回调，不取消后台队列：切到其它页面/最小化都继续翻，
+// 回来后 attach 到同一来源队列，看到的是继续后的进度而不是从 0 重来
 
 /** 清单、官方中文名与已落盘译文都就绪后再排队，避免拿英文名白翻一遍官方已收录的，
  *  也避免译文索引还没读到就把已翻过的当成没翻过重新请求 */

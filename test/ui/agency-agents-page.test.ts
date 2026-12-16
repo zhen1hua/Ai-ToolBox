@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AgencyAgentsPage from '../../src/renderer/pages/AgencyAgentsPage.vue';
 import i18n from '../../src/renderer/i18n';
 import { getThemeOverrides } from '../../src/renderer/theme';
+import { resetPreTranslateTasksForTest } from '../../src/renderer/composables/useAgencyPreTranslate';
 import type { AgencyAgentEntry, AgencyCatalog, AgencyDivision } from '../../src/shared/agency-agents-catalog';
 
 // 入库要写 IndexedDB，测试环境里没有可用的实现：这里只验证「确认后才调用入库」，
@@ -128,6 +129,8 @@ beforeEach(() => {
     imported: drafts.map((draft, index) => ({ draft, promptId: index + 1 })),
     failures: [],
   }));
+  // 后台预翻译队列按来源常驻模块级注册表：用例之间清空，避免上一条的停因串到下一条页面
+  resetPreTranslateTasksForTest();
   // 后台翻译开关存在 localStorage 里，用例之间要清掉，免得互相影响
   localStorage.removeItem('agency.pretranslate.enabled');
 });

@@ -28,7 +28,7 @@ vi.mock('~/lib/services/agency-ai', () => ({
 }));
 
 const { useAgencyTranslation } = await import('~/composables/useAgencyTranslation');
-const { useAgencyPreTranslate, PRE_TRANSLATE_ENABLED_KEY } = await import(
+const { useAgencyPreTranslate, PRE_TRANSLATE_ENABLED_KEY, resetPreTranslateTasksForTest } = await import(
   '~/composables/useAgencyPreTranslate'
 );
 
@@ -84,6 +84,8 @@ beforeEach(() => {
   mocks.saveTranslation.mockResolvedValue({});
   mocks.getTranslation.mockResolvedValue(null);
   mocks.getAgentSourceSummary.mockResolvedValue({ ok: true, description: '', excerpt: '' });
+  // 后台队列按来源常驻模块级注册表：用例之间必须清空，否则上一条的进度/停因会串进来
+  resetPreTranslateTasksForTest();
   // 开关存在 localStorage 里，用例之间必须清掉，否则先后顺序会互相影响
   localStorage.removeItem(PRE_TRANSLATE_ENABLED_KEY);
   (globalThis as unknown as { window: { electronAPI: unknown } }).window.electronAPI = {
@@ -537,25 +539,26 @@ describe('useAgencyPreTranslate - 暂停来源', () => {
     });
   });
 
-  it('窗口隐藏按住期间不发请求，重新可见后继续', async () => {
-    const pre = useAgencyPreTranslate({
-      getCandidates: () => [view(), view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' })],
-      getIndex: () => ({}),
-      onTranslated: () => undefined,
-      gapMs: 0,
-    });
+  it('窗口不可见也继续翻，不会被「隐藏」暂停', async () => {
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      const pre = useAgencyPreTranslate({
+        getCandidates: () => [view(), view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' })],
+        getIndex: () => ({}),
+        onTranslated: () => undefined,
+        gapMs: 0,
+      });
 
-    pre.pause('hidden');
-    pre.start();
-    await flush(10);
-    expect(mocks.streamGeneration).not.toHaveBeenCalled();
-
-    pre.resume('hidden');
-    await flush(20);
-    expect(mocks.streamGeneration).toHaveBeenCalled();
+      pre.start();
+      await flush(20);
+      expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
+      expect(pre.isRunning.value).toBe(false);
+    } finally {
+      hiddenSpy.mockRestore();
+    }
   });
 
-  it('弹窗暂停未放开时，窗口重新可见也不该继续', async () => {
+  it('弹窗暂停未放开时不该继续，多个暂停来源都放开后才接着跑', async () => {
     const pre = useAgencyPreTranslate({
       getCandidates: () => [view(), view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' })],
       getIndex: () => ({}),
@@ -564,9 +567,9 @@ describe('useAgencyPreTranslate - 暂停来源', () => {
     });
 
     pre.pause('dialog');
-    pre.pause('hidden');
+    pre.pause('manual');
     pre.start();
-    pre.resume('hidden');
+    pre.resume('manual');
     await flush(10);
 
     // 弹窗还开着，正文翻译优先，预翻译必须继续让路
@@ -774,18 +777,20 @@ describe('useAgencyPreTranslate - 译文按来源绑定', () => {
     expect(payload.record?.contentHash).toBe(HASH);
   });
 
-  it('切源后在途结果丢弃、旧队列立即停手，新来源可马上重新排队', async () => {
+  it('切源后旧来源队列继续跑完旧来源并写回旧目录，新来源另起队列、界面不串台', async () => {
     let source = 'fabric';
     let release: ((value: { generatedPrompt: string }) => void) | null = null;
+    mocks.getAgentSourceSummary.mockResolvedValue({ ok: true, description: 'Field researcher.', excerpt: '' });
     mocks.streamGeneration.mockImplementationOnce(
       () => new Promise((resolve) => { release = resolve as (value: { generatedPrompt: string }) => void; })
     );
+    const translated: string[] = [];
 
     const pre = useAgencyPreTranslate({
       getCandidates: () => [view()],
       getIndex: () => ({}),
       getSourceId: () => source,
-      onTranslated: () => undefined,
+      onTranslated: (hash) => translated.push(hash),
       gapMs: 0,
     });
 
@@ -794,22 +799,161 @@ describe('useAgencyPreTranslate - 译文按来源绑定', () => {
     expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
     expect(release).toBeTruthy();
 
-    // 请求还在途时用户切了来源
+    // 请求还在途时用户切了来源：页面只解绑旧队列并给新来源起队列
     source = 'awesome-prompts';
-    release!({ generatedPrompt: '{"title":"学术人类学家","description":"田野研究者。"}' });
-    await flush(10);
-
-    // 旧来源的结果不能写进新来源目录，也不能留在界面上
-    expect(mocks.saveTranslation).not.toHaveBeenCalled();
-    expect(pre.isRunning.value).toBe(false);
-
-    // 新来源的队列必须能立刻启动（不能被旧轮的「运行中」卡住）
+    pre.detach();
     mocks.streamGeneration.mockResolvedValue({
       generatedPrompt: '{"title":"学术人类学家","description":"田野研究者。"}',
     });
     pre.start();
     await flush(20);
+
+    // 新来源自己的队列写进新来源目录，界面回调只收到新来源这条
     expect(mocks.saveTranslation).toHaveBeenCalledTimes(1);
     expect((mocks.saveTranslation.mock.calls[0][0] as { sourceId?: string }).sourceId).toBe('awesome-prompts');
+    expect(translated).toEqual([HASH]);
+
+    // 旧来源那条在途请求回来：继续跑并写回旧来源目录，不取消、不串目录、不回填新来源界面
+    release!({ generatedPrompt: '{"title":"旧源中文名","description":"旧源简介。"}' });
+    await flush(20);
+    expect(mocks.saveTranslation).toHaveBeenCalledTimes(2);
+    const oldSave = mocks.saveTranslation.mock.calls[1][0] as {
+      sourceId?: string;
+      record?: { titleZh?: string };
+    };
+    expect(oldSave.sourceId).toBe('fabric');
+    expect(oldSave.record?.titleZh).toBe('旧源中文名');
+    expect(translated).toHaveLength(1);
+  });
+});
+
+describe('useAgencyPreTranslate - 后台跨页面延续', () => {
+  it('离开页面后队列继续跑，重新进入绑定同一来源时接着原进度、不重翻', async () => {
+    const agents = [
+      view({ id: 'a', blobSha: 'a'.repeat(40), nameFromPath: 'A Role' }),
+      view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' }),
+      view({ id: 'c', blobSha: 'c'.repeat(40), nameFromPath: 'C Role' }),
+    ];
+    let releaseSecond: ((value: { generatedPrompt: string }) => void) | null = null;
+    let calls = 0;
+    mocks.streamGeneration.mockImplementation(() => {
+      calls += 1;
+      if (calls === 2) {
+        return new Promise((resolve) => { releaseSecond = resolve as (value: { generatedPrompt: string }) => void; });
+      }
+      return Promise.resolve({ generatedPrompt: '{"title":"学术人类学家","description":""}' });
+    });
+    const seen1: string[] = [];
+    const page1 = useAgencyPreTranslate({
+      getCandidates: () => agents,
+      getIndex: () => ({}),
+      getSourceId: () => 'fabric',
+      onTranslated: (hash) => seen1.push(hash),
+      gapMs: 0,
+    });
+
+    page1.start();
+    await flush(20);
+    expect(calls).toBe(2);
+    expect(page1.done.value).toBe(1);
+    expect(page1.isRunning.value).toBe(true);
+
+    // 离开角色库页面：只解绑界面，队列本身继续在后台跑
+    page1.detach();
+    const seen2: string[] = [];
+    const page2 = useAgencyPreTranslate({
+      getCandidates: () => agents,
+      getIndex: () => ({}),
+      getSourceId: () => 'fabric',
+      onTranslated: (hash) => seen2.push(hash),
+      gapMs: 0,
+    });
+    // 马上切回来：绑定到仍在运行的同一队列，进度保持 1/3，不会重新发请求
+    page2.start();
+    expect(page2.done.value).toBe(1);
+    expect(page2.total.value).toBe(3);
+    expect(page2.isRunning.value).toBe(true);
+    expect(calls).toBe(2);
+
+    // 放行在途的第 2 条，队列在后台继续翻完第 3 条；只有新页面收到回调
+    releaseSecond!({ generatedPrompt: '{"title":"学术人类学家","description":""}' });
+    await flush(30);
+    expect(calls).toBe(3);
+    expect(mocks.saveTranslation).toHaveBeenCalledTimes(3);
+    expect(page2.done.value).toBe(3);
+    expect(page2.isRunning.value).toBe(false);
+    expect(seen1).toEqual([agents[0].blobSha]);
+    expect(seen2).toEqual([agents[1].blobSha, agents[2].blobSha]);
+
+    // 再重新进入时全部已翻完（真实页面会从落盘索引读回三条）：一条都不再发，也不会从 0 重来
+    const page3 = useAgencyPreTranslate({
+      getCandidates: () => agents,
+      getIndex: () => ({
+        [agents[0].blobSha]: { titleZh: '学术人类学家', descriptionZh: '', skippedAt: '' },
+        [agents[1].blobSha]: { titleZh: '学术人类学家', descriptionZh: '', skippedAt: '' },
+        [agents[2].blobSha]: { titleZh: '学术人类学家', descriptionZh: '', skippedAt: '' },
+      }),
+      getSourceId: () => 'fabric',
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+    page3.start();
+    await flush(10);
+    expect(calls).toBe(3);
+    expect(page3.done.value).toBe(3);
+    expect(page3.isRunning.value).toBe(false);
+  });
+
+  it('预算用尽后切走再回来保留「本轮完成/还有 N 条」提示，不会自动从头再翻', async () => {
+    const agents = [
+      view({ id: 'a', blobSha: 'a'.repeat(40), nameFromPath: 'A Role' }),
+      view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' }),
+      view({ id: 'c', blobSha: 'c'.repeat(40), nameFromPath: 'C Role' }),
+    ];
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"title":"学术人类学家","description":"田野研究者。"}',
+    });
+
+    const page1 = useAgencyPreTranslate({
+      getCandidates: () => agents,
+      getIndex: () => ({}),
+      getSourceId: () => 'awesome-prompts',
+      onTranslated: () => undefined,
+      gapMs: 0,
+      budget: 1,
+    });
+    page1.start();
+    await flush(20);
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
+    expect(page1.budgetReached.value).toBe(true);
+    expect(page1.budgetRest.value).toBe(2);
+
+    const persistedIndex = {
+      [agents[0].blobSha]: { titleZh: '学术人类学家', descriptionZh: '田野研究者。', skippedAt: '' },
+    };
+    page1.detach();
+    const page2 = useAgencyPreTranslate({
+      getCandidates: () => agents,
+      getIndex: () => persistedIndex,
+      getSourceId: () => 'awesome-prompts',
+      onTranslated: () => undefined,
+      gapMs: 0,
+      budget: 1,
+    });
+    page2.start();
+    await flush(10);
+    // 回到页面不应该自动开始下一批，提示与进度原样保留
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
+    expect(page2.budgetReached.value).toBe(true);
+    expect(page2.done.value).toBe(1);
+    expect(page2.budgetRest.value).toBe(2);
+
+    // 只有用户点「继续」才翻下一批，且从没翻过的 B Role 开始，不会重翻 A Role
+    page2.continueBatch();
+    await flush(20);
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
+    const secondPrompt = mocks.streamGeneration.mock.calls[1][0].prompt as string;
+    expect(secondPrompt).toContain('B Role');
+    expect(secondPrompt).not.toContain('A Role');
   });
 });
