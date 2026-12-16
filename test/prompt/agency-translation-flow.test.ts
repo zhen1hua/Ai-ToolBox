@@ -446,8 +446,8 @@ describe('useAgencyPreTranslate - 开关与停因', () => {
   });
 });
 
-describe('useAgencyPreTranslate - 单轮预算', () => {
-  /** 10 个待翻角色，预算 2 条；onTranslated 回写索引，模拟真实调用方 */
+describe('useAgencyPreTranslate - 分批自动推进', () => {
+  /** 10 个待翻角色，每批 2 条；onTranslated 回写索引，模拟真实调用方 */
   function makePre(budget: number) {
     const index: Record<string, { titleZh: string; descriptionZh: string }> = {};
     return useAgencyPreTranslate({
@@ -474,37 +474,36 @@ describe('useAgencyPreTranslate - 单轮预算', () => {
     });
   });
 
-  it('翻满预算就停，并把剩余条数报给界面', async () => {
+  it('每批翻满自动接着下一批，直到全部翻完，不再停在批次边界', async () => {
     const pre = makePre(2);
     pre.start();
-    await flush(20);
+    await flush(40);
 
-    expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
-    expect(pre.budgetReached.value).toBe(true);
-    expect(pre.budgetRest.value).toBe(8);
-    expect(pre.done.value).toBe(2);
-    // 预算用完不是失败，不能留下停因
+    // 10 条全部翻完：批次只切分节奏，不截断总量
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(10);
+    expect(pre.done.value).toBe(10);
+    expect(pre.total.value).toBe(10);
+    expect(pre.isRunning.value).toBe(false);
+    // 不再出现「还有 N 条」的停等状态
+    expect(pre.budgetReached.value).toBe(false);
+    expect(pre.budgetRest.value).toBe(0);
     expect(pre.stoppedReason.value).toBe('');
+  });
+
+  it('翻完之后再点「继续」不会重翻已落盘的条目', async () => {
+    const pre = makePre(2);
+    pre.start();
+    await flush(40);
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(10);
+
+    pre.continueBatch();
+    await flush(10);
+
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(10);
     expect(pre.isRunning.value).toBe(false);
   });
 
-  it('点继续再翻下一批，不会从头重翻', async () => {
-    const pre = makePre(2);
-    pre.start();
-    await flush(20);
-    expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
-
-    pre.continueBatch();
-    await flush(20);
-
-    expect(mocks.streamGeneration).toHaveBeenCalledTimes(4);
-    expect(pre.budgetReached.value).toBe(true);
-    expect(pre.budgetRest.value).toBe(6);
-    // 进度是新一批的计数，不累加
-    expect(pre.done.value).toBe(2);
-  });
-
-  it('待翻条数少于预算时一次翻完，不出现「还有 N 条」', async () => {
+  it('待翻条数少于每批上限时一次翻完，不出现「还有 N 条」', async () => {
     const pre = useAgencyPreTranslate({
       getCandidates: () => [view()],
       getIndex: () => ({}),
@@ -522,7 +521,7 @@ describe('useAgencyPreTranslate - 单轮预算', () => {
     expect(pre.isRunning.value).toBe(false);
   });
 
-  it('预算为 0 表示不限，按清单条数翻完', async () => {
+  it('每批条数为 0 表示不分批，同样按清单条数翻完', async () => {
     const pre = makePre(0);
     pre.start();
     await flush(40);
@@ -870,6 +869,7 @@ describe('useAgencyPreTranslate - 后台跨页面延续', () => {
     });
     // 马上切回来：绑定到仍在运行的同一队列，进度保持 1/3，不会重新发请求
     page2.start();
+    await flush(2);
     expect(page2.done.value).toBe(1);
     expect(page2.total.value).toBe(3);
     expect(page2.isRunning.value).toBe(true);
@@ -904,15 +904,17 @@ describe('useAgencyPreTranslate - 后台跨页面延续', () => {
     expect(page3.isRunning.value).toBe(false);
   });
 
-  it('预算用尽后切走再回来保留「本轮完成/还有 N 条」提示，不会自动从头再翻', async () => {
+  it('分批推进途中切走再回来：接着原批次继续，不重翻已翻过的，也不从头开始', async () => {
     const agents = [
       view({ id: 'a', blobSha: 'a'.repeat(40), nameFromPath: 'A Role' }),
       view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' }),
       view({ id: 'c', blobSha: 'c'.repeat(40), nameFromPath: 'C Role' }),
     ];
-    mocks.streamGeneration.mockResolvedValue({
-      generatedPrompt: '{"title":"学术人类学家","description":"田野研究者。"}',
-    });
+    let releaseSecond!: (value: { generatedPrompt: string }) => void;
+    mocks.streamGeneration
+      .mockResolvedValueOnce({ generatedPrompt: '{"title":"学术人类学家","description":"田野研究者。"}' })
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseSecond = resolve; }))
+      .mockResolvedValueOnce({ generatedPrompt: '{"title":"学术人类学家","description":"田野研究者。"}' });
 
     const page1 = useAgencyPreTranslate({
       getCandidates: () => agents,
@@ -923,37 +925,72 @@ describe('useAgencyPreTranslate - 后台跨页面延续', () => {
       budget: 1,
     });
     page1.start();
-    await flush(20);
-    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
-    expect(page1.budgetReached.value).toBe(true);
-    expect(page1.budgetRest.value).toBe(2);
+    await flush(4);
+    // 第 1 条已落盘，第 2 条在途
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
+    expect(page1.done.value).toBe(1);
 
-    const persistedIndex = {
-      [agents[0].blobSha]: { titleZh: '学术人类学家', descriptionZh: '田野研究者。', skippedAt: '' },
-    };
+    // 中途切走：队列不取消，在途请求继续
     page1.detach();
+
+    // 切回（同一来源）：队列已在跑，不会重开、也不会重翻 A Role
     const page2 = useAgencyPreTranslate({
       getCandidates: () => agents,
-      getIndex: () => persistedIndex,
+      getIndex: () => ({}),
       getSourceId: () => 'awesome-prompts',
       onTranslated: () => undefined,
       gapMs: 0,
       budget: 1,
     });
     page2.start();
-    await flush(10);
-    // 回到页面不应该自动开始下一批，提示与进度原样保留
-    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
-    expect(page2.budgetReached.value).toBe(true);
+    await flush(2);
+    expect(page2.isRunning.value).toBe(true);
     expect(page2.done.value).toBe(1);
-    expect(page2.budgetRest.value).toBe(2);
-
-    // 只有用户点「继续」才翻下一批，且从没翻过的 B Role 开始，不会重翻 A Role
-    page2.continueBatch();
-    await flush(20);
     expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
-    const secondPrompt = mocks.streamGeneration.mock.calls[1][0].prompt as string;
-    expect(secondPrompt).toContain('B Role');
-    expect(secondPrompt).not.toContain('A Role');
+
+    // 放行在途请求后按批自动续翻第 3 条
+    releaseSecond({ generatedPrompt: '{"title":"学术人类学家","description":"田野研究者。"}' });
+    await flush(30);
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(3);
+    expect(mocks.saveTranslation).toHaveBeenCalledTimes(3);
+    expect(page2.done.value).toBe(3);
+    expect(page2.isRunning.value).toBe(false);
+
+    // 每条只发过一次请求：已落盘的不会因为切回来被重翻
+    const prompts = mocks.streamGeneration.mock.calls.map((call) => String(call[0].prompt));
+    expect(prompts.filter((prompt) => prompt.includes('A Role'))).toHaveLength(1);
+    expect(prompts.filter((prompt) => prompt.includes('B Role'))).toHaveLength(1);
+    expect(prompts.filter((prompt) => prompt.includes('C Role'))).toHaveLength(1);
+  });
+});
+
+describe('useAgencyPreTranslate - 启动前用磁盘索引校准', () => {
+  it('页面索引为空/旧来源时以主进程磁盘索引为准：已落盘的不重翻，并把索引回传界面', async () => {
+    const diskIndex = {
+      [HASH]: { titleZh: '学术人类学家', descriptionZh: '田野研究者。', skippedAt: '' },
+    };
+    const listTranslationIndex = vi.fn().mockResolvedValue(diskIndex);
+    (window as unknown as { electronAPI: { agency: Record<string, unknown> } })
+      .electronAPI.agency.listTranslationIndex = listTranslationIndex;
+    const loaded: unknown[] = [];
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      // 模拟页面加载竞态留下的空索引：没有校准就会重发请求并白花钱
+      getIndex: () => ({}),
+      getSourceId: () => 'fabric',
+      onTranslated: () => undefined,
+      onIndexLoaded: (index) => loaded.push(index),
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(20);
+
+    expect(listTranslationIndex).toHaveBeenCalledWith({ sourceId: 'fabric' });
+    expect(loaded).toEqual([diskIndex]);
+    expect(mocks.streamGeneration).not.toHaveBeenCalled();
+    expect(mocks.saveTranslation).not.toHaveBeenCalled();
+    expect(pre.isRunning.value).toBe(false);
   });
 });

@@ -23,6 +23,7 @@ import {
 } from './prompt-source-store';
 import { refreshSource, checkSourceUpdate, type SourceFetcher } from './prompt-source-service';
 import { setAgencyCacheDirOverride } from './agency-catalog-cache';
+import { invalidateTranslationIndexCache } from './agency-translation-cache';
 import { describeRemoteFetchError } from './remote-fetch';
 import { fetchRemoteContent } from './remote-fetch';
 
@@ -80,13 +81,17 @@ export function registerSourceIpcHandlers(): void {
     }
   });
 
-  /** 切换活动来源：成功后 agency 全链路跟随新来源 */
+  /** 切换活动来源：成功后 agency 全链路跟随新来源；失败返回错误对象，不抛 IPC 异常 */
   ipcMain.handle('sources:switch', async (_event, payload: { sourceId?: unknown }) => {
     const sourceId = typeof payload?.sourceId === 'string' ? payload.sourceId : '';
-    const result = await setActiveSourceId(sourceId);
-    if (!result.ok) return result;
-    setAgencyCacheDirOverride(sourceId === 'agency-agents' ? null : sourceCacheDir(sourceId));
-    return { ok: true, activeId: sourceId };
+    try {
+      const result = await setActiveSourceId(sourceId);
+      if (!result.ok) return result;
+      setAgencyCacheDirOverride(sourceId === 'agency-agents' ? null : sourceCacheDir(sourceId));
+      return { ok: true, activeId: sourceId };
+    } catch {
+      return { ok: false, error: '切换来源失败，请稍后重试' };
+    }
   });
 
   /** 启用/停用来源：停用后不参与列表，但缓存不删，重新启用即可恢复 */
@@ -153,6 +158,8 @@ export function registerSourceIpcHandlers(): void {
     const sourceId = typeof payload?.sourceId === 'string' ? payload.sourceId : '';
     if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(sourceId)) return { ok: false, error: '来源 id 不合法' };
     try {
+      const dir = sourceCacheDir(sourceId);
+      invalidateTranslationIndexCache(dir);
       await clearSourceCache(sourceId);
       return { ok: true };
     } catch {

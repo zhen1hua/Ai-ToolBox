@@ -22,6 +22,7 @@ import {
   type AgencyOverrideRecord,
 } from '@shared/agency-agents-override';
 import { promptSourcesDir, sourceCacheDir } from './prompt-source-store';
+import { atomicWriteFile } from './fs-atomic';
 
 /** 副本目录名 */
 export const OVERRIDE_DIR = 'overrides';
@@ -36,11 +37,8 @@ export function overrideFilePath(sourceId: string, agentId: string, dir = prompt
   return path.join(overrideDir(sourceId, dir), `${name}.json`);
 }
 
-async function atomicWrite(target: string, content: string): Promise<void> {
-  await fsp.mkdir(path.dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.tmp`;
-  await fsp.writeFile(tmp, content, 'utf8');
-  await fsp.rename(tmp, target);
+function atomicWrite(target: string, content: string): Promise<void> {
+  return atomicWriteFile(target, content, 'utf8');
 }
 
 /** 读一条副本；不存在或损坏返回 null */

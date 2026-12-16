@@ -26,6 +26,7 @@ import {
 import {
   filterAgentViews,
   mergeAgentZhNames,
+  orderAgentViewsByDivision,
   zhNameCoverage,
   type AgencyAgentView,
 } from '@shared/agency-agents-names';
@@ -104,9 +105,14 @@ export function useAgencyAgents() {
   let translationIndexToken = 0
   let overrideIndexToken = 0;
 
-  /** 清单条目 + 官方中文名 + 本机 AI 译文 */
-  const agentViews = computed<AgencyAgentView[]>(() => (
-    mergeAgentZhNames(catalog.value?.agents ?? [], zhNames.value, translationIndex.value)
+  /**
+   * 清单条目 + 官方中文名 + 本机 AI 译文。
+   * 按界面分组顺序（divisions 顺序）排列：后台预翻译与列表共用一个顺序，
+   * 用户先看到的卡片先翻，不会出现「本轮已翻 30 条但当前屏幕全是英文」。
+   */
+  const agentViews = computed<AgencyAgentView[]>(() => orderAgentViewsByDivision(
+    mergeAgentZhNames(catalog.value?.agents ?? [], zhNames.value, translationIndex.value),
+    catalog.value?.divisions ?? []
   ));
 
   /** 上游收录了多少条中文名，用于界面如实说明覆盖情况 */
@@ -743,6 +749,15 @@ export function useAgencyAgents() {
   }
 
   /**
+   * 用磁盘上的完整译文索引校准页面索引。
+   * 队列启动前会从主进程重读一次该来源目录的索引：即使页面加载阶段被切源竞态
+   * 覆盖成空/旧来源索引，也不会把所有已翻过的条目当成没翻过再花钱重翻。
+   */
+  function setTranslationIndex(index: AgencyTranslationIndex): void {
+    translationIndex.value = { ...(index ?? {}) };
+  }
+
+  /**
    * 后台预翻译翻好一条：换新对象触发列表重算。
    * skippedAt 用于「模型坚持不翻」的条目，记下来本轮之后不再排队。
    */
@@ -868,6 +883,7 @@ export function useAgencyAgents() {
     translationIndexLoading,
     activeSourceId,
     loadTranslationIndex,
+    setTranslationIndex,
     applyTranslation,
     groups,
     visibleGroups,

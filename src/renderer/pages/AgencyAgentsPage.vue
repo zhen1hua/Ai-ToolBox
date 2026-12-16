@@ -27,6 +27,7 @@ const {
   translationIndexLoading,
   activeSourceId,
   applyTranslation,
+  setTranslationIndex,
   agentViews,
   hasCatalog,
   isFiltering,
@@ -166,6 +167,8 @@ const preTranslate = useAgencyPreTranslate({
   // 队列按来源独立注册：保存固定写到清单所属来源目录，切来源旧队列继续跑完旧来源
   getSourceId: () => activeSourceId.value,
   onTranslated: (contentHash, patch) => applyTranslation(contentHash, patch),
+  // 队列启动前会用磁盘索引校准，避免切源竞态把已翻过的卡片当没翻过
+  onIndexLoaded: (index) => setTranslationIndex(index),
 })
 
 // 离开页面只由 composable 解绑界面回调，不取消后台队列：切到其它页面/最小化都继续翻，

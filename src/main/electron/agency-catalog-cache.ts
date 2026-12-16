@@ -15,6 +15,7 @@ import {
   type AgencyCatalog,
 } from '@shared/agency-agents-catalog';
 import { nameFromSlug } from '@shared/prompt-source-adapters';
+import { atomicWriteFile } from './fs-atomic';
 
 /** 缓存文件名；避免与技能目录的 catalog.json 混淆 */
 export const AGENCY_CATALOG_FILE = 'agency-agents-catalog.json';
@@ -78,35 +79,87 @@ function refreshDerived(entry: AgencyAgentEntry, commitSha: string): AgencyAgent
   };
 }
 
+/**
+ * 清单内存缓存（按文件路径 + mtime/size 命中）。
+ *
+ * 切换来源标签时，主进程会同时收到 sources:list（每个来源状态）、agency:listCatalog、
+ * 译文索引等多次读取；以前每次都重新读 100~300KB JSON 并逐条 refreshDerived，
+ * 切一次标签就卡一下。缓存后同一份未变更的清单只解析一次。
+ */
+interface CatalogCacheEntry {
+  mtimeMs: number;
+  size: number;
+  catalog: AgencyCatalog;
+}
+const catalogCache = new Map<string, CatalogCacheEntry>();
+
+/** 让某个目录（或缺省全部）的清单缓存失效；清缓存/删除来源后调用 */
+export function invalidateCatalogCache(dir?: string): void {
+  if (!dir) {
+    catalogCache.clear();
+    return;
+  }
+  catalogCache.delete(path.resolve(catalogFilePath(dir)));
+}
+
+function normalizeCatalog(data: AgencyCatalog): AgencyCatalog {
+  return {
+    ...data,
+    agents: data.agents.map((entry) => refreshDerived(entry, data.commitSha)),
+  };
+}
+
 /** 读缓存；文件不存在或 JSON 损坏都返回 null（让调用方走重新拉取） */
 export async function readCatalog(dir = agencyCacheDir()): Promise<AgencyCatalog | null> {
+  const file = catalogFilePath(dir);
+  const key = path.resolve(file);
+  let stat: { mtimeMs: number; size: number };
   try {
-    const raw = await fsp.readFile(catalogFilePath(dir), 'utf8');
+    stat = await fsp.stat(file);
+  } catch {
+    catalogCache.delete(key);
+    return null;
+  }
+  const hit = catalogCache.get(key);
+  if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
+    return hit.catalog;
+  }
+  try {
+    const raw = await fsp.readFile(file, 'utf8');
     const data = JSON.parse(raw) as AgencyCatalog | null;
     if (!data || typeof data !== 'object') return null;
     if (typeof data.commitSha !== 'string' || !Array.isArray(data.agents)) return null;
-    return {
-      ...data,
-      agents: data.agents.map((entry) => refreshDerived(entry, data.commitSha)),
-    };
+    const catalog = normalizeCatalog(data);
+    catalogCache.set(key, { mtimeMs: stat.mtimeMs, size: stat.size, catalog });
+    return catalog;
   } catch {
     return null;
   }
 }
 
-/** 原子写：先写同目录临时文件再 rename，避免半截文件覆盖旧缓存 */
+/** 原子写：先写同目录临时文件再 rename，避免半截文件覆盖旧缓存；同时刷新内存缓存 */
 export async function writeCatalog(
   catalog: AgencyCatalog,
   dir = agencyCacheDir()
 ): Promise<void> {
-  await fsp.mkdir(dir, { recursive: true });
-  const target = catalogFilePath(dir);
-  const tmp = `${target}.${process.pid}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(catalog), 'utf8');
-  await fsp.rename(tmp, target);
+  const file = catalogFilePath(dir);
+  const content = JSON.stringify(catalog);
+  await atomicWriteFile(file, content, 'utf8');
+  const key = path.resolve(file);
+  try {
+    const stat = await fsp.stat(file);
+    catalogCache.set(key, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      catalog: normalizeCatalog(catalog),
+    });
+  } catch {
+    catalogCache.delete(key);
+  }
 }
 
 /** 清空缓存（供用户手动「检查更新后重新拉取」或清理数据时调用） */
 export async function clearCatalog(dir = agencyCacheDir()): Promise<void> {
+  catalogCache.delete(path.resolve(catalogFilePath(dir)));
   await fsp.rm(catalogFilePath(dir), { force: true });
 }

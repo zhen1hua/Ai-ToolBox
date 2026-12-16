@@ -485,7 +485,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     restoreOverride: (payload: { agentId: string; version: number }) =>
       ipcRenderer.invoke('agency:restoreOverride', payload),
     clearOverride: (payload: { agentId: string }) => ipcRenderer.invoke('agency:clearOverride', payload),
-    listOverrideIndex: () => ipcRenderer.invoke('agency:listOverrideIndex'),
+    listOverrideIndex: (payload?: { sourceId?: string }) =>
+      ipcRenderer.invoke('agency:listOverrideIndex', payload),
   },
   sources: {
     list: () => ipcRenderer.invoke('sources:list'),

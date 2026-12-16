@@ -23,6 +23,7 @@
  * 所有远端请求走域名白名单 + 20s 超时。
  */
 import { ipcMain } from 'electron';
+import path from 'node:path';
 import {
   buildCatalog,
   divisionsRawUrl,
@@ -180,10 +181,16 @@ async function catalogForSourceId(sourceId: unknown): Promise<AgencyCatalog | nu
 
 export function registerAgencyIpcHandlers(): void {
   // 附带 sourceId：渲染层据此把译文读写固定到这份清单所属的来源目录，
-  // 切源时在途请求不会把译文写进新来源目录（旧实现靠「当前活动来源」推断，必错）
+  // 切源时在途请求不会把译文写进新来源目录（旧实现靠「当前活动来源」推断，必错）。
+  // 读清单是切源时必走的路径：读失败按「没有清单」返回，绝不让 IPC 抛异常——
+  // 抛出去渲染层只会看到一句「Error invoking remote method」，用户以为功能坏了。
   ipcMain.handle('agency:listCatalog', async () => {
-    const snapshot = await readActiveCatalogWithSource();
-    return snapshot ? { ...snapshot.catalog, sourceId: snapshot.sourceId } : null;
+    try {
+      const snapshot = await readActiveCatalogWithSource();
+      return snapshot ? { ...snapshot.catalog, sourceId: snapshot.sourceId } : null;
+    } catch {
+      return null;
+    }
   });
 
   ipcMain.handle('agency:checkUpdates', async (_event, token?: unknown): Promise<CheckUpdatesResult> => {
@@ -261,8 +268,14 @@ export function registerAgencyIpcHandlers(): void {
       commitEtag: latest.etag || undefined,
     };
     // 写回时固定 agency-agents 自己的目录：刷新期间用户切源的话，
-    // 默认目录会跟着覆盖走到新来源，把原生清单写进别的来源目录
-    await writeCatalog(catalog, sourceCacheDir('agency-agents'));
+    // 默认目录会跟着覆盖走到新来源，把原生清单写进别的来源目录。
+    // 上游 commit 没变时不重写清单文件，避免无谓的磁盘修改与缓存失效。
+    const nativeDir = sourceCacheDir('agency-agents');
+    const existing = await readCatalog(nativeDir);
+    if (existing && existing.commitSha === catalog.commitSha) {
+      return { ...existing, sourceId: 'agency-agents' };
+    }
+    await writeCatalog(catalog, nativeDir);
     return { ...catalog, sourceId: 'agency-agents' };
   });
 
@@ -271,20 +284,34 @@ export function registerAgencyIpcHandlers(): void {
   // 列表双语用：只要中文名表，不下载任何正文。
   // 这是 20KB 级的小请求但网络抖动常见，失败重试一次；仍失败则 ok=false，
   // 由界面给出重试入口——否则用户只会看到「中文名 0/268」而不知道是没拉到。
+  // 中文名表按 commitSha 缓存于内存并落盘（userData/agency-agents/zh-names.json），
+  // 重启/反复切源不再重复请求；失败后短时间内的重复切源直接返回失败，不反复卡 600ms 重试。
+  let zhNamesFailure: { sha: string; at: number } | null = null;
   ipcMain.handle(
     'agency:listZhNames',
     async (): Promise<{ ok: boolean; names: AgentZhNames; error?: string }> => {
+      const sourceId = await readActiveSourceId();
+      // 新来源没有官方中文名表：直接返回空表，界面走「本机预翻译」路径
+      if (sourceId !== 'agency-agents') return { ok: true, names: {} };
       const catalog = await readActiveCatalog();
       if (!catalog) return { ok: false, names: {}, error: '请先刷新清单' };
-      // 新来源没有官方中文名表：直接返回空表且不重试，界面走「本机预翻译」路径
-      if (await readActiveSourceId() !== 'agency-agents') {
-        return { ok: true, names: {} };
+      if (
+        zhNamesFailure &&
+        zhNamesFailure.sha === catalog.commitSha &&
+        Date.now() - zhNamesFailure.at < 30_000
+      ) {
+        return { ok: false, names: {}, error: '中文名表拉取失败' };
       }
+      const cacheFile = path.join(sourceCacheDir('agency-agents'), 'zh-names.json');
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const names = await loadZhNames(catalog.commitSha, fetchRemoteContent);
-        if (Object.keys(names).length > 0) return { ok: true, names };
+        const names = await loadZhNames(catalog.commitSha, fetchRemoteContent, cacheFile);
+        if (Object.keys(names).length > 0) {
+          zhNamesFailure = null;
+          return { ok: true, names };
+        }
         if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 600));
       }
+      zhNamesFailure = { sha: catalog.commitSha, at: Date.now() };
       return { ok: false, names: {}, error: '中文名表拉取失败' };
     }
   );
@@ -399,17 +426,26 @@ export function registerAgencyIpcHandlers(): void {
     }
   );
 
+  // 切源时列表会立刻重读索引：失败按空索引返回，不让一次读盘异常变成界面上的红字
   ipcMain.handle('agency:listTranslationIndex', async (_event, payload?: { sourceId?: unknown }) => {
     // 显式 sourceId 读对应来源目录；缺省才回落活动来源
-    return readTranslationIndex(await resolveCacheDir(payload?.sourceId));
+    try {
+      return await readTranslationIndex(await resolveCacheDir(payload?.sourceId));
+    } catch {
+      return {};
+    }
   });
 
   // 译文缓存回收：清单刷新后旧 blob 的译文再也不会被命中，只会白占磁盘。
   // 目录与清单都按同一个 sourceId 固定，切源瞬间不会统计/删除到别的来源
   ipcMain.handle('agency:translationStats', async (_event, payload?: { sourceId?: unknown }) => {
-    const dir = await resolveCacheDir(payload?.sourceId);
-    const keep = await currentBlobShas(payload?.sourceId);
-    return inspectTranslations(keep, dir);
+    try {
+      const dir = await resolveCacheDir(payload?.sourceId);
+      const keep = await currentBlobShas(payload?.sourceId);
+      return await inspectTranslations(keep, dir);
+    } catch {
+      return { count: 0, bytes: 0, orphanCount: 0, orphanBytes: 0 };
+    }
   });
 
   ipcMain.handle('agency:pruneTranslations', async (_event, payload?: { sourceId?: unknown }) => {
@@ -506,9 +542,18 @@ export function registerAgencyIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('agency:listOverrideIndex', async () => {
-    await ensureActiveSourceApplied();
-    return listOverrideIndex(await readActiveSourceId());
+  ipcMain.handle('agency:listOverrideIndex', async (_event, payload?: { sourceId?: unknown }) => {
+    const explicit = typeof payload?.sourceId === 'string' && SOURCE_ID_RE.test(payload.sourceId)
+      ? payload.sourceId
+      : '';
+    try {
+      if (explicit) return await listOverrideIndex(explicit);
+      await ensureActiveSourceApplied();
+      return await listOverrideIndex(await readActiveSourceId());
+    } catch {
+      // 副本索引读不到只是没有「已改」角标，不该让切源报错
+      return {};
+    }
   });
 }
 

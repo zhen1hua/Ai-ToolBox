@@ -10,6 +10,8 @@
  */
 import { zhNamesRawUrl } from '@shared/agency-agents-catalog';
 import type { AgencyAgentEntry, AgencyCatalog } from '@shared/agency-agents-catalog';
+import fsp from 'node:fs/promises';
+import { atomicWriteFile } from './fs-atomic';
 import {
   buildPromptDraft,
   extractAgentSourceSummary,
@@ -104,12 +106,38 @@ export async function downloadAgentDrafts(
 // 拉取失败只是没有中文显示名，不阻断导入，故返回空表。
 let zhCache: { sha: string; names: AgentZhNames } | null = null;
 
-/** 拉取并缓存中文名映射（key 为 frontmatter 英文 name） */
+/**
+ * 拉取并缓存中文名映射（key 为 frontmatter 英文 name）。
+ * 内存按 commitSha 命中；传入 cacheFile 时再落一份盘，重启后不必重新联网拉取。
+ */
 export async function loadZhNames(
   commitSha: string,
-  fetchFn: RemoteFetcher
+  fetchFn: RemoteFetcher,
+  cacheFile?: string
 ): Promise<AgentZhNames> {
   if (zhCache && zhCache.sha === commitSha) return zhCache.names;
+  if (cacheFile) {
+    try {
+      const saved = JSON.parse(await fsp.readFile(cacheFile, 'utf8')) as {
+        sha?: unknown;
+        names?: unknown;
+      } | null;
+      if (saved && saved.sha === commitSha && saved.names && typeof saved.names === 'object') {
+        const names: AgentZhNames = {};
+        for (const [key, value] of Object.entries(saved.names as Record<string, unknown>)) {
+          if (!value || typeof value !== 'object') continue;
+          const v = value as Record<string, unknown>;
+          names[key] = { name: String(v.name ?? ''), description: String(v.description ?? '') };
+        }
+        if (Object.keys(names).length > 0) {
+          zhCache = { sha: commitSha, names };
+          return names;
+        }
+      }
+    } catch {
+      // 没缓存或损坏：继续走网络
+    }
+  }
   try {
     // 锁 commitSha：清单的文件名来自该提交，取 main 可能对不上新文件名
     const raw = await fetchFn(zhNamesRawUrl(commitSha), { maxBytes: 4 * 1024 * 1024 });
@@ -121,7 +149,13 @@ export async function loadZhNames(
       const v = value as Record<string, unknown>;
       names[key] = { name: String(v.name ?? ''), description: String(v.description ?? '') };
     }
+    if (Object.keys(names).length === 0) return {};
     zhCache = { sha: commitSha, names };
+    if (cacheFile) {
+      await atomicWriteFile(cacheFile, JSON.stringify({ sha: commitSha, names }), 'utf8').catch(
+        () => undefined
+      );
+    }
     return names;
   } catch {
     return {};

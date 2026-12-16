@@ -87,6 +87,12 @@ export async function refreshSource(
       default:
         throw new Error(`不支持的来源类型：${source.kind}`);
     }
+    // 上游 commit 没变：清单内容不会变，不重写缓存文件、不动已有译文映射
+    const existing = await readSourceCatalog(source.id, dir).catch(() => null);
+    if (existing && existing.commitSha === catalog.commitSha) {
+      await clearSourceError(source.id, dir);
+      return { ok: true, catalog: existing };
+    }
     await writeSourceCatalog(source.id, catalog, dir);
     await clearSourceError(source.id, dir);
     return { ok: true, catalog };

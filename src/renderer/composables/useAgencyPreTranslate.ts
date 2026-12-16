@@ -20,8 +20,9 @@
  * - 只用 setTimeout 起步，用户正在滚动/点击时让路；
  * - 连续失败立即停（多半是没配模型或额度用尽），不空转 168 次；
  * - 打开预览时暂停：正文翻译优先级更高，不和它抢带宽；离开页面自动放开；
- * - 单轮有预算上限：一次最多翻 PRE_TRANSLATE_BUDGET 条，翻满就停等用户点继续，
- *   避免刚打开应用就把整库 268 条一次性请求完；
+ * - 按批推进：每批最多 PRE_TRANSLATE_BUDGET 条，一批翻完歇一下自动接着下一批，
+ *   直到本轮全部翻完（不再停在批次边界等用户点「继续」）；每批之间留一点间隔，
+ *   既让界面刷新，也避免一整串请求毫无间断地打满模型接口；
  * - 绑定来源：每条保存都带队列所属 sourceId，落盘目录由它决定。
  */
 import { computed, getCurrentInstance, onUnmounted, ref, shallowRef, type Ref } from 'vue';
@@ -42,9 +43,10 @@ export const PRE_TRANSLATE_GAP_MS = 500;
 /** 连续失败到几次就停：正常网络抖动不该让整个队列空跑 */
 export const PRE_TRANSLATE_MAX_FAILURES = 3;
 /**
- * 单轮预算：一次最多翻多少条。
- * 268 个角色全翻一遍要 268 次请求，一进页面就全发出去等于替用户决定花多少钱；
- * 这里按轮切分，翻满就停，界面给出「还有 N 条」和「继续」，由用户决定要不要再花。
+ * 每批条数：一批最多翻多少条，翻满歇一下就接着下一批。
+ * 分批只是为了把连续请求切成一串可控的段落（每批之间留间隔、让界面刷新），
+ * 不再在批次边界停下等用户点「继续」——用户要的是「一批批往下翻，直到全部翻完」。
+ * 0 表示不分批。
  */
 export const PRE_TRANSLATE_BUDGET = 30;
 /**
@@ -89,6 +91,12 @@ interface PreTranslateOptions {
     contentHash: string,
     patch: { titleZh: string; descriptionZh: string; skippedAt?: string }
   ) => void;
+  /**
+   * 队列启动前从主进程重读到的该来源完整磁盘索引。
+   * 页面索引可能因切源/加载竞态为空或仍是旧来源，用它覆盖后再排候选，
+   * 避免把已翻过的条目当没翻过重翻，也让卡片立即显示落盘的译文。
+   */
+  onIndexLoaded?: (index: AgencyTranslationIndex) => void;
   /** 每条之间的间隔；默认按线上节奏，测试传 0 */
   gapMs?: number;
   /** 单轮预算；默认 PRE_TRANSLATE_BUDGET，测试可调小 */
@@ -161,8 +169,9 @@ interface RunInputs {
   candidates: readonly AgencyAgentView[];
   index: AgencyTranslationIndex;
   gapMs: number;
+  /** 每批条数；0 = 不分批。批次只影响请求节奏，不影响「翻到全部完成」 */
   budget: number;
-  /** true = 用户点了「继续 / 重试」：忽略上一轮的预算用尽 / 停因；false = 页面进入时的自动排队 */
+  /** true = 用户点了「继续 / 重试」：忽略上一轮的停因；false = 页面进入时的自动排队 */
   force: boolean;
 }
 
@@ -182,9 +191,12 @@ function createTask(sourceId: string) {
   const stopCode = ref<PreTranslateStopCode>('');
   /** 连续失败条数，页面拼进提示文案 */
   const stopFailures = ref(0);
-  /** 本轮预算是否已用完（不是出错，是正常的「下一批」） */
+  /**
+   * 「本轮预算用完」的两个字段。
+   * 改成按批自动推进后，队列不再停在批次边界，所以它们恒为 false / 0；
+   * 保留是为了界面与测试的接口稳定（页面靠它们决定要不要显示「继续翻译」）。
+   */
   const budgetReached = ref(false);
-  /** 预算用完时还剩多少条没翻 */
   const budgetRest = ref(0);
   const remaining = computed(() => Math.max(0, total.value - done.value));
 
@@ -283,12 +295,6 @@ function createTask(sourceId: string) {
     });
   }
 
-  /** 本轮计划条数：待翻总数按预算裁剪；预算为 0 表示不限 */
-  function planSize(pending: number): number {
-    if (budget > 0 && pending > budget) return budget;
-    return pending;
-  }
-
   function applyLocal(contentHash: string, patch: TranslatedPatch): void {
     const previous = index[contentHash] ?? index[contentHash.toLowerCase()];
     const produced = Boolean(patch.titleZh || patch.descriptionZh);
@@ -326,6 +332,8 @@ function createTask(sourceId: string) {
     }
 
     let failures = 0;
+    /** 本批已翻条数：到每批上限就歇一下接着下一批，不停在批次边界 */
+    let batchDone = 0;
     for (;;) {
       while (pauseReasons.size > 0 && !aborted()) {
         await new Promise<void>((resolve) => { pauseWaiters.push(resolve); });
@@ -340,17 +348,17 @@ function createTask(sourceId: string) {
         return;
       }
 
-      // 预算用完：不是失败，只是这一轮不再花更多额度
-      if (budget > 0 && done.value >= budget) {
-        budgetRest.value = queue.length;
-        budgetReached.value = true;
-        isRunning.value = false;
-        return;
+      // 一批翻满：歇一下自动接着下一批，而不是停下等用户点「继续」
+      if (budget > 0 && batchDone >= budget) {
+        batchDone = 0;
+        const pauseMs = gapMs * 2;
+        if (pauseMs > 0) await sleep(pauseMs);
+        if (aborted()) return;
+        continue;
       }
 
-      // 进度上限不超过预算：否则「本轮 41 条」却只翻 30 条就停，进度条永远差一截
-      const cap = budget > 0 ? budget : Number.POSITIVE_INFINITY;
-      total.value = Math.max(total.value, Math.min(done.value + queue.length, cap));
+      // 进度按整轮累计：分批只是内部节奏，界面看到的是「已完成 / 本轮共多少条」
+      total.value = Math.max(total.value, done.value + queue.length);
 
       const agent = queue[0];
       const wantTitle = needsTitle(agent);
@@ -489,6 +497,7 @@ function createTask(sourceId: string) {
 
       // 不论成功失败都记下来：失败的那条不在本轮反复重试，交给下次
       handled.add(agent.blobSha);
+      batchDone += 1;
 
       if (failures >= PRE_TRANSLATE_MAX_FAILURES) {
         stopCode.value = 'failures';
@@ -507,7 +516,8 @@ function createTask(sourceId: string) {
   /**
    * 用新的页面快照开始（或续上）本来源的一轮队列。
    * 已在跑则什么都不做：重新进页面/切回来不能把进度清零重翻；
-   * 上一轮因预算或失败停下时，只有用户显式点「继续 / 重试」(force) 才重开。
+   * 上一轮因连续失败停下时，只有用户显式点「重试」(force) 才重开。
+   * 一轮之内按批推进、自动续翻，直到待翻清单清空。
    */
   function begin(inputs: RunInputs): void {
     if (isRunning.value && !stopped) return;
@@ -530,7 +540,7 @@ function createTask(sourceId: string) {
     const myRun = runToken;
     handled = new Set<string>();
     done.value = 0;
-    total.value = planSize(pending.length);
+    total.value = pending.length;
     // 不重置 paused：用户在弹窗里暂停、队列此时才启动的场景，暂停意图要保留
     isRunning.value = true;
     whenIdle(() => { void runQueue(myRun); });
@@ -593,6 +603,8 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
   const current = shallowRef<PreTranslateTask | null>(null);
   /** 本页面是否按住了弹窗暂停：离开页面时只放掉自己按的那一个 */
   let dialogPaused = false;
+  /** 启动令牌：切源/卸载后，尚未完成的启动准备（等索引）必须作废 */
+  let bindToken = 0;
 
   const listener: TranslatedListener = (contentHash, patch) => {
     options.onTranslated(contentHash, patch);
@@ -625,35 +637,52 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
   }
 
   function detach(): void {
+    bindToken += 1;
     unbind();
   }
 
-  /** 页面进入/来源刷新后排队；同一个来源已在跑就直接续上原进度 */
-  function start(): void {
+  /** 从主进程读该来源的完整磁盘译文索引；IPC 不可用或失败时退回页面内存索引 */
+  async function readDiskIndex(sourceId: string): Promise<AgencyTranslationIndex | null> {
+    const api = window.electronAPI?.agency;
+    if (!api?.listTranslationIndex) return null;
+    try {
+      const loaded = await api.listTranslationIndex(sourceId ? { sourceId } : undefined);
+      return loaded ?? {};
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 页面进入/来源刷新/点继续时排队：
+   * 先重读磁盘索引校准页面视图，再复用同来源已有队列（在跑就直接续上原进度）。
+   * 若没有 `listTranslationIndex`（纯逻辑测试），全程同步直接进入 start。
+   */
+  async function beginRun(force: boolean): Promise<void> {
     if (!enabled.value) return;
-    const task = getTask(sourceIdNow());
+    const myToken = ++bindToken;
+    const sourceId = sourceIdNow();
+    const diskIndex = await readDiskIndex(sourceId);
+    if (myToken !== bindToken || !enabled.value) return;
+    if (diskIndex) options.onIndexLoaded?.(diskIndex);
+    const task = getTask(sourceId);
     bind(task);
     task.begin({
       candidates: options.getCandidates(),
-      index: options.getIndex(),
+      index: diskIndex ?? options.getIndex(),
       gapMs: options.gapMs ?? PRE_TRANSLATE_GAP_MS,
       budget: options.budget ?? PRE_TRANSLATE_BUDGET,
-      force: false,
+      force,
     });
+  }
+
+  function start(): void {
+    void beginRun(false);
   }
 
   /** 用户点「继续 / 重试」：忽略上轮预算用尽 / 停因，用最新快照重开一轮 */
   function runFresh(): void {
-    if (!enabled.value) return;
-    const task = getTask(sourceIdNow());
-    bind(task);
-    task.begin({
-      candidates: options.getCandidates(),
-      index: options.getIndex(),
-      gapMs: options.gapMs ?? PRE_TRANSLATE_GAP_MS,
-      budget: options.budget ?? PRE_TRANSLATE_BUDGET,
-      force: true,
-    });
+    void beginRun(true);
   }
 
   function pause(reason: PauseReason = 'dialog'): void {
@@ -669,6 +698,7 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
   }
 
   function stop(): void {
+    bindToken += 1;
     dialogPaused = false;
     const task = current.value ?? tasks.get(sourceIdNow());
     task?.stop();
@@ -687,6 +717,7 @@ export function useAgencyPreTranslate(options: PreTranslateOptions) {
       // 存不住也不影响本次会话的开关效果
     }
     if (!value) {
+      bindToken += 1;
       dialogPaused = false;
       stopAllTasks();
       return;

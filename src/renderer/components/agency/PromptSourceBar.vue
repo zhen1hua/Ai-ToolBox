@@ -11,8 +11,8 @@ import { Refresh, Settings, Trash, Plus } from '@vicons/tabler'
 import { usePromptSources } from '~/composables/usePromptSources'
 
 const emit = defineEmits<{
-  /** 来源切换成功后通知父组件重新加载清单 */
-  changed: []
+  /** 当前活动来源切换/刷新/清空后通知父组件重新加载清单；带来源 id 便于直接用会话缓存 */
+  changed: [sourceId?: string]
 }>()
 
 const sourcesApi = usePromptSources()
@@ -40,7 +40,7 @@ async function switchSource(id: string) {
   if (id === sourcesApi.activeId.value) return
   const result = await sourcesApi.switchTo(id)
   feedback.value = result.ok ? '' : (result.error ?? '切换失败')
-  if (result.ok) emit('changed')
+  if (result.ok) emit('changed', id)
 }
 
 async function toggle(id: string, enabled: boolean) {
@@ -53,12 +53,13 @@ async function refreshSource(id: string) {
   feedback.value = result.ok
     ? `已刷新，${result.count ?? 0} 条`
     : (result.error ?? '刷新失败')
-  if (result.ok) emit('changed')
+  if (result.ok && id === sourcesApi.activeId.value) emit('changed', id)
 }
 
 async function clearCache(id: string) {
   const result = await sourcesApi.clearCache(id)
   feedback.value = result.ok ? '缓存已清空' : (result.error ?? '清空失败')
+  if (result.ok && id === sourcesApi.activeId.value) emit('changed', id)
 }
 
 async function removeSource(id: string) {

@@ -7,6 +7,7 @@ import {
   lookupAgentZhName,
   mergeAgentZhNames,
   normalizeAgentNameKey,
+  orderAgentViewsByDivision,
   displayAgentDescription,
   displayAgentTitle,
   zhNameCoverage,
@@ -239,5 +240,36 @@ describe('官方只有中文名、没写简介时的 AI 简介', () => {
     expect(views[0].titleZhAuto).toBe('');
     expect(views[0].descriptionZhAuto).toBe('审查代码质量与安全。');
     expect(displayAgentDescription(views[0])).toBe('审查代码质量与安全。');
+  });
+});
+
+describe('后台预翻译与列表共用显示顺序', () => {
+  it('按 divisions 顺序稳定排序，不按清单原顺序把后面的分组先翻', () => {
+    const views = mergeAgentZhNames([
+      entry('analysis', 'analysis-analyze', 'Analyze Answers'),
+      entry('analysis', 'analysis-bill', 'Analyze Bill'),
+      entry('extraction', 'extraction-capture', 'Capture Thinkers Work'),
+      entry('extraction', 'extraction-extract', 'Extract Alpha'),
+    ], {});
+    const ordered = orderAgentViewsByDivision(views, [
+      { id: 'extraction' },
+      { id: 'analysis' },
+    ]);
+    expect(ordered.map((agent) => agent.role)).toEqual([
+      'extraction-capture',
+      'extraction-extract',
+      'analysis-analyze',
+      'analysis-bill',
+    ]);
+  });
+
+  it('未知分组排到最后，且不修改入参数组', () => {
+    const views = mergeAgentZhNames([
+      entry('misc', 'misc-one', 'Misc One'),
+      entry('extraction', 'extraction-capture', 'Capture Thinkers Work'),
+    ], {});
+    const ordered = orderAgentViewsByDivision(views, [{ id: 'extraction' }]);
+    expect(ordered.map((agent) => agent.role)).toEqual(['extraction-capture', 'misc-one']);
+    expect(views.map((agent) => agent.role)).toEqual(['misc-one', 'extraction-capture']);
   });
 });

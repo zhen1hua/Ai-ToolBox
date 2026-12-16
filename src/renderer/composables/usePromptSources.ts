@@ -23,14 +23,18 @@ export function usePromptSources() {
   const isLoading = ref(false);
   const busyId = ref('');
   const error = ref('');
+  /** 列表加载令牌：切换来源后旧响应晚到不覆盖新 activeId */
+  let loadToken = 0;
 
   async function load(): Promise<void> {
     const api = window.electronAPI?.sources;
     if (!api) return;
+    const myToken = ++loadToken;
     isLoading.value = true;
     error.value = '';
     try {
       const result = await api.list() as SourceListResult;
+      if (myToken !== loadToken) return;
       if (!result.ok) {
         error.value = result.error ?? '来源列表读取失败';
         return;
@@ -39,13 +43,17 @@ export function usePromptSources() {
       statuses.value = result.statuses ?? [];
       activeId.value = result.activeId || 'agency-agents';
     } catch (e) {
+      if (myToken !== loadToken) return;
       error.value = e instanceof Error ? e.message : '来源列表读取失败';
     } finally {
-      isLoading.value = false;
+      if (myToken === loadToken) isLoading.value = false;
     }
   }
 
-  /** 切换来源：成功返回 true，调用方须重新 loadCatalog */
+  /**
+   * 切换来源：只等主进程写注册表（毫秒级），来源状态列表在后台刷新，
+   * 不再让按钮转圈等全部来源的清单统计读完。
+   */
   async function switchTo(sourceId: string): Promise<{ ok: boolean; error?: string }> {
     const api = window.electronAPI?.sources;
     if (!api) return { ok: false, error: '当前环境不支持来源管理' };
@@ -54,7 +62,7 @@ export function usePromptSources() {
       const result = await api.switch(sourceId);
       if (!result.ok) return { ok: false, error: result.error ?? '切换失败' };
       activeId.value = sourceId;
-      await load();
+      void load();
       return { ok: true };
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : '切换失败' };

@@ -137,6 +137,27 @@ export function mergeAgentZhNames(
   });
 }
 
+/**
+ * 按界面分组顺序（divisions 顺序）稳定排序角色视图。
+ * 后台预翻译与列表共用这个顺序：用户先看到的卡片先翻，
+ * 不会出现「本轮已翻 30 条但当前屏幕全是英文」。
+ */
+export function orderAgentViewsByDivision(
+  agents: readonly AgencyAgentView[],
+  divisions: readonly { id: string }[]
+): AgencyAgentView[] {
+  if (divisions.length === 0) return agents.slice();
+  const order = new Map(divisions.map((division, index) => [division.id, index]));
+  return agents
+    .map((agent, index) => ({ agent, index }))
+    .sort((a, b) => {
+      const ai = order.get(a.agent.division) ?? Number.MAX_SAFE_INTEGER;
+      const bi = order.get(b.agent.division) ?? Number.MAX_SAFE_INTEGER;
+      return ai - bi || a.index - b.index;
+    })
+    .map(({ agent }) => agent);
+}
+
 /** 搜索过滤：稳定 id、英文名、路径、中文名、中文描述、AI 译文都参与，大小写与首尾空格不敏感 */
 export function filterAgentViews(agents: readonly AgencyAgentView[], query: string): AgencyAgentView[] {
   const keyword = query.trim().toLowerCase();

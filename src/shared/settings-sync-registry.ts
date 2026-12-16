@@ -408,6 +408,8 @@ export const SETTINGS_SYNC_SCAN_EXCLUSIONS: readonly { locator: string; reason: 
   { locator: 'file:update-state.json', reason: '更新检查的缓存（上次检查时间与版本），可重建，不是设置' },
   { locator: 'file:sources.json', reason: '提示词来源清单的运行时缓存（远端提交、拉取时间），可重建，不是设置' },
   { locator: 'file:error.json', reason: '来源拉取失败的运行时错误缓存，下次刷新即覆盖，不是设置' },
+  { locator: 'file:translations-index.json', reason: '角色译文索引映射（blob SHA → 中文标题/简介）的运行时缓存，可由译文目录重建，不是设置' },
+  { locator: 'file:zh-names.json', reason: '上游中文名表的本地缓存，按清单 commit 重建，不是设置' },
   { locator: 'localStorage:xiaoma-demo:prompt-ids', reason: '演示数据标记：记录本应用写入的演示提示词 id，清理时只删自己写的，不是设置' },
   { locator: 'localStorage:master-key.enc', reason: '源码扫描对密钥文件名的误报，实际不写 localStorage' }
 ]);

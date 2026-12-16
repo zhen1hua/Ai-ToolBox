@@ -21,7 +21,13 @@ import {
   SOURCE_ID_RE,
 } from '@shared/prompt-sources';
 import type { AgencyCatalog } from '@shared/agency-agents-catalog';
-import { AGENCY_CATALOG_FILE } from './agency-catalog-cache';
+import {
+  AGENCY_CATALOG_FILE,
+  invalidateCatalogCache,
+  readCatalog as readCachedCatalog,
+  writeCatalog as writeCachedCatalog,
+} from './agency-catalog-cache';
+import { atomicWriteFile } from './fs-atomic';
 
 /** 注册表文件名 */
 export const SOURCES_FILE = 'sources.json';
@@ -77,11 +83,20 @@ export function sourceErrorPath(sourceId: string, dir = promptSourcesDir()): str
   return path.join(sourceCacheDir(sourceId, dir), SOURCE_ERROR_FILE);
 }
 
-async function atomicWrite(target: string, content: string): Promise<void> {
-  await fsp.mkdir(path.dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.tmp`;
-  await fsp.writeFile(tmp, content, 'utf8');
-  await fsp.rename(tmp, target);
+function atomicWrite(target: string, content: string): Promise<void> {
+  return atomicWriteFile(target, content, 'utf8');
+}
+
+/**
+ * 注册表读改写串行队列。
+ * 连续快速切源/改启用状态时，多个 IPC 并发执行「读 sources.json → 写回」，
+ * 不排队会互相覆盖（最后一次写回的可能还是旧 active）。
+ */
+let registryChain: Promise<unknown> = Promise.resolve();
+function withRegistryLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = registryChain.then(task, task);
+  registryChain = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 /** 读注册表：文件缺失/损坏都回落内置源；enabled 只覆盖内置源的开关 */
@@ -105,13 +120,17 @@ export async function readSources(dir = promptSourcesDir()): Promise<PromptSourc
   );
 }
 
-/** 读活动来源 id；无效/不存在的 id 一律回落内置第一个来源 */
+/** 读活动来源 id；无效/不存在的 id 一律回落内置第一个来源（一次读取，避免重复解析注册表） */
 export async function readActiveSourceId(dir = promptSourcesDir()): Promise<string> {
   try {
     const raw = await fsp.readFile(sourcesFilePath(dir), 'utf8');
-    const data = JSON.parse(raw) as { active?: unknown };
+    const data = JSON.parse(raw) as Partial<RegistryFile>;
     if (typeof data?.active === 'string' && SOURCE_ID_RE.test(data.active)) {
-      const sources = await readSources(dir);
+      const enabled = data.enabled && typeof data.enabled === 'object' ? data.enabled : null;
+      const sources = applyEnabledOverrides(
+        mergeSources(Array.isArray(data.custom) ? data.custom : null),
+        enabled
+      );
       if (sources.some((s) => s.id === data.active)) return data.active;
     }
   } catch {
@@ -121,30 +140,33 @@ export async function readActiveSourceId(dir = promptSourcesDir()): Promise<stri
 }
 
 /** 切换活动来源；目标必须存在于注册表且已启用 */
-export async function setActiveSourceId(
+export function setActiveSourceId(
   sourceId: string,
   dir = promptSourcesDir()
 ): Promise<{ ok: boolean; error?: string }> {
-  const sources = await readSources(dir);
-  const target = sources.find((s) => s.id === sourceId);
-  if (!target) return { ok: false, error: '来源不存在' };
-  if (!target.enabled) return { ok: false, error: '该来源已停用，请先启用' };
-  const enabled: Record<string, boolean> = {};
-  for (const s of sources) enabled[s.id] = s.id === sourceId ? true : s.enabled;
-  const payload: RegistryFile = {
-    version: 1,
-    enabled,
-    active: sourceId,
-    custom: sources.filter((s) => !s.builtin),
-  };
-  await atomicWrite(sourcesFilePath(dir), JSON.stringify(payload, null, 2));
-  return { ok: true };
+  return withRegistryLock(async () => {
+    const sources = await readSources(dir);
+    const target = sources.find((s) => s.id === sourceId);
+    if (!target) return { ok: false, error: '来源不存在' };
+    if (!target.enabled) return { ok: false, error: '该来源已停用，请先启用' };
+    const current = await readActiveSourceId(dir);
+    if (current === sourceId) return { ok: true };
+    const enabled: Record<string, boolean> = {};
+    for (const s of sources) enabled[s.id] = s.id === sourceId ? true : s.enabled;
+    const payload: RegistryFile = {
+      version: 1,
+      enabled,
+      active: sourceId,
+      custom: sources.filter((s) => !s.builtin),
+    };
+    await atomicWrite(sourcesFilePath(dir), JSON.stringify(payload, null, 2));
+    return { ok: true };
+  });
 }
 
-/** 写启用状态：只保留布尔值，忽略脏字段；保留 active 字段 */
-export async function writeSourceEnabled(
+async function writeSourceEnabledUnlocked(
   sources: readonly PromptSource[],
-  dir = promptSourcesDir()
+  dir: string
 ): Promise<void> {
   const enabled: Record<string, boolean> = {};
   for (const s of sources) if (typeof s.enabled === 'boolean') enabled[s.id] = s.enabled;
@@ -154,46 +176,58 @@ export async function writeSourceEnabled(
   await atomicWrite(sourcesFilePath(dir), JSON.stringify(payload, null, 2));
 }
 
+/** 写启用状态：只保留布尔值，忽略脏字段；保留 active 字段 */
+export function writeSourceEnabled(
+  sources: readonly PromptSource[],
+  dir = promptSourcesDir()
+): Promise<void> {
+  return withRegistryLock(() => writeSourceEnabledUnlocked(sources, dir));
+}
+
 /** 新增自定义来源：校验后写入，返回错误给用户而不是抛异常 */
-export async function addCustomSource(
+export function addCustomSource(
   raw: unknown,
   dir = promptSourcesDir()
 ): Promise<{ ok: boolean; error?: string; sources?: PromptSource[] }> {
   const invalid = validateCustomSource(raw);
-  if (invalid) return { ok: false, error: invalid.error };
+  if (invalid) return Promise.resolve({ ok: false, error: invalid.error });
   const input = raw as Record<string, unknown>;
-  const sources = await readSources(dir);
-  if (sources.some((s) => s.id === input.id)) {
-    return { ok: false, error: '来源 id 已存在' };
-  }
-  const next: PromptSource = {
-    id: input.id as string,
-    name: typeof input.name === 'string' && input.name.trim() ? input.name.trim() : String(input.id),
-    description: typeof input.description === 'string' ? input.description : '',
-    repo: String(input.repo).trim(),
-    homeUrl: `https://github.com/${String(input.repo).trim()}`,
-    kind: 'custom-tree',
-    builtin: false,
-    enabled: true,
-    pathPrefix: String(input.pathPrefix).trim(),
-  };
-  const merged = [...sources, next];
-  await writeSourceEnabled(merged, dir);
-  return { ok: true, sources: merged };
+  return withRegistryLock(async () => {
+    const sources = await readSources(dir);
+    if (sources.some((s) => s.id === input.id)) {
+      return { ok: false, error: '来源 id 已存在' };
+    }
+    const next: PromptSource = {
+      id: input.id as string,
+      name: typeof input.name === 'string' && input.name.trim() ? input.name.trim() : String(input.id),
+      description: typeof input.description === 'string' ? input.description : '',
+      repo: String(input.repo).trim(),
+      homeUrl: `https://github.com/${String(input.repo).trim()}`,
+      kind: 'custom-tree',
+      builtin: false,
+      enabled: true,
+      pathPrefix: String(input.pathPrefix).trim(),
+    };
+    const merged = [...sources, next];
+    await writeSourceEnabledUnlocked(merged, dir);
+    return { ok: true, sources: merged };
+  });
 }
 
 /** 删除自定义来源：内置源拒绝删除（只能停用），缓存另由 clearSourceCache 处理 */
-export async function removeCustomSource(
+export function removeCustomSource(
   sourceId: string,
   dir = promptSourcesDir()
 ): Promise<{ ok: boolean; error?: string; sources?: PromptSource[] }> {
-  const sources = await readSources(dir);
-  const target = sources.find((s) => s.id === sourceId);
-  if (!target) return { ok: false, error: '来源不存在' };
-  if (target.builtin) return { ok: false, error: '内置来源不能删除，只能停用' };
-  const merged = sources.filter((s) => s.id !== sourceId);
-  await writeSourceEnabled(merged, dir);
-  return { ok: true, sources: merged };
+  return withRegistryLock(async () => {
+    const sources = await readSources(dir);
+    const target = sources.find((s) => s.id === sourceId);
+    if (!target) return { ok: false, error: '来源不存在' };
+    if (target.builtin) return { ok: false, error: '内置来源不能删除，只能停用' };
+    const merged = sources.filter((s) => s.id !== sourceId);
+    await writeSourceEnabledUnlocked(merged, dir);
+    return { ok: true, sources: merged };
+  });
 }
 
 /** 清单内容校验；损坏视为无缓存（等效清空，不波及别处） */
@@ -209,32 +243,29 @@ function parseCatalog(raw: string): AgencyCatalog | null {
   }
 }
 
-/** 读单源缓存清单；兼容早期版本写下的 catalog.json */
+/** 读单源缓存清单；兼容早期版本写下的 catalog.json；走内存缓存避免每次切源重新解析 */
 export async function readSourceCatalog(
   sourceId: string,
   dir = promptSourcesDir()
 ): Promise<AgencyCatalog | null> {
+  const sourceDir = sourceCacheDir(sourceId, dir);
+  const cached = await readCachedCatalog(sourceDir);
+  if (cached) return cached;
   try {
-    const parsed = parseCatalog(await fsp.readFile(sourceCatalogPath(sourceId, dir), 'utf8'));
-    if (parsed) return parsed;
-  } catch {
-    // 新文件不存在：继续尝试旧文件名
-  }
-  try {
-    const legacy = path.join(sourceCacheDir(sourceId, dir), LEGACY_CATALOG_FILE);
+    const legacy = path.join(sourceDir, LEGACY_CATALOG_FILE);
     return parseCatalog(await fsp.readFile(legacy, 'utf8'));
   } catch {
     return null;
   }
 }
 
-/** 写单源缓存清单（原子写，失败只影响该源） */
+/** 写单源缓存清单（原子写，失败只影响该源；同时更新清单内存缓存） */
 export async function writeSourceCatalog(
   sourceId: string,
   catalog: AgencyCatalog,
   dir = promptSourcesDir()
 ): Promise<void> {
-  await atomicWrite(sourceCatalogPath(sourceId, dir), JSON.stringify(catalog));
+  await writeCachedCatalog(catalog, sourceCacheDir(sourceId, dir));
 }
 
 /** 记录/清除单源最近一次错误；状态单独一个文件，清单本身永远不被错误信息污染 */
@@ -263,6 +294,7 @@ async function readSourceError(sourceId: string, dir = promptSourcesDir()): Prom
 /** 清空单源缓存（清单 + 译文 + 错误），其它来源的目录完全不碰 */
 export async function clearSourceCache(sourceId: string, dir = promptSourcesDir()): Promise<void> {
   const target = sourceCacheDir(sourceId, dir);
+  invalidateCatalogCache(target);
   await fsp.rm(target, { recursive: true, force: true });
 }
 
