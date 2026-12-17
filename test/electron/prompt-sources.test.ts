@@ -146,6 +146,37 @@ describe('自定义 tree 来源', () => {
     expect(catalog.agents).toHaveLength(2);
     expect(catalog.agents.map((a) => a.division).sort()).toEqual(['coding', 'writing']);
   });
+
+  it('空前缀时按仓库根目录两级解析（agency-agents-zh 结构）', () => {
+    const tree = JSON.stringify({
+      tree: [
+        { type: 'blob', path: 'academic/academic-anthropologist.md', sha: 'a'.repeat(40), size: 5000 },
+        { type: 'blob', path: 'company/chief-executive-officer.md', sha: 'b'.repeat(40), size: 4000 },
+        { type: 'blob', path: 'README.md', sha: 'c'.repeat(40), size: 100 },
+        { type: 'blob', path: 'academic/deep/nested.md', sha: 'd'.repeat(40), size: 100 },
+        { type: 'blob', path: '../evil/traversal.md', sha: 'e'.repeat(40), size: 100 },
+      ],
+    });
+    const catalog = buildCustomTreeCatalog(tree, 'jnMetaCode/agency-agents-zh', COMMIT, '');
+    expect(catalog.agents).toHaveLength(2);
+    expect(catalog.agents.map((a) => a.division).sort()).toEqual(['academic', 'company']);
+    expect(catalog.agents.every((a) => a.sourceUrl.includes(COMMIT))).toBe(true);
+  });
+});
+
+describe('agency-agents-zh 内置源', () => {
+  it('作为内置源存在，走 custom-tree 且前缀为空', () => {
+    const source = BUILTIN_SOURCES.find((s) => s.id === 'agency-agents-zh');
+    expect(source).toBeDefined();
+    expect(source?.kind).toBe('custom-tree');
+    expect(source?.repo).toBe('jnMetaCode/agency-agents-zh');
+    expect(source?.pathPrefix).toBe('');
+    expect(source?.builtin).toBe(true);
+  });
+
+  it('损坏注册表回落的默认列表包含它', () => {
+    expect(mergeSources(null).map((s) => s.id)).toContain('agency-agents-zh');
+  });
 });
 
 describe('新来源分类中文名', () => {
@@ -159,7 +190,8 @@ describe('新来源分类中文名', () => {
       'product-strategy', 'productivity-tasks', 'project-management', 'research-analysis',
       'safety-compliance', 'translation', 'uncategorized', 'writing-academic',
     ];
-    for (const id of [...fabric, ...awesome]) {
+    const zh = ['company', 'evals', 'examples', 'hr', 'integrations', 'legal', 'scripts', 'strategy', 'supply-chain'];
+    for (const id of [...fabric, ...awesome, ...zh]) {
       expect(divisionLabelZh(id, 'EN')).not.toBe('EN');
       expect(divisionLabelZh(id, 'EN')).not.toBe(id);
     }

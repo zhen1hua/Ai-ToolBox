@@ -69,6 +69,17 @@ export const EXTRA_DIVISION_LABELS_ZH: Readonly<Record<string, string>> = {
   translation: '翻译',
   'writing-academic': '写作与学术',
   uncategorized: '未分类',
+
+  // ---- agency-agents-zh：分类目录名与上游 divisions.json 大体一致，下列为它独有 ----
+  company: '公司与高管',
+  evals: '评测',
+  examples: '示例',
+  hr: '人力资源',
+  integrations: '集成',
+  legal: '法律',
+  scripts: '脚本工具',
+  strategy: '战略',
+  'supply-chain': '供应链',
 };
 
 /** 一个部门及其下属角色；count 与 agents.length 恒等，便于列表直接渲染 */

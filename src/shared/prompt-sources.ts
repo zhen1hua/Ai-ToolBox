@@ -88,6 +88,21 @@ export const BUILTIN_SOURCES: readonly PromptSource[] = [
     builtin: true,
     enabled: true,
   },
+  {
+    // 出处：jnMetaCode/agency-agents-zh（https://github.com/jnMetaCode/agency-agents-zh），MIT。
+    // 系上游 msitarzewski/agency-agents 的中文社区 fork，含 67 个中国本土原创角色。
+    // 内容已是中文，无需预翻译；分类目录直接在仓库根下，pathPrefix 留空走根目录两级解析。
+    // 实测（2026-12-17）：适配器经安全过滤后产出 320 篇 / 24 分类。
+    id: 'agency-agents-zh',
+    name: 'Agency Agents 中文版',
+    description: 'MIT · agency-agents 中文社区版，320 篇角色含 67 个中国本土角色',
+    repo: 'jnMetaCode/agency-agents-zh',
+    homeUrl: 'https://github.com/jnMetaCode/agency-agents-zh',
+    kind: 'custom-tree',
+    builtin: true,
+    enabled: true,
+    pathPrefix: '',
+  },
 ];
 
 /** 校验自定义来源定义；返回 null 表示合法，否则返回给用户看的错误 */

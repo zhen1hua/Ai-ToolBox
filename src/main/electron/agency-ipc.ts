@@ -470,13 +470,13 @@ export function registerAgencyIpcHandlers(): void {
     async (
       _event,
       payload: { agentId?: unknown; sourceId?: unknown }
-    ): Promise<{ ok: boolean; description: string; excerpt: string; error?: string }> => {
+    ): Promise<{ ok: boolean; name: string; description: string; excerpt: string; error?: string }> => {
       const agentId = typeof payload?.agentId === 'string' ? payload.agentId : '';
-      if (!agentId) return { ok: false, description: '', excerpt: '', error: '缺少角色 id' };
+      if (!agentId) return { ok: false, name: '', description: '', excerpt: '', error: '缺少角色 id' };
       const catalog = await catalogForSourceId(payload?.sourceId);
-      if (!catalog) return { ok: false, description: '', excerpt: '', error: '请先刷新清单' };
+      if (!catalog) return { ok: false, name: '', description: '', excerpt: '', error: '请先刷新清单' };
       const entry = findEntry(catalog, agentId);
-      if (!entry) return { ok: false, description: '', excerpt: '', error: '清单中找不到该角色' };
+      if (!entry) return { ok: false, name: '', description: '', excerpt: '', error: '清单中找不到该角色' };
       return downloadAgentSourceSummary(entry, fetchRemoteContent);
     }
   );

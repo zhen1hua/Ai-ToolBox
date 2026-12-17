@@ -149,24 +149,29 @@ async function persistTranslation(
   else await agency.saveTranslation({ record });
 }
 
-/** 取原文素材（frontmatter 简介或正文摘录）；IPC 不可用时按「没有素材」处理，不阻断标题翻译 */
+/**
+ * 取原文素材（frontmatter 标题/简介、或正文摘录）。
+ * IPC 不可用时按「没有素材」处理，不阻断标题翻译。
+ * name 用于中文原文直采：上游本身就是中文的角色（如 agency-agents-zh）不该再送模型。
+ */
 async function readSourceSummary(
   agentId: string,
   sourceId: string
-): Promise<{ ok: boolean; description: string; excerpt: string }> {
+): Promise<{ ok: boolean; name: string; description: string; excerpt: string }> {
   const agency = window.electronAPI?.agency;
-  if (!agency?.getAgentSourceSummary) return { ok: true, description: '', excerpt: '' };
+  if (!agency?.getAgentSourceSummary) return { ok: true, name: '', description: '', excerpt: '' };
   try {
     const res = await agency.getAgentSourceSummary(
       sourceId ? { agentId, sourceId } : { agentId }
     );
     return {
       ok: res?.ok !== false,
+      name: String(res?.name ?? ''),
       description: String(res?.description ?? ''),
       excerpt: String(res?.excerpt ?? ''),
     };
   } catch {
-    return { ok: false, description: '', excerpt: '' };
+    return { ok: false, name: '', description: '', excerpt: '' };
   }
 }
 
@@ -370,14 +375,19 @@ function createTask(sourceId: string) {
       const wantDescription = needsDescription(agent);
 
       try {
-        // 缺简介时才取原文素材：原文有简介就翻译，没有就给摘录让模型提炼
+        // 缺标题或缺简介时都要取原文素材：
+        // - 原文有简介就翻译（或中文原文直采），没有就给摘录让模型提炼；
+        // - frontmatter 的 name 也要拿——中文 fork 的标题本来就是中文，
+        //   不取就无从判断，会白白送模型翻一遍（实测 320 条全排队）。
+        let sourceName = '';
         let sourceDescription = '';
         let sourceExcerpt = '';
         let summaryFailed = false;
-        if (wantDescription) {
+        if (wantTitle || wantDescription) {
           const summary = await readSourceSummary(agent.id, sourceId);
           if (aborted()) return;
           if (summary.ok) {
+            sourceName = summary.name;
             sourceDescription = summary.description;
             sourceExcerpt = summary.excerpt;
           } else {
@@ -385,7 +395,51 @@ function createTask(sourceId: string) {
           }
         }
 
-        const attemptDescription = wantDescription && !summaryFailed;
+        /**
+         * 中文原文直采：frontmatter 里本来就是中文的标题/简介，直接拿来做中文值，
+         * 对应字段不再送模型。中文源（agency-agents-zh）的 name/description 都是中文，
+         * 两个字段都命中 → 一次请求都不发；英文源均不命中 → 行为逐字不变。
+         *
+         * 按字段独立判定很关键：英文名 + 中文简介时只翻标题，中文名 + 英文简介时只翻简介。
+         */
+        const nativeTitle = wantTitle && !summaryFailed && alreadyChinese(sourceName)
+          ? sourceName.trim()
+          : '';
+        const nativeDescription = wantDescription && !summaryFailed && alreadyChinese(sourceDescription)
+          ? sourceDescription.trim()
+          : '';
+
+        // 直采已满足的字段从「要模型做」里扣除；两个都满足就走下面的无请求分支
+        const needTitle = wantTitle && !nativeTitle;
+        const needDescription = wantDescription && !nativeDescription;
+
+        // 两个字段都由原文直接满足：落盘、跳过模型
+        if (wantTitle && wantDescription && !needTitle && !needDescription) {
+          const translatedAt = new Date().toISOString();
+          try {
+            await persistTranslation(
+              {
+                contentHash: agent.blobSha,
+                titleZh: nativeTitle,
+                descriptionZh: nativeDescription,
+                model: ai.model,
+                translatedAt,
+              },
+              sourceId
+            );
+          } catch (e) {
+            console.warn('[预翻译] 中文原文落盘失败', agent.nameFromPath, e instanceof Error ? e.message : e);
+          }
+          if (aborted()) return;
+          const patch: TranslatedPatch = { titleZh: nativeTitle, descriptionZh: nativeDescription };
+          applyLocal(agent.blobSha, patch);
+          notify(agent.blobSha, patch);
+          done.value += 1;
+          failures = 0;
+        } else {
+        // 仅标题由原文满足（中文名 + 仍缺中文简介）：模型只补简介，标题沿用原文中文值，
+        // 落盘时把 nativeTitle 合并进去，绝不覆盖。
+        const attemptDescription = needDescription && !summaryFailed;
         /** 有没有可以据以提炼简介的素材（原文简介或正文摘录） */
         const hasDescriptionMaterial = Boolean(sourceDescription.trim() || sourceExcerpt.trim());
 
@@ -397,7 +451,7 @@ function createTask(sourceId: string) {
          * 改为只落一个带时间戳的跳过标记：7 天内不再为它排队，也不再花钱；
          * 上游补上素材后（标记过期）会自动再试。
          */
-        if (!wantTitle && (!attemptDescription || !hasDescriptionMaterial)) {
+        if (!needTitle && (!attemptDescription || !hasDescriptionMaterial)) {
           const skippedAt = new Date().toISOString();
           console.warn(
             '[预翻译] 缺简介但补不出来，已跳过',
@@ -409,7 +463,14 @@ function createTask(sourceId: string) {
           );
           try {
             await persistTranslation(
-              { contentHash: agent.blobSha, skippedAt, model: ai.model, translatedAt: skippedAt },
+              {
+                contentHash: agent.blobSha,
+                // 中文名已直采到时不能丢：跳过的是简介，标题要留住
+                ...(nativeTitle ? { titleZh: nativeTitle } : {}),
+                skippedAt,
+                model: ai.model,
+                translatedAt: skippedAt,
+              },
               sourceId
             );
           } catch (e) {
@@ -420,7 +481,7 @@ function createTask(sourceId: string) {
             );
           }
           if (aborted()) return;
-          const patch: TranslatedPatch = { titleZh: '', descriptionZh: '', skippedAt };
+          const patch: TranslatedPatch = { titleZh: nativeTitle, descriptionZh: '', skippedAt };
           applyLocal(agent.blobSha, patch);
           notify(agent.blobSha, patch);
           done.value += 1;
@@ -433,8 +494,8 @@ function createTask(sourceId: string) {
           const res = await streamGeneration({
             config: ai.config as never,
             model: ai.model,
-            // 只缺简介时走「只补简介」的短请求：不重生成标题，已有标题不会被改写
-            prompt: wantTitle
+            // 标题已由原文中文直采到时走「只补简介」短请求：不重生成标题，中文名不会被改写
+            prompt: needTitle
               ? buildAgentMetaTranslatePrompt(agent.nameFromPath, sourceDescription, sourceExcerpt)
               : buildAgentDescriptionPrompt(agent.nameFromPath, sourceDescription, sourceExcerpt),
             topic: '角色标题预翻译',
@@ -447,8 +508,8 @@ function createTask(sourceId: string) {
           // 标题与简介分别判定：标题被判「无需翻译」时，补出来的简介仍要落盘。
           // 只补简介的那次不采用模型给的标题——落盘传空串，由 mergeTranslationRecord
           // 保留已有标题，绝不改写。
-          const titleZh = wantTitle && parsed.ok ? parsed.titleZh : '';
-          const descriptionZh = parsed.descriptionZh || '';
+          const titleZh = needTitle && parsed.ok ? parsed.titleZh : nativeTitle;
+          const descriptionZh = parsed.descriptionZh || nativeDescription;
           const gotTitle = Boolean(titleZh);
           const gotDescription = Boolean(descriptionZh);
 
@@ -460,7 +521,7 @@ function createTask(sourceId: string) {
             // 简介这一侧按「是否缺」判，而不是「这次有没有尝试」：素材读不到时
             // 根本没机会尝试，若不算缺，就会留下「缺简介又没标记」的记录，
             // 每次进页面都被重新排队（那正是重复花钱的入口）。
-            const stillMissing = (wantTitle && !gotTitle) || (wantDescription && !gotDescription);
+            const stillMissing = (needTitle && !gotTitle) || (needDescription && !gotDescription);
             const skippedAt = stillMissing ? new Date().toISOString() : '';
             try {
               await persistTranslation(
@@ -500,8 +561,8 @@ function createTask(sourceId: string) {
               JSON.stringify({
                 name: agent.nameFromPath,
                 reason: parsed.reason || '标题与简介都为空',
-                wantTitle,
-                wantDescription,
+                wantTitle: needTitle,
+                wantDescription: needDescription,
                 model: ai.model,
                 raw: rawText.slice(0, 200),
               })
@@ -513,6 +574,8 @@ function createTask(sourceId: string) {
               await persistTranslation(
                 {
                   contentHash: agent.blobSha,
+                  ...(nativeTitle ? { titleZh: nativeTitle } : {}),
+                  ...(nativeDescription ? { descriptionZh: nativeDescription } : {}),
                   skippedAt,
                   model: ai.model,
                   translatedAt: skippedAt,
@@ -527,12 +590,17 @@ function createTask(sourceId: string) {
               );
             }
             if (aborted()) return;
-            const patch: TranslatedPatch = { titleZh: '', descriptionZh: '', skippedAt };
+            const patch: TranslatedPatch = {
+              titleZh: nativeTitle,
+              descriptionZh: nativeDescription,
+              skippedAt,
+            };
             applyLocal(agent.blobSha, patch);
             notify(agent.blobSha, patch);
             // 保留英文原名，本轮继续
             done.value += 1;
           }
+        }
         }
       } catch (e) {
         if (aborted()) return;

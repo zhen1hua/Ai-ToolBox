@@ -201,6 +201,7 @@ export async function downloadAgentSourceSummary(
   if (Number(entry.size) > AGENCY_AGENT_MAX_BYTES) {
     return {
       ok: false,
+      name: '',
       description: '',
       excerpt: '',
       error: `正文超过 ${AGENCY_AGENT_MAX_BYTES} 字节上限，跳过`,
@@ -210,7 +211,7 @@ export async function downloadAgentSourceSummary(
   try {
     raw = await fetchFn(entry.sourceUrl, { maxBytes: AGENCY_AGENT_MAX_BYTES });
   } catch (e) {
-    return { ok: false, description: '', excerpt: '', error: e instanceof Error ? e.message : '下载失败' };
+    return { ok: false, name: '', description: '', excerpt: '', error: e instanceof Error ? e.message : '下载失败' };
   }
   const summary = extractAgentSourceSummary(raw);
   if (key) {

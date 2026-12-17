@@ -203,7 +203,13 @@ export function buildAwesomeCatalog(
   return { commitSha, divisions: sortedDivisions, agents, fetchedAt };
 }
 
-/** 自定义 tree 源：按 pathPrefix 下的两级目录 —— <prefix>/<division>/<role>.md */
+/**
+ * 自定义 tree 源：按 pathPrefix 下的两级目录 —— <prefix>/<division>/<role>.md
+ *
+ * pathPrefix 为空时按「仓库根目录两级」解析 —— <division>/<role>.md。
+ * agency-agents-zh 这类源的分类目录直接位于根下，没有统一前缀，走这条分支。
+ * 两分支都要求恰好两级 .md，更浅/更深的一律跳过，安全边界不变。
+ */
 export function buildCustomTreeCatalog(
   treeRaw: string,
   repo: string,
@@ -217,8 +223,9 @@ export function buildCustomTreeCatalog(
   const divisions = new Map<string, AgencyDivision>();
   for (const item of tree) {
     if (item?.type !== 'blob' || typeof item.path !== 'string') continue;
-    if (!item.path.startsWith(`${prefix}/`)) continue;
-    const rest = item.path.slice(prefix.length + 1);
+    // 空前缀 = 根目录两级：整条路径参与切分；非空前缀：先剥掉前缀再切分。
+    const rest = prefix ? (item.path.startsWith(`${prefix}/`) ? item.path.slice(prefix.length + 1) : '') : item.path;
+    if (!rest) continue;
     const parts = rest.split('/');
     if (parts.length !== 2 || !parts[1].endsWith('.md')) continue;
     const division = parts[0];

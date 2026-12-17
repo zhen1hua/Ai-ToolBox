@@ -176,7 +176,17 @@ description: 中文代码审查专家
 describe('缺失简介的原文素材提取', () => {
   it('有 frontmatter 简介时只给简介，不再拼摘录', () => {
     const summary = extractAgentSourceSummary(EN_DOC);
+    expect(summary.name).toBe('Code Reviewer');
     expect(summary.description).toBe('Expert code reviewer focused on correctness');
+    expect(summary.excerpt).toBe('');
+  });
+
+  it('中文原文带出中文 name/description，供预翻译直采跳过模型', () => {
+    const summary = extractAgentSourceSummary(
+      '---\nname: 人类学家\ndescription: 文化体系、仪式、亲属关系专家\n---\n\n# 人类学家智能体人格\n\n你是人类学家。'
+    );
+    expect(summary.name).toBe('人类学家');
+    expect(summary.description).toBe('文化体系、仪式、亲属关系专家');
     expect(summary.excerpt).toBe('');
   });
 
@@ -209,6 +219,6 @@ See [the guide](https://example.com) for details.
   });
 
   it('空内容返回空素材，不编造', () => {
-    expect(extractAgentSourceSummary('')).toEqual({ description: '', excerpt: '' });
+    expect(extractAgentSourceSummary('')).toEqual({ name: '', description: '', excerpt: '' });
   });
 });

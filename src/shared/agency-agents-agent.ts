@@ -160,10 +160,13 @@ export function parseAgentDocument(
 
 /**
  * 原文摘要（给「缺失简介用 AI 补齐」用）：
- * - description 是 frontmatter 里写好的英文简介，原文有就直接翻译它；
+ * - name 是 frontmatter 里写好的标题；中文 fork 里它本身就是中文，
+ *   预翻译据此跳过模型请求（详见 useAgencyPreTranslate 的中文原文直采）；
+ * - description 是 frontmatter 里写好的简介，原文有就直接翻译它；
  * - excerpt 是原文没有简介时喂给模型的摘录，让模型据此提炼中文简介，避免凭空编造。
  */
 export interface AgentSourceSummary {
+  name: string;
   description: string;
   excerpt: string;
 }
@@ -200,8 +203,10 @@ export function extractAgentSourceSummary(
   maxChars: number = AGENT_SOURCE_EXCERPT_MAX_CHARS
 ): AgentSourceSummary {
   const { frontmatter: fmRaw, content } = splitAgentDocument(raw);
-  const description = parseAgentFrontmatter(fmRaw).description.trim();
+  const frontmatter = parseAgentFrontmatter(fmRaw);
+  const description = frontmatter.description.trim();
   return {
+    name: frontmatter.name.trim(),
     description,
     excerpt: description ? '' : buildSourceExcerpt(content, maxChars),
   };

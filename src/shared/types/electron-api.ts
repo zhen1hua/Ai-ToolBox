@@ -585,9 +585,10 @@ export default interface ElectronApi {
     clearTranslations: (payload?: { sourceId?: string }) => Promise<
       import('../agency-agents-translation').AgencyTranslationCleanupResult
     >
-    /** 简介缺失时的原文素材：有 frontmatter 简介给 description，没有给正文摘录 excerpt */
+    /** 原文素材：frontmatter 的 name/description，简介缺失时另给正文摘录 excerpt */
     getAgentSourceSummary: (payload: { agentId: string; sourceId?: string }) => Promise<{
       ok: boolean
+      name: string
       description: string
       excerpt: string
       error?: string

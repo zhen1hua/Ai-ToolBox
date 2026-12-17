@@ -1068,3 +1068,130 @@ describe('useAgencyPreTranslate - 启动前用磁盘索引校准', () => {
     expect(pre.isRunning.value).toBe(false);
   });
 });
+
+describe('useAgencyPreTranslate - 中文原文直采（中文 fork 不再白花钱）', () => {
+  it('frontmatter 是中文时直接落盘标题/简介，一次模型请求都不发', async () => {
+    mocks.getAgentSourceSummary.mockResolvedValue({
+      ok: true,
+      name: '人类学家',
+      description: '文化体系、仪式、亲属关系专家',
+      excerpt: '',
+    });
+    const patches: { hash: string; patch: Record<string, unknown> }[] = [];
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view({ blobSha: HASH, nameFromPath: 'Academic Anthropologist' })],
+      getIndex: () => ({}),
+      getSourceId: () => 'agency-agents-zh',
+      onTranslated: (hash, patch) => patches.push({ hash, patch }),
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(20);
+
+    expect(mocks.streamGeneration).not.toHaveBeenCalled();
+    const payload = mocks.saveTranslation.mock.calls[0][0] as {
+      sourceId?: string;
+      record?: { titleZh?: string; descriptionZh?: string; skippedAt?: string };
+    };
+    expect(payload.sourceId).toBe('agency-agents-zh');
+    expect(payload.record?.titleZh).toBe('人类学家');
+    expect(payload.record?.descriptionZh).toBe('文化体系、仪式、亲属关系专家');
+    expect(payload.record?.skippedAt || '').toBe('');
+    expect(patches[0].patch.titleZh).toBe('人类学家');
+    expect(pre.done.value).toBe(1);
+  });
+
+  it('中文标题但原文无简介：标题直采不被改写，简介仍按摘录提炼并合并落盘', async () => {
+    mocks.getAgentSourceSummary.mockResolvedValue({
+      ok: true,
+      name: '人类学家',
+      description: '',
+      excerpt: '文化体系与亲属关系的专家。',
+    });
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"title":"不应采用的重译","description":"研究文化与亲属关系。"}',
+    });
+    const patches: Record<string, unknown>[] = [];
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      getSourceId: () => 'agency-agents-zh',
+      onTranslated: (_hash, patch) => patches.push(patch),
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(20);
+
+    // 标题已在原文里，只补简介：走的是短请求，且模型给的标题被丢弃
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
+    const prompt = mocks.streamGeneration.mock.calls[0][0].prompt as string;
+    expect(prompt).toContain('不需要再翻');
+    const payload = mocks.saveTranslation.mock.calls[0][0] as {
+      record?: { titleZh?: string; descriptionZh?: string };
+    };
+    expect(payload.record?.titleZh).toBe('人类学家');
+    expect(payload.record?.descriptionZh).toBe('研究文化与亲属关系。');
+  });
+
+  it('原版英文源：frontmatter 是英文时照常送模型（行为不变）', async () => {
+    mocks.getAgentSourceSummary.mockResolvedValue({
+      ok: true,
+      name: 'Anthropologist',
+      description: 'Expert on cultural systems and kinship.',
+      excerpt: '',
+    });
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"title":"人类学家","description":"文化体系专家。"}',
+    });
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      getSourceId: () => 'agency-agents',
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(20);
+
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
+    const payload = mocks.saveTranslation.mock.calls[0][0] as {
+      record?: { titleZh?: string; descriptionZh?: string };
+    };
+    expect(payload.record?.titleZh).toBe('人类学家');
+    expect(payload.record?.descriptionZh).toBe('文化体系专家。');
+  });
+
+  it('中文 fork 里英文名+中文简介：标题照翻、简介直采，不重复生成简介', async () => {
+    mocks.getAgentSourceSummary.mockResolvedValue({
+      ok: true,
+      name: 'API Architect',
+      description: '负责接口架构设计的资深工程师',
+      excerpt: '',
+    });
+    mocks.streamGeneration.mockResolvedValue({ generatedPrompt: '{"title":"接口架构师"}' });
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view()],
+      getIndex: () => ({}),
+      getSourceId: () => 'agency-agents-zh',
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(20);
+
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
+    const payload = mocks.saveTranslation.mock.calls[0][0] as {
+      record?: { titleZh?: string; descriptionZh?: string };
+    };
+    expect(payload.record?.titleZh).toBe('接口架构师');
+    expect(payload.record?.descriptionZh).toBe('负责接口架构设计的资深工程师');
+  });
+});
