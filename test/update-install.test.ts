@@ -8,6 +8,7 @@ import {
   isAllowedDownloadUrl,
   isPathInsideDir,
   normalizeDigest,
+  pickStaleInstallerNames,
   resolveInstallMode,
   sanitizeInstallerFileName,
   verifyDownloadedFile
@@ -226,10 +227,57 @@ describe('buildInstallerRelayScript / encodePowerShellCommand', () => {
     expect(script).not.toContain('-Verb RunAs');
   });
 
+  it('安装前等子进程退净并确认 exe 能被独占打开', () => {
+    // 主进程退出不等于文件让出：gpu/utility/renderer 还握着 exe 与 app.asar 的句柄，
+    // NSIS 先卸载旧版本，删不掉文件就返回 2 并中止（3.2.63 真机丢升级就是这个原因）
+    expect(script).toContain('Get-Process -Name $appName');
+    expect(script).toContain('Stop-Process -Force');
+    expect(script).toContain('[System.IO.FileShare]::None');
+    // 顺序必须是「等进程 → 等句柄 → 才开装」
+    expect(script.indexOf('Stop-Process -Force')).toBeLessThan(script.indexOf("'/S','--updated'"));
+    expect(script.indexOf('[System.IO.FileShare]::None')).toBeLessThan(script.indexOf("'/S','--updated'"));
+  });
+
+  it('安装器用 WaitForExit 限时，超时就结束它，不用没有超时的 -Wait', () => {
+    expect(script).toContain('WaitForExit(300000)');
+    expect(script).toContain('installer timeout after 300s');
+    expect(script).not.toContain('-Wait -PassThru');
+  });
+
+  it('退出码非 0 时重试一次，再失败也照样把应用拉起来', () => {
+    expect(script).toContain('if ($code -ne 0)');
+    expect(script).toContain('retry once');
+    // 重试在拉起应用之前，用户不会看到「更新了又没变」却没有任何记录
+    expect(script.indexOf('retry once')).toBeLessThan(script.lastIndexOf('Start-Process -FilePath'));
+    expect(script).toContain('installer retry exit code = $code');
+  });
+
   it('base64 解回来是 UTF-16LE 原文（中文不乱码）', () => {
     const encoded = encodePowerShellCommand(script);
     expect(Buffer.from(encoded, 'base64').toString('utf16le')).toBe(script);
     expect(encoded).not.toContain('\n');
+  });
+});
+
+describe('pickStaleInstallerNames', () => {
+  it('只删旧 .exe，保留当前包、半截包和中继文件', () => {
+    const files = [
+      'Ai-ToolBox-3.2.63-Windows-Setup-unsigned.exe',
+      'Ai-ToolBox-3.2.62-Windows-Setup-unsigned.exe',
+      'Ai-ToolBox-3.2.61-Windows-Setup-unsigned.exe.part',
+      'install-relay.ps1',
+      'install-relay.log'
+    ];
+    expect(pickStaleInstallerNames(files, 'C:\\x\\Ai-ToolBox-3.2.63-Windows-Setup-unsigned.exe')).toEqual([
+      'Ai-ToolBox-3.2.62-Windows-Setup-unsigned.exe'
+    ]);
+  });
+
+  it('大小写不敏感，空输入安全', () => {
+    expect(pickStaleInstallerNames(['A.EXE'], 'd:\\dir\\a.exe')).toEqual([]);
+    expect(pickStaleInstallerNames([], 'a.exe')).toEqual([]);
+    // 没给保留项时，所有 .exe 都算旧包（调用方保证 keepPath 非空）
+    expect(pickStaleInstallerNames(['b.exe'], '')).toEqual(['b.exe']);
   });
 });
 

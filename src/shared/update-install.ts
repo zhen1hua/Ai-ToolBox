@@ -233,6 +233,30 @@ export function resolveInstallMode(env: UpdateEnvironment): UpdateInstallMode {
 }
 
 /* ------------------------------------------------------------------ *
+ * 安装包清理
+ * ------------------------------------------------------------------ */
+
+/**
+ * 从下载目录的文件名列表里挑出该删掉的旧安装包。
+ *
+ * 只认 `.exe`：`.part` 是断点续传的半截文件（删了下次得从头下），
+ * 中继脚本 `install-relay.ps1`、日志 `install-relay.log` 也都不是安装包。
+ * `keepPath` 传当前要装的那一个，它永远保留。
+ */
+export function pickStaleInstallerNames(fileNames: string[], keepPath: string): string[] {
+  const keep = String(keepPath ?? '').split(/[\\/]/).pop()?.toLowerCase() ?? '';
+  const stale: string[] = [];
+  for (const raw of fileNames ?? []) {
+    const name = String(raw ?? '');
+    const lower = name.toLowerCase();
+    if (!lower.endsWith('.exe')) continue;
+    if (lower === keep) continue;
+    stale.push(name);
+  }
+  return stale;
+}
+
+/* ------------------------------------------------------------------ *
  * 安装中继脚本
  * ------------------------------------------------------------------ */
 
@@ -288,24 +312,69 @@ export function buildInstallerRelayScript(params: RelayScriptParams): string {
     lines.push('function LogRelay($m) { }');
   }
 
-  const installLine = params.elevate
-    ? [
-        // 受保护目录：交给系统提权。取消 UAC 时这里会抛异常，日志要留下痕迹，
-        // 后面的「拉起应用」照常执行，用户不会只剩下一个被关掉的窗口
-        'try {',
-        `  $p = Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -Verb RunAs -Wait -PassThru -ErrorAction Stop`,
-        '  LogRelay "installer exit code = $($p.ExitCode)"',
-        '} catch {',
-        '  LogRelay "installer failed = $($_.Exception.Message)"',
-        '}'
-      ]
-    : [`$p = Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -Wait -PassThru`, 'LogRelay "installer exit code = $($p.ExitCode)"'];
+  // 只等主进程 pid 消失是不够的：gpu / utility / renderer 是独立进程，主进程退出后它们
+  // 还握着 exe 与 app.asar 的句柄。NSIS 安装器一上来先「卸载旧版本」，删不掉文件就返回 2
+  // 并中止，一个文件都不写——用户看到的就是「点了安装、重启后还是旧版本」。
+  // 所以这里分三步：等同名进程退净 → 结束残留 → 等到 exe 能被独占打开（句柄真释放）。
+  const waitForHandles = [
+    `$appName = [System.IO.Path]::GetFileNameWithoutExtension(${quote(params.appPath)})`,
+    '$procDeadline = (Get-Date).AddSeconds(15)',
+    'while ((Get-Date) -lt $procDeadline -and @(Get-Process -Name $appName -ErrorAction SilentlyContinue).Count -gt 0) { Start-Sleep -Milliseconds 300 }',
+    // 仍未退出的残留进程直接结束：它们和本次升级无关，继续挂着只会挡住安装
+    `Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq ${quote(params.appPath)} } | Stop-Process -Force -ErrorAction SilentlyContinue`,
+    '$lockDeadline = (Get-Date).AddSeconds(20)',
+    '$unlocked = $false',
+    'while ((Get-Date) -lt $lockDeadline) {',
+    // 独占打开成功才说明没人映射它；exe 已被删（目录残缺）也算放行，交给安装器重建
+    `  if (-not (Test-Path -LiteralPath ${quote(params.appPath)})) { $unlocked = $true; break }`,
+    `  try { $fs = [System.IO.File]::Open(${quote(params.appPath)}, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); $fs.Close(); $unlocked = $true; break } catch { Start-Sleep -Milliseconds 300 }`,
+    '}',
+    `LogRelay "app exited, exe unlocked = $unlocked, installer exists = $(Test-Path -LiteralPath ${quote(params.installerPath)})"`
+  ];
+
+  // 不用 -Wait：它没有超时。NSIS 的 MessageBox 在 /S 下照样会弹，安装器卡在等用户点确定时，
+  // 中继会一直挂着。改成 WaitForExit(毫秒)，超时就结束它并进入重试分支。
+  const INSTALL_TIMEOUT_MS = 300000;
+  const installAttempt = (varName: string, elevated: boolean): string[] => {
+    const start = elevated
+      ? `$${varName} = Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -Verb RunAs -PassThru -ErrorAction Stop`
+      : `$${varName} = Start-Process -FilePath ${quote(params.installerPath)} -ArgumentList '/S','--updated' -PassThru`;
+    return [
+      '$code = -1',
+      start,
+      `if ($${varName}) { if ($${varName}.WaitForExit(${INSTALL_TIMEOUT_MS})) { $code = $${varName}.ExitCode } else { LogRelay "installer timeout after ${INSTALL_TIMEOUT_MS / 1000}s"; try { $${varName}.Kill() } catch { } } }`
+    ];
+  };
+
+  // 受保护目录：交给系统提权。取消 UAC 时这里会抛异常，日志要留下痕迹，
+  // 后面的「拉起应用」照常执行，用户不会只剩下一个被关掉的窗口
+  const elevatedInstall = [
+    'try {',
+    ...installAttempt('p', true),
+    '  LogRelay "installer exit code = $code"',
+    '} catch {',
+    '  LogRelay "installer failed = $($_.Exception.Message)"',
+    '}'
+  ];
+
+  // 非提权分支失败后再来一次：退出码 2 绝大多数是「卸载旧版本时文件仍被占用」，
+  // 第二次通常就能过。提权分支不重试——那会连着弹两次 UAC。
+  const plainInstall = [...installAttempt('p', false), 'LogRelay "installer exit code = $code"'];
+  const retryInstall = [
+    'if ($code -ne 0) {',
+    '  LogRelay "installer failed with code $code, retry once"',
+    `  Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq ${quote(params.appPath)} } | Stop-Process -Force -ErrorAction SilentlyContinue`,
+    '  Start-Sleep -Seconds 2',
+    ...installAttempt('p2', false).map((line) => `  ${line}`),
+    '  LogRelay "installer retry exit code = $code"',
+    '}'
+  ];
 
   lines.push(
     `$deadline = (Get-Date).AddSeconds(${waitSeconds})`,
     `while ((Get-Date) -lt $deadline -and (Get-Process -Id ${params.appPid} -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 400 }`,
-    `LogRelay "app exited, installer exists = $(Test-Path -LiteralPath ${quote(params.installerPath)})"`,
-    ...installLine,
+    ...waitForHandles,
+    ...(params.elevate ? elevatedInstall : [...plainInstall, ...retryInstall]),
     `Start-Process -FilePath ${quote(params.appPath)} -ArgumentList '--updated'`,
     `LogRelay "relaunched app"`
   );

@@ -20,6 +20,7 @@ import {
   computePercent,
   isAllowedDownloadUrl,
   isPathInsideDir,
+  pickStaleInstallerNames,
   sanitizeInstallerFileName,
   verifyDownloadedFile,
   type UpdateDownloadResult,
@@ -418,6 +419,36 @@ async function runDownload(target: UpdateCheckResult): Promise<UpdateDownloadRes
 }
 
 /**
+ * 清掉下载目录里的历史安装包，只留刚下好的这一个。
+ *
+ * 不清理的话每升级一次就留一份约 90MB 的包：真机上从 3.2.30 攒到 3.2.63，
+ * `updates` 目录长到 1.8GB，还占着用户备份/同步的体积。
+ * 只删 `.exe`——`.part` 是断点续传的半截文件，留着下次接着下；中继脚本与日志也不动。
+ */
+export async function pruneOldInstallers(keepPath: string): Promise<number> {
+  // 没有保留项就不动手：调用方传空进来时，全删会把正在装的包也清掉
+  if (!String(keepPath ?? '').trim()) return 0;
+  let removed = 0;
+  try {
+    const dir = updatesDir();
+    const entries = await fsp.readdir(dir, { withFileTypes: true });
+    const files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+    for (const name of pickStaleInstallerNames(files, keepPath)) {
+      try {
+        await fsp.rm(path.join(dir, name), { force: true });
+        removed += 1;
+      } catch {
+        // 单个文件删不掉（正被打开）不影响其它文件，也不算失败
+      }
+    }
+  } catch (error) {
+    console.warn('清理旧安装包失败', error);
+  }
+  if (removed > 0) console.info(`[更新] 已清理 ${removed} 个旧安装包`);
+  return removed;
+}
+
+/**
  * 下载最近一次检查到的版本。重复调用会复用同一个下载任务。
  */
 export async function downloadUpdate(): Promise<UpdateDownloadResult> {
@@ -428,9 +459,15 @@ export async function downloadUpdate(): Promise<UpdateDownloadResult> {
     return fail('当前没有可下载的新版本，请先检查更新');
   }
 
-  currentTask = runDownload(target).finally(() => {
-    currentTask = null;
-  });
+  currentTask = runDownload(target)
+    .then((result) => {
+      // 新包落盘后再清旧包：这样正在用的这一份永远在，清理失败也不影响下载结果
+      if (result.success && result.filePath) void pruneOldInstallers(result.filePath);
+      return result;
+    })
+    .finally(() => {
+      currentTask = null;
+    });
   return currentTask;
 }
 
