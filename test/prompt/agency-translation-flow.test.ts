@@ -702,8 +702,14 @@ describe('useAgencyPreTranslate - 缺失简介用原文补齐', () => {
   });
 
   it('标题已翻过但简介仍缺失的角色继续排队补简介，已齐的不再排', async () => {
+    // 有原文摘录才算「能补」：没有素材的条目现在不发请求，直接落跳过标记
+    mocks.getAgentSourceSummary.mockResolvedValue({
+      ok: true,
+      description: '',
+      excerpt: '# IDENTITY\n\nYou study people and their cultures.',
+    });
     mocks.streamGeneration.mockResolvedValue({
-      generatedPrompt: '{"title":"学术人类学家","description":"研究人类行为与文化的学者。"}',
+      generatedPrompt: '{"description":"研究人类行为与文化的学者。"}',
     });
 
     const pre = useAgencyPreTranslate({
@@ -726,10 +732,40 @@ describe('useAgencyPreTranslate - 缺失简介用原文补齐', () => {
     expect(mocks.streamGeneration).toHaveBeenCalledTimes(1);
     const record = (mocks.saveTranslation.mock.calls[0][0] as { record?: { descriptionZh?: string; titleZh?: string } }).record;
     expect(record?.descriptionZh).toBe('研究人类行为与文化的学者。');
-    expect(record?.titleZh).toBe('学术人类学家');
+    // 只补简介时不把标题再交给模型：落盘传空串，由合并规则保留已有标题，
+    // 已有标题不会被重新生成或改写（否则就是「昨天翻过今天又翻」）
+    expect(record?.titleZh ?? '').toBe('');
   });
 
-  it('原文摘要取不到时本轮跳过，不把「没取到」记成无需简介', async () => {
+  it('只缺简介时发的是「只补简介」的短请求，不要求重新翻译标题', async () => {
+    mocks.getAgentSourceSummary.mockResolvedValue({
+      ok: true,
+      description: 'Expert code reviewer focused on correctness',
+      excerpt: '',
+    });
+    mocks.streamGeneration.mockResolvedValue({
+      generatedPrompt: '{"description":"专注正确性的代码审查专家。"}',
+    });
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [view({ id: 'a', blobSha: HASH, nameZh: '代码审查员', descriptionZh: '' })],
+      getIndex: () => ({ [HASH]: { titleZh: '代码审查员', descriptionZh: '' } }),
+      getSourceId: () => 'fabric',
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(20);
+
+    const prompt = mocks.streamGeneration.mock.calls[0][0].prompt as string;
+    expect(prompt).toContain('Expert code reviewer focused on correctness');
+    expect(prompt).toContain('不需要再翻');
+    expect(prompt).not.toContain('名称与简介');
+    expect(prompt).not.toContain('"title"');
+  });
+
+  it('原文素材取不到时不发请求，只落一个可重试的跳过标记', async () => {
     mocks.getAgentSourceSummary.mockResolvedValue({ ok: false, description: '', excerpt: '' });
 
     const pre = useAgencyPreTranslate({
@@ -743,8 +779,46 @@ describe('useAgencyPreTranslate - 缺失简介用原文补齐', () => {
     pre.start();
     await flush(20);
 
+    // 标题已有、简介又补不出来：不为它白花一次模型调用
     expect(mocks.streamGeneration).not.toHaveBeenCalled();
-    expect(mocks.saveTranslation).not.toHaveBeenCalled();
+    // 但必须留痕：不留的话它「缺简介又没标记」，每次进页面都被重新排队
+    const record = (mocks.saveTranslation.mock.calls[0][0] as {
+      record?: { skippedAt?: string; titleZh?: string; descriptionZh?: string };
+    }).record;
+    expect(record?.skippedAt).toBeTruthy();
+    expect(record?.titleZh ?? '').toBe('');
+    expect(record?.descriptionZh ?? '').toBe('');
+    // 读原文失败不算模型故障，不能把整条队列停掉
+    expect(pre.stopCode.value).toBe('');
+    expect(pre.isRunning.value).toBe(false);
+  });
+
+  it('原文摘要读取失败时标题照翻，并把简介缺欠记成跳过标记', async () => {
+    mocks.getAgentSourceSummary.mockResolvedValue({ ok: false, description: '', excerpt: '' });
+    mocks.streamGeneration.mockResolvedValue({ generatedPrompt: '{"title":"学术人类学家","description":""}' });
+
+    const pre = useAgencyPreTranslate({
+      getCandidates: () => [
+        view({ id: 'a', blobSha: HASH }),
+        view({ id: 'b', blobSha: 'b'.repeat(40), nameFromPath: 'B Role' }),
+      ],
+      getIndex: () => ({}),
+      getSourceId: () => 'fabric',
+      onTranslated: () => undefined,
+      gapMs: 0,
+    });
+
+    pre.start();
+    await flush(30);
+
+    expect(mocks.streamGeneration).toHaveBeenCalledTimes(2);
+    for (const call of mocks.saveTranslation.mock.calls) {
+      const record = (call[0] as { record?: { titleZh?: string; skippedAt?: string } }).record;
+      expect(record?.titleZh).toBe('学术人类学家');
+      expect(record?.skippedAt).toBeTruthy();
+    }
+    // 摘要读不到不是模型故障：三条以上也不会被误判成「连续失败」而停队列
+    expect(pre.stopCode.value).toBe('');
   });
 });
 

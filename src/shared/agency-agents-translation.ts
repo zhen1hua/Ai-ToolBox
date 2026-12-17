@@ -182,6 +182,44 @@ ${nameLine}
 简介：${desc || '（空）'}`;
 }
 
+/**
+ * 只补简介的翻译指令。
+ *
+ * 为什么单列一条：标题已经翻好（或官方自带中文名）时，若仍发「标题 + 简介」的请求，
+ * 模型会把标题重新生成一遍并覆盖旧值——既有被改写的风险，也白花一次标题的 token。
+ * 实测「昨天翻过、今天又翻」正是这类重排队造成的：那些条目只缺简介，
+ * 却因为同一条请求又要标题，看起来像整条重翻。
+ *
+ * 与 `buildAgentMetaTranslatePrompt` 的简介规则一致：有原文简介就逐句翻译，
+ * 只有摘录就让模型从摘录里提炼，两者都没有则要求输出空串。
+ */
+export function buildAgentDescriptionPrompt(name: string, description: string, excerpt = ''): string {
+  const desc = String(description ?? '').trim();
+  const source = String(excerpt ?? '').trim();
+  const nameLine = `名称：${String(name ?? '').trim()}`;
+  if (!desc && source) {
+    return `你是技术文档译者。为下面这个 AI 角色提示词补一句简体中文简介（标题已是中文，不需要再翻）。
+
+必须遵守：
+1. 只输出 JSON，形如 {"description":"..."}，不要代码围栏、不要任何解释；
+2. 简介用简体中文写一两句（不超过 60 字），只写下面原文摘录里明确体现的用途与能力，不编造摘录里没有的功能；
+3. 摘录里看不出用途时，description 输出空字符串。
+
+${nameLine}
+原文摘录：
+${source}`;
+  }
+  return `你是技术文档译者。把下面这个 AI 角色提示词的简介翻译成简体中文（标题已是中文，不需要再翻）。
+
+必须遵守：
+1. 只输出 JSON，形如 {"description":"..."}，不要代码围栏、不要任何解释；
+2. description 逐句对应翻译原文简介，不增、不删、不概括；
+3. 原文没有简介时，description 输出空字符串。
+
+${nameLine}
+简介：${desc || '（空）'}`;
+}
+
 export interface AgentMetaTranslation {
   ok: boolean;
   titleZh: string;

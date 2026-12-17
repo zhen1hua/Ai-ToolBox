@@ -9,6 +9,10 @@
  * 请求里补一句简介；原文有 frontmatter 简介就翻译它，没有（Fabric / awesome-prompts）
  * 就让主进程取正文首段摘录、模型据此提炼——不编造原文没有的东西。
  *
+ * 标题已经翻好、只缺简介的条目走单独的「只补简介」请求（buildAgentDescriptionPrompt）：
+ * 不重生成标题，已有标题绝不会被改写。这类条目最容易变成「每次进页面都重翻一遍」，
+ * 所以补不出来（素材读不到 / 原文既无简介也无摘录）时直接落跳过标记，不空发请求。
+ *
  * 后台语义：队列按来源常驻在模块级注册表里，不跟页面实例同生共死——
  * - 切到其它页面 / 窗口最小化不取消、不暂停，回来看到的是继续后的进度；
  * - 切来源时旧来源的队列继续按自己的清单快照跑完并写回旧来源目录，
@@ -28,6 +32,7 @@
 import { computed, getCurrentInstance, onUnmounted, ref, shallowRef, type Ref } from 'vue';
 import type { AgencyAgentView } from '@shared/agency-agents-names';
 import {
+  buildAgentDescriptionPrompt,
   buildAgentMetaTranslatePrompt,
   isTranslationSkippedFresh,
   parseAgentMetaTranslation,
@@ -376,26 +381,62 @@ function createTask(sourceId: string) {
             sourceDescription = summary.description;
             sourceExcerpt = summary.excerpt;
           } else {
-            // 取原文失败（断网/上游 404）：别把「没取到」当成「无需简介」落盘，
-            // 更不要只翻标题就把这条标记成已处理——下次还能重试
             summaryFailed = true;
           }
         }
 
-        // 摘要没取到就不强求简介：本次只翻标题，也不因「没补出简介」落跳过标记，
-        // 7 天跳过窗口只留给模型真的判为无需翻译的情况
         const attemptDescription = wantDescription && !summaryFailed;
-        if (summaryFailed && !wantTitle) {
-          failures += 1;
-          console.warn('[预翻译] 原文摘要读取失败，本轮跳过', agent.nameFromPath, agent.id);
+        /** 有没有可以据以提炼简介的素材（原文简介或正文摘录） */
+        const hasDescriptionMaterial = Boolean(sourceDescription.trim() || sourceExcerpt.trim());
+
+        /**
+         * 只缺简介、又确实补不出来（素材读不到 / 原文既没简介也没摘录）：不发请求。
+         *
+         * 这里是最费钱的一条岔路：标题已经有了，若还按「标题 + 简介」发一次请求，
+         * 模型会把标题重新生成一遍并覆盖旧值——用户看到的就是「昨天翻过的今天又翻」。
+         * 改为只落一个带时间戳的跳过标记：7 天内不再为它排队，也不再花钱；
+         * 上游补上素材后（标记过期）会自动再试。
+         */
+        if (!wantTitle && (!attemptDescription || !hasDescriptionMaterial)) {
+          const skippedAt = new Date().toISOString();
+          console.warn(
+            '[预翻译] 缺简介但补不出来，已跳过',
+            JSON.stringify({
+              name: agent.nameFromPath,
+              reason: summaryFailed ? '原文素材读取失败' : '原文既没有简介也没有摘录',
+              model: ai.model,
+            })
+          );
+          try {
+            await persistTranslation(
+              { contentHash: agent.blobSha, skippedAt, model: ai.model, translatedAt: skippedAt },
+              sourceId
+            );
+          } catch (e) {
+            console.warn(
+              '[预翻译] 跳过标记落盘失败',
+              agent.nameFromPath,
+              e instanceof Error ? e.message : e
+            );
+          }
+          if (aborted()) return;
+          const patch: TranslatedPatch = { titleZh: '', descriptionZh: '', skippedAt };
+          applyLocal(agent.blobSha, patch);
+          notify(agent.blobSha, patch);
+          done.value += 1;
         } else {
           if (summaryFailed) {
+            // 摘要读不到但标题还没翻：本次只翻标题，不白跑一趟；简介的缺欠由下面的
+            // stillMissing 记成跳过标记，避免下次进来再为同一条发一次请求
             console.warn('[预翻译] 原文摘要读取失败，本次只翻标题', agent.nameFromPath, agent.id);
           }
           const res = await streamGeneration({
             config: ai.config as never,
             model: ai.model,
-            prompt: buildAgentMetaTranslatePrompt(agent.nameFromPath, sourceDescription, sourceExcerpt),
+            // 只缺简介时走「只补简介」的短请求：不重生成标题，已有标题不会被改写
+            prompt: wantTitle
+              ? buildAgentMetaTranslatePrompt(agent.nameFromPath, sourceDescription, sourceExcerpt)
+              : buildAgentDescriptionPrompt(agent.nameFromPath, sourceDescription, sourceExcerpt),
             topic: '角色标题预翻译',
             shouldStop: () => aborted(),
           });
@@ -403,8 +444,10 @@ function createTask(sourceId: string) {
 
           const rawText = res.generatedPrompt || '';
           const parsed = parseAgentMetaTranslation(rawText);
-          // 标题与简介分别判定：标题被判「无需翻译」时，补出来的简介仍要落盘
-          const titleZh = parsed.ok ? parsed.titleZh : '';
+          // 标题与简介分别判定：标题被判「无需翻译」时，补出来的简介仍要落盘。
+          // 只补简介的那次不采用模型给的标题——落盘传空串，由 mergeTranslationRecord
+          // 保留已有标题，绝不改写。
+          const titleZh = wantTitle && parsed.ok ? parsed.titleZh : '';
           const descriptionZh = parsed.descriptionZh || '';
           const gotTitle = Boolean(titleZh);
           const gotDescription = Boolean(descriptionZh);
@@ -413,8 +456,11 @@ function createTask(sourceId: string) {
             failures = 0;
             // 想要的那部分没产出（例如标题原样回吐、或摘录提炼不出简介）：
             // 记一个跳过标记，有效期内别再为它反复发请求；该标记由调用方显式传入，
-            // 合并规则保证「显式传入优先」，不会因为同一次存了标题就被清掉
-            const stillMissing = (wantTitle && !gotTitle) || (attemptDescription && !gotDescription);
+            // 合并规则保证「显式传入优先」，不会因为同一次存了标题就被清掉。
+            // 简介这一侧按「是否缺」判，而不是「这次有没有尝试」：素材读不到时
+            // 根本没机会尝试，若不算缺，就会留下「缺简介又没标记」的记录，
+            // 每次进页面都被重新排队（那正是重复花钱的入口）。
+            const stillMissing = (wantTitle && !gotTitle) || (wantDescription && !gotDescription);
             const skippedAt = stillMissing ? new Date().toISOString() : '';
             try {
               await persistTranslation(
